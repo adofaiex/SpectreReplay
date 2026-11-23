@@ -10,12 +10,11 @@
 # `<game>\UMMMods` 不被加载。2026-10-25 的记录认为加载器扫的是 UMMMods，依据是
 # `UnityModManager\Log.txt`。该文件现已不存在，当前日志显示加载的是 Mods，那条结论作废。
 #
-# ── 解析顺序（先 Mods，找不到退 UMMMods）──────────────────────
+# ── 运行时模组根目录解析顺序 ────────────────────────────────
 #   1. 显式参数 -ModsRoot <path>（最高优先，调试/异机用）
 #   2. 环境变量 SRM_MODS_ROOT
 #   3. <game>\Mods\<模组>       —— 存在且**看起来是真模组目录**时用（当前加载器读的目录）
-#   4. <game>\UMMMods\<模组>    —— 同上；加载器不加载它，只在 Mods 里没有模组时作为回退
-#   5. <game>\Mods              —— 都没有时作为**写入默认值**（首次部署要往哪放）
+#   4. <game>\Mods              —— 都没有时作为**写入默认值**（首次部署要往哪放）
 #
 # **判据是「目录里真有模组」，不是「目录存在」。** 目录存在但没有模组时，加载器看不见它；
 # 只判存在会挑中一个空目录，于是部署显示成功、加载器却看不见。所以判据是
@@ -64,9 +63,9 @@ function Test-SrmLooksLikeModsRoot {
 
 function Get-SrmModsRootCandidates {
     <#
-      模组父目录的候选，按优先级排列（只列路径，不判断它像不像模组目录）：
-        显式参数 → 环境变量 SRM_MODS_ROOT → <game>\Mods → <game>\UMMMods
-      Get-SrmModsRoot 从中选出第一个「像模组目录」的；Get-SrmSpectreFfmpeg 在其中找 Spectre。
+      运行时模组父目录候选，按优先级排列（只列路径，不判断它像不像模组目录）：
+        显式参数 → 环境变量 SRM_MODS_ROOT → <game>\Mods
+      Get-SrmModsRoot 从中选出第一个「像模组目录」的。UMMMods 不属于运行时目录候选。
     #>
     param([string]$ModsRoot)
 
@@ -79,8 +78,7 @@ function Get-SrmModsRootCandidates {
     if ($env:SRM_MODS_ROOT) {
         $candidates += @{ Path = $env:SRM_MODS_ROOT; Source = '环境变量' }
     }
-    $candidates += @{ Path = (Join-Path $game 'Mods');    Source = 'Mods' }
-    $candidates += @{ Path = (Join-Path $game 'UMMMods'); Source = 'UMMMods' }
+    $candidates += @{ Path = (Join-Path $game 'Mods'); Source = 'Mods' }
     return $candidates
 }
 
@@ -89,7 +87,7 @@ function Get-SrmModsRoot {
       返回一个描述对象，不做任何写入：
         Root      最终选中的模组父目录
         IsValid   Root 是否像真模组目录（$false = 只是写入默认值，加载器其实没有它）
-        Source    选中的来源，用于日志：「显式参数 / 环境变量 / Mods / UMMMods / 默认」
+        Source    选中的来源，用于日志：「显式参数 / 环境变量 / Mods / 默认」
     #>
     param([string]$ModsRoot)
 
@@ -118,16 +116,28 @@ function Get-SrmSpectreFfmpeg {
     <#
       Spectre 模组自带的 ffmpeg，只作为 deploy 的备用来源（只读，不改 Spectre）。
       Spectre 不一定和 SpectreReplay 在同一个父目录：本机 Spectre 在 UMMMods\Spectre，
-      Mods 里没有它。所以按全部候选父目录依次找，返回第一个存在的 Spectre\ffmpeg.exe；
-      找不到返回 $null。
+      Mods 里没有它。所以按运行时模组根目录候选及 UMMMods 依次找，返回第一个存在的
+      Spectre\ffmpeg.exe；UMMMods 仅用于此 ffmpeg 搜索，不作为模组部署目录。找不到返回 $null。
     #>
     param([string]$ModsRoot)
 
-    foreach ($c in (Get-SrmModsRootCandidates -ModsRoot $ModsRoot)) {
+    foreach ($c in (Get-SrmSpectreFfmpegCandidates -ModsRoot $ModsRoot)) {
         $p = Join-Path $c.Path 'Spectre\ffmpeg.exe'
         if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
     }
     return $null
+}
+
+function Get-SrmSpectreFfmpegCandidates {
+    <#
+      Spectre 只作为 ffmpeg 的只读备用来源，可以从未被当前加载器扫描的 UMMMods 搜索；
+      这份候选列表绝不能用于运行时模组部署或部署一致性检查。
+    #>
+    param([string]$ModsRoot)
+
+    $candidates = @(Get-SrmModsRootCandidates -ModsRoot $ModsRoot)
+    $candidates += @{ Path = (Join-Path (Get-SrmGameRoot) 'UMMMods'); Source = 'UMMMods（ffmpeg 来源）' }
+    return $candidates
 }
 
 function Get-SrmModDir {
