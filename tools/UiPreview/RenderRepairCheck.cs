@@ -100,7 +100,7 @@ internal static class RenderRepairCheck
         var boundaries = new JobBoundaryRewriter();
         string methods = string.Join("\n", new[]
         {
-            "StartFinalizeOnWorker", "DisposePreStartCandidate", "TearDown", "DeferCleanupAfterWorker", "ReleasePendingFrame"
+            "StartFinalizeOnWorker", "DisposePreStartCandidate", "TearDown", "DeferCleanupAfterWorker", "ReleasePendingFrame", "ClearCpuRetryStart"
         }.Select(name => boundaries.Visit(Method(name)).ToFullString()));
         string setup = string.Join("\n", phases.Skip(first).Take(last - first + 1)
             .Select(statement => boundaries.Visit(statement).ToFullString()));
@@ -139,6 +139,7 @@ public sealed partial class JobSubject
 
     private const string JobCallerFixture = """
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using SpectreReplay.Features.VideoRender;
 // A deterministic scheduler, not a claim that real Unity/OS threads were exercised.
@@ -271,6 +272,18 @@ public static class SpectreAPI
     public enum RenderEndStatus { Failed }
     public static void RaiseRenderFinished(RenderEndStatus status, string output, string error) { }
 }
+public sealed class scrController
+{
+    public static scrController instance = new() { state = States.Start, setupComplete = true };
+    public bool setupComplete, isCutscene, levelWasSkipped;
+    public States state;
+    public void Restart() { }
+    public IEnumerator ResetCustomLevel() { yield break; }
+}
+public enum States { Start, Countdown, PlayerControl, Checkpoint }
+public static class GCS { public static int checkpointNum; }
+public static class Mathf { public static int Clamp(int v, int min, int max) => Math.Clamp(v, min, max); }
+public static class Patch_VideoDeferStartMusic { public static bool Pending; }
 public static class VideoRender
 {
     public sealed class RenderRange { }
@@ -308,6 +321,10 @@ public sealed partial class JobSubject
     private byte[] pendingPixels;
     private Action<byte[]> pendingRecycle;
     private string failure;
+    private bool isCpuRetry, cpuRetryStartSignalSet, cpuRetryStartFailed;
+    private string cpuRetryStartFailure;
+    private scrController cpuRetryPreviousController, cpuRetryStartController;
+    private int requestedStartFloor;
     private void ReleaseGameControl() { }
     private void ReportEnd(SpectreAPI.RenderEndStatus status, string output, string error) { }
     private void Destroy(object target) { }

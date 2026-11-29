@@ -45,7 +45,8 @@ internal static class CpuRetryCheck
         Check(job.Contains("VideoRender.StartCpuRetry(retryRange, retryReason);", StringComparison.Ordinal)
             && job.Contains("SpectreAPI.RaiseRenderFinished(endStatus, endOutput, endError);", StringComparison.Ordinal),
             "③ 重跑钩子在终态上报之后");
-        Check(job.Contains("job.hardware = VideoRender.ForceCpuNextRun", StringComparison.Ordinal),
+        Check(job.Contains("job.isCpuRetry = VideoRender.ForceCpuNextRun", StringComparison.Ordinal)
+            && job.Contains("VideoEncoder.HardwareBackend.Cpu", StringComparison.Ordinal),
             "③ 作业在 Launch 捕获 CPU 后端");
         Check(pages.Contains("if (!string.IsNullOrEmpty(s.Detail))", StringComparison.Ordinal)
             && pages.Contains("GUILayout.Label(s.Detail, Gui.NoteStyle)", StringComparison.Ordinal),

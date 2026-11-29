@@ -20,6 +20,14 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private VideoRender.RenderRange renderRange;
     // 本次作业绑定的硬件后端；CPU 重跑时在 Launch 读取一次，后续 resize 重建沿用。
     private VideoEncoder.HardwareBackend hardware;
+    private bool isCpuRetry;
+    private bool cpuRetryStartSignalSet;
+    // 复位失败（无控制器/超时）先落字段再由 Phases 统一上报：协程体内不能
+    // throw——嵌套协程的异常会被 Unity 吞掉，Phases 永远等不到失败信号。
+    private bool cpuRetryStartFailed;
+    private string cpuRetryStartFailure;
+    private scrController cpuRetryPreviousController;
+    private scrController cpuRetryStartController;
     private RenderEncodingSettings options;
     private ReplayData sourceReplay;
     private bool finalizingReplay;
@@ -91,7 +99,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         job.renderRange = range;
         job.options = settings ?? new RenderEncodingSettings();
         job.sourceReplay = SpectreState.data;
-        job.hardware = VideoRender.ForceCpuNextRun
+        job.isCpuRetry = VideoRender.ForceCpuNextRun;
+        job.hardware = job.isCpuRetry
             ? VideoEncoder.HardwareBackend.Cpu
             : job.options.Hardware;
         return job;
@@ -505,8 +514,24 @@ internal sealed class VideoRenderJob : MonoBehaviour
         {
             int floorLimit = ADOBase.lm != null && ADOBase.lm.listFloors != null ? ADOBase.lm.listFloors.Count - 1 : 0;
             GCS.checkpointNum = Mathf.Clamp(requestedStartFloor, 0, Math.Max(0, floorLimit));
-            // 普通关卡只准备回放，保留当前预备状态，等待玩家按键起跑。
-            // CPU 重试也沿用这个入口，不替玩家重载关卡或自动起跑。
+            // 普通关卡首次渲染等待玩家起跑；自动 CPU 重试则按原生重开流程复位现场。
+            if (isCpuRetry)
+            {
+                yield return RestartLevelForCpuRetry();
+                if (cancelRequested)
+                {
+                    ClearCpuRetryStart();
+                    NotifyCanceled();
+                    yield break;
+                }
+                if (cpuRetryStartFailed)
+                {
+                    string failure = cpuRetryStartFailure;
+                    ClearCpuRetryStart();
+                    NotifyFailed(failure);
+                    yield break;
+                }
+            }
         }
 
         SetPhase(VideoRender.Phase.WaitingPlayback, "rendervideo.stage.waiting", "");
@@ -1257,6 +1282,91 @@ internal sealed class VideoRenderJob : MonoBehaviour
         {
             Debug.Log("[SpectreReplay] mux 抢救也失败了（原始流随临时目录清理丢失）: " + ex.Message);
         }
+    }
+
+    private IEnumerator RestartLevelForCpuRetry()
+    {
+        // 10 秒真实预算：正常重开转场（WipeToBlack / LoadSceneWithTransition）
+        // 一到两秒，余量给慢盘和外部 mod 抢时序。
+        const double WaitBudgetSeconds = 10.0;
+        cpuRetryPreviousController = scrController.instance;
+        if (cpuRetryPreviousController == null)
+        {
+            cpuRetryStartFailed = true;
+            cpuRetryStartFailure = "level controller missing before CPU retry restart";
+            yield break;
+        }
+
+        // 判别器照抄游戏 Fail2_Update（scrController.cs:762-772）：
+        // 自定义关卡 ResetCustomLevel（同控制器原地复位，异步转场），
+        // 内置关卡 Restart（LoadSceneWithTransition 重载场景，新控制器）。
+        if (ADOBase.customLevel != null)
+        {
+            // ResetCustomLevel 内部按 GCS.checkpointNum 重开并起 WaitForStartCo；
+            // 这里只需等它转场完成。转场失败抛进 Drive 的异常边界统一上报。
+            yield return cpuRetryPreviousController.ResetCustomLevel();
+        }
+        else
+        {
+            // 内置关卡场景重载会同步换控制器；Restart 本身即转场请求。
+            cpuRetryPreviousController.Restart();
+        }
+
+        var waitClock = System.Diagnostics.Stopwatch.StartNew();
+        while (waitClock.Elapsed.TotalSeconds < WaitBudgetSeconds)
+        {
+            if (cancelRequested)
+                yield break;
+
+            scrController controller = scrController.instance;
+            // 就绪 = 新现场已装配完成：
+            // · 自定义关卡：同一控制器 + ResetScene 的 isLoading 已落回 false；
+            // · 内置关卡：场景重载后的**新**控制器已 setupComplete。
+            // 旧 PlayerControl/Checkpoint 状态不满足任一条件，不会被误当就绪。
+            bool ready = controller != null && controller.setupComplete
+                && (ReferenceEquals(controller, cpuRetryPreviousController)
+                    ? ADOBase.customLevel != null && !ADOBase.customLevel.isLoading
+                    : true);
+            if (ready)
+            {
+                cpuRetryStartController = controller;
+                int floorLimit = ADOBase.lm != null && ADOBase.lm.listFloors != null
+                    ? ADOBase.lm.listFloors.Count - 1 : 0;
+                GCS.checkpointNum = Mathf.Clamp(requestedStartFloor, 0, Math.Max(0, floorLimit));
+
+                // WaitForStartCo 已接管全部关卡准备；它的 levelWasSkipped 只跳过
+                // 最后的「按任意键」等待。装配完成后再置位，重试就会自己起跑，
+                // 首次渲染不受影响（根本不进这个协程）。
+                // Cutscene 交由 AwaitReplayAlive 按常规等待接管，不跳。
+                if (controller.state == States.Start && !controller.isCutscene)
+                {
+                    controller.levelWasSkipped = true;
+                    cpuRetryStartSignalSet = true;
+                }
+                yield break;
+            }
+
+            yield return null;
+        }
+
+        cpuRetryStartFailed = true;
+        cpuRetryStartFailure = "CPU retry restart did not reach a fresh start within 10s"
+            + " (state=" + (scrController.instance != null ? scrController.instance.state.ToString() : "<none>") + ")";
+    }
+
+    private void ClearCpuRetryStart()
+    {
+        if (cpuRetryStartSignalSet && cpuRetryStartController != null)
+        {
+            // 只撤自己的置位：Awake_Rewind 在起跑瞬间会把它清回 false，
+            // 但取消可能发生在起跑前——留着会让玩家的下一次手动跳关被吞。
+            cpuRetryStartController.levelWasSkipped = false;
+        }
+        cpuRetryStartSignalSet = false;
+        cpuRetryStartFailed = false;
+        cpuRetryStartFailure = null;
+        cpuRetryPreviousController = null;
+        cpuRetryStartController = null;
     }
 
     private IEnumerator AwaitReplayAlive()
@@ -2046,6 +2156,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // **先把游戏交还回去再看收尾。** 正常路径下协程走到这里时已经释放过（幂等），
         // 但 OnDestroy 兜底路径是从半途掐断的——此时游戏可能正带着冻结的钉扎时钟跑，
         // 早一帧释放就少一帧"星球不动"。
+        ClearCpuRetryStart();
         ReleaseGameControl();
         if (finalizingReplay && !consumeReplay && ReferenceEquals(SpectreState.data, sourceReplay))
         {
