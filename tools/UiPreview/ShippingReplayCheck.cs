@@ -223,6 +223,7 @@ namespace SpectreReplay {
  static class TimelineController { public static void Load(ReplayData data, object unused) => Fixture.Events.Add("timeline-load"); }
 }
 namespace SpectreReplay.Features.VideoRender {
+ static class VideoRenderQueue { public static void Pause() { } }
  static class VideoRender {
   public static bool CaptureInProgress; public static VideoRenderJob Job;
   __CANCEL_RENDER__

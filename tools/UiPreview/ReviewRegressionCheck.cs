@@ -156,12 +156,12 @@ internal static class ReviewRegressionCheck
             && phases.Contains("options.StartFloor ?? ResolveRequestedStartFloor()", StringComparison.Ordinal)
             && Before(phases, "options.StartFloor = requestedStartFloor;", "ADOBase.editor.Play();"),
             "R17 CPU重试保留配置与起点且不读可变后端");
-        string drainFailure = BlockAfter(phases, "if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, frameIndex))");
+        string drainFailure = BlockAfter(phases, "if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, capturedFrames))");
         Check(Before(drainFailure, "NotifyFailed(", "yield break;")
             && Before(phases, "RenderOutputPolicy.DrainComplete", "StartFinalizeOnWorker();"),
             "R18 缺尾帧在本失败分支退出，不进入合成");
         string vr = Read("Features/VideoRender/Pipeline/VideoRender.cs");
-        Check(Before(Body(vr, "TryStartRender"), "if (Job != null) return false;", "CpuRetryUsed = false;")
+        Check(Before(Body(vr, "TryStartRender"), "if (Job != null || RenderRecovery.Busy) return false;", "CpuRetryUsed = false;")
             && Read("State/SpectreAPI.cs").Contains("return Features.VideoRender.VideoRender.TryStartRender(", StringComparison.Ordinal),
             "R19 忙碌请求返回失败并保留正在使用的重试预算");
         string gui = Read("Ui/OnGui.cs");

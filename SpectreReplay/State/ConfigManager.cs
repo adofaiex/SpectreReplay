@@ -96,6 +96,9 @@ public static class ConfigManager
         public int render_width { get; set; }
         public int render_height { get; set; }
         public int render_fps { get; set; }
+        public int render_simulation_fps { get; set; }
+        public bool render_fixed_seed { get; set; }
+        public int render_seed { get; set; }
         public int render_encoder { get; set; }
         public int render_quality { get; set; }
         public int render_hardware { get; set; }
@@ -248,6 +251,9 @@ public static class ConfigManager
                 render_width = Settings.RenderWidth,
                 render_height = Settings.RenderHeight,
                 render_fps = Settings.RenderFps,
+                render_simulation_fps = Settings.RenderSimulationFps,
+                render_fixed_seed = Settings.RenderFixedSeed,
+                render_seed = Settings.RenderSeed,
                 render_encoder = Settings.RenderEncoderMode,
                 render_quality = Settings.RenderQualityMode,
                 render_hardware = Settings.RenderHardware,
@@ -685,6 +691,10 @@ public static class ConfigManager
                     Settings.RenderWidth = Mathf.Clamp(ints.Value<int?>("render_width") ?? Settings.RenderWidth, 320, 7680);
                     Settings.RenderHeight = Mathf.Clamp(ints.Value<int?>("render_height") ?? Settings.RenderHeight, 240, 4320);
                     Settings.RenderFps = Mathf.Clamp(ints.Value<int?>("render_fps") ?? Settings.RenderFps, 15, 480);
+                    int simulationFps = ints.Value<int?>("render_simulation_fps") ?? Settings.RenderSimulationFps;
+                    Settings.RenderSimulationFps = simulationFps <= 0 ? 0 : Mathf.Clamp(simulationFps, 15, 480);
+                    Settings.RenderFixedSeed = ints.Value<bool?>("render_fixed_seed") ?? Settings.RenderFixedSeed;
+                    Settings.RenderSeed = ints.Value<int?>("render_seed") ?? Settings.RenderSeed;
                     // 旧配置：render_encoder=3 表示「纯 CPU」，且当时没有 render_hardware。
                     // 迁移必须发生在 clamp 之前，否则 3 会先被压成 2（Quality），
                     // 玩家「纯 CPU」的意图静默丢失。只在没有 render_hardware 键时迁移，

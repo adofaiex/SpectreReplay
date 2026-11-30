@@ -229,9 +229,13 @@ public sealed class ReplayData
         return snapshot;
     }
 
+    // Queued renders must detect recording a new run into this same object.
+    internal int RecordingGeneration { get; private set; }
+
     /// <summary>清空为"一张空回放"的状态。旧名 reset()。</summary>
     public void Reset()
     {
+        RecordingGeneration = unchecked(RecordingGeneration + 1);
         FileName = null;
         KeybdSoundFileName = null;
         KeybdSoundHash = null;

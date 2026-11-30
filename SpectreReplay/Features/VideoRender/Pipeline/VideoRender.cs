@@ -59,6 +59,7 @@ internal static class VideoRender
         internal string Detail = "";
         internal string Output = "";
         internal string Error = "";
+        internal string Encoder = "";
         internal Outcome Result = Outcome.None;
         internal int FramesDone;
         internal int FramesTotal;
@@ -67,6 +68,7 @@ internal static class VideoRender
             : 0f;
         // 捕获阶段预计剩余秒数；<0 = 暂不可估（捕获未开始/已进入收尾）
         internal double EtaSeconds = -1;
+        internal double CaptureSeconds, DrainSeconds, MuxSeconds;
     }
 
     internal static Phase CurrentPhase { get; set; } = Phase.Idle;
@@ -170,7 +172,7 @@ internal static class VideoRender
     internal static bool TryStartRender(RenderRange range)
     {
         // 忙碌请求不能改变正在运行作业的重试预算，也不能谎报本次启动成功。
-        if (Job != null) return false;
+        if (Job != null || RenderRecovery.Busy) return false;
         // 玩家手动开始 = 新一轮；允许下一次后端失败再自动回退 CPU 一次。
         CpuRetryUsed = false;
         CpuRetryPending = false;
@@ -180,9 +182,28 @@ internal static class VideoRender
         return Job != null;
     }
 
+    internal static bool TryStartQueued(RenderRange range, RenderEncodingSettings settings)
+    {
+        if (Job != null || RenderRecovery.Busy) return false;
+        CpuRetryUsed = false;
+        CpuRetryPending = false;
+        CpuRetryReason = null;
+        CpuRetrySettings = settings;
+        try { StartRenderInternal(range); return Job != null; }
+        finally { CpuRetrySettings = null; }
+    }
+
+    internal static string Diagnostics()
+        => "capture=" + Current.CaptureSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            + "s drain=" + Current.DrainSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            + "s mux=" + Current.MuxSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            + "s frames=" + Current.FramesDone + "/" + Current.FramesTotal
+            + " result=" + Current.Result + " encoder=" + (Job?.ActualEncoder ?? Current.Encoder)
+            + " error=" + Current.Error;
+
     private static void StartRenderInternal(RenderRange range)
     {
-        if (Job != null)
+        if (Job != null || RenderRecovery.Busy)
             return;
         if (!Settings.RenderOn)
         {
@@ -264,6 +285,7 @@ internal static class VideoRender
 
     internal static void CancelRender()
     {
+        VideoRenderQueue.Pause();
         Job?.RequestCancel();
     }
 
@@ -323,9 +345,11 @@ internal static class VideoRender
         Current.Detail = "";
         Current.Output = "";
         Current.Error = "";
+        Current.Encoder = "";
         Current.Result = Outcome.None;
         Current.FramesDone = 0;
         Current.FramesTotal = 0;
         Current.EtaSeconds = -1;
+        Current.CaptureSeconds = Current.DrainSeconds = Current.MuxSeconds = 0;
     }
 }

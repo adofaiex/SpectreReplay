@@ -53,7 +53,11 @@ SpectreReplay is a UnityModManager mod (mod id `com.spectre.replay`). While you 
 - **Tail seconds.** Extra seconds recorded after the chart ends, so the ending animation is not cut off.
 - **A/V offset.** At mux time the whole mixed audio track can be shifted by your calibration — it follows the in-game calibration by default, reproducing what the game looks and feels like on a real machine (where speaker-latency compensation hides the calibration lag that offline rendering would otherwise bake into the video), or set a manual 0–500 ms value.
 - **JRP key rain follows the render clock.** In rendered video, the rain animation of JipperResourcePack's key viewer moves with song time instead of wall time, so drops fall at their real speed no matter how slow the capture runs.
-- **Deterministic render clock, always on.** The audio clock the game reads is pinned to the capture frame index, so game time advances exactly 1/fps per captured frame regardless of how slow the machine is — beats, camera events, countdowns and hit sounds all stay locked to the output frame rate.
+- **Independent simulation and output FPS.** By default they match. Set simulation FPS separately to change the game/audio step rate; output frames are sampled or repeated by time, without cumulative duration drift.
+- **Recover failed muxes after a restart.** Complete video and audio tracks are retained in `RenderTemp`. Use *Find recovery jobs* and *Retry mux* to finish without capturing again. Recovery keeps the original tracks and chooses a new filename when the output exists. Retained tracks occupy disk space until removed; back them up before manually cleaning `RenderTemp`.
+- **Disk estimates and diagnostics.** Checks temporary and output space together, including shared drives, and checks a reserve during capture. CRF/CQP estimates cannot guarantee final size. Capture, encoder drain and mux durations are shown and can be copied with diagnostics.
+- **Optional fixed random seed.** Fixes Unity randomness and automatic chart particle seeds during a render, then restores their state. Explicit particle seeds are respected; other mods or random sources can still differ.
+- **Queue up to 32 renders of the same level.** Queue jobs before starting, each with its own frozen settings, start and range. Jobs restart the level in sequence. Failure or cancellation retains the current entry and pauses; a changed level or replay also pauses. Keep the original replay loaded until the queue finishes. The queue itself is held only for the current game session.
 - **The full countdown is recorded.** Song scheduling is deferred until capture is ready, so the GET READY / 3-2-1 / GO lead-in — text included — starts in the video's first frame instead of being eaten by setup time.
 
 ### Effect removal
@@ -133,12 +137,12 @@ The keysound does not go through that timeline: it is an **optional segment at t
 
 Rendering treats the replay as a film strip rather than a live session:
 
-1. The game timeline is pinned. The render job fixes a song position and advances it by exactly one output frame per captured frame, so the game's systems (track motion, camera events, judgements, hit-sound scheduling) are stepped deterministically instead of being driven by the wall clock.
-2. Each step, one frame is captured — either through the screen-capture path or by rendering the game's camera chain into an offscreen texture — converted to the byte layout ffmpeg expects and pushed into the encoder's stdin. Writing to that pipe happens on a background thread so a slow disk never stalls the game loop.
+1. The game timeline advances by exactly one simulation step, independently of wall time. Simulation FPS follows output FPS unless configured separately.
+2. Integer frame scheduling selects which simulation steps to capture and how many output frames each capture supplies. Equal rates capture once per step. A captured buffer stays owned until all its repeats have been written by the encoder's background thread.
 3. Each step, audio is captured too, from the game's mixdown bus, and written as 32-bit float WAV.
 4. At the end, the video track and the WAV are muxed into the requested container, with a codec pair that container actually accepts.
 
-The deterministic clock goes one step further and pins the time source itself: `AudioSettings.dspTime` (and the unscaled time family) are detoured for the duration of the capture so every managed caller — on any game build — reads base + captured-frames/fps. The game then drives its own beat tracking, camera events, countdowns and hit-sound scheduling from the pinned clock, removing the last few milliseconds of jitter. Song scheduling (`StartMusic`) is held back until capture is ready, and the countdown text gate is reset explicitly, because the render's auto-start otherwise skips the press-to-start flow that normally re-arms the countdown display.
+The deterministic clock pins the time source itself: `AudioSettings.dspTime` (and the unscaled time family) are detoured during capture so managed callers read base + simulation-steps/simulation-FPS. Song scheduling (`StartMusic`) is held back until capture is ready, and the countdown text gate is reset explicitly, because the render's auto-start otherwise skips the press-to-start flow that normally re-arms the countdown display.
 
 #### Design note: audio capture buffers must match the frame
 

@@ -100,7 +100,7 @@ internal static class RenderRepairCheck
         var boundaries = new JobBoundaryRewriter();
         string methods = string.Join("\n", new[]
         {
-            "StartFinalizeOnWorker", "DisposePreStartCandidate", "TearDown", "DeferCleanupAfterWorker", "ReleasePendingFrame", "ClearCpuRetryStart"
+            "StartFinalizeOnWorker", "DisposePreStartCandidate", "TearDown", "DeferCleanupAfterWorker", "ReleasePendingFrame", "ClearCpuRetryStart", "DisposeCpuRetryRestartWaits"
         }.Select(name => boundaries.Visit(Method(name)).ToFullString()));
         string setup = string.Join("\n", phases.Skip(first).Take(last - first + 1)
             .Select(statement => boundaries.Visit(statement).ToFullString()));
@@ -295,6 +295,7 @@ public static class VideoRender
     public static void StartCpuRetry(RenderRange range, string reason) { }
 }
 public static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
+public static class VideoRenderQueue { public static void OnFinished(SpectreAPI.RenderEndStatus status, object source) { } }
 namespace SpectreReplay.Ui { public static class Loc { public static string T(string key) => key; } }
 public sealed partial class JobSubject
 {
@@ -308,12 +309,14 @@ public sealed partial class JobSubject
     private ControlledThread finalizeWorker, _encoderPreStart;
     private Exception _encoderPreStartError;
     private string tempDir = "job/controlled", wavPath = "job/controlled/mix.wav";
-    private double muxAudioOffsetSec = -0.375;
+    private double muxAudioOffsetSec = -0.375, drainSeconds, muxSeconds;
+    private bool preserveWorkspace;
+    private void SaveRecoveryRecord(string wav, double offset) { }
     private bool finalizingReplay, consumeReplay, wasPlayModeBeforeRender;
     private object sourceReplay, gameObject;
     private SpectreAPI.RenderEndStatus endStatus;
     private string endOutput, endError;
-    private int preW = 2, preH = 2, fps = 60, hardware, container;
+    private int preW = 2, preH = 2, fps = 60, outputFps = 60, hardware, container;
     private bool preFlip, tenBit, hdr10;
     private string encoderPath = "controlled-encoder", rawVideoPath = "job/controlled/raw", outputPath = "out.mp4";
     private FixtureOptions options = new();
@@ -324,6 +327,7 @@ public sealed partial class JobSubject
     private bool isCpuRetry, cpuRetryStartSignalSet, cpuRetryStartFailed;
     private string cpuRetryStartFailure;
     private scrController cpuRetryPreviousController, cpuRetryStartController;
+    private readonly Stack<IEnumerator> cpuRetryRestartWaits = new();
     private int requestedStartFloor;
     private void ReleaseGameControl() { }
     private void ReportEnd(SpectreAPI.RenderEndStatus status, string output, string error) { }
@@ -541,9 +545,9 @@ public sealed class Subject
             .Where(s => s is ExpressionStatementSyntax || s is YieldStatementSyntax).Select(s => s.ToFullString()));
         // Retain production readiness/cancellation loops and capture accounting, replacing
         // only the Unity/audio/encoder boundaries with controlled objects.
-        var captureStep = statements.Where(s => s.ToString() is "mixdown.CaptureFrame();"
-            or "frames.Grab(frameIndex);" or "frameIndex++;").ToArray();
-        if (captureStep.Length != 3) throw new InvalidOperationException("capture step extraction changed");
+        int stepStart = statements.Select((s, i) => (s, i)).Single(p => p.s.ToString() == "mixdown.CaptureFrame();").i;
+        int stepEnd = statements.Select((s, i) => (s, i)).Single(p => p.s.ToString() == "frameIndex++;").i;
+        var captureStep = statements.Skip(stepStart).Take(stepEnd - stepStart + 1).ToArray();
         var captureFlush = statements.OfType<WhileStatementSyntax>()
             .Single(w => w.Condition.ToString() == "!Flush()");
         string captureFlow = captureLoop.WithStatement(SyntaxFactory.Block(
@@ -586,7 +590,7 @@ namespace SpectreReplay.Features.VideoRender
         public sealed class FrameBoundary
         {
             public int InFlight, MaxInFlight = 2, Captures;
-            public void Grab(int index) { Captures++; InFlight++; }
+            public void Grab(int index, double? frameSongPosition) { Captures++; InFlight++; }
         }
         public sealed class AudioBoundary
         {
@@ -598,6 +602,9 @@ namespace SpectreReplay.Features.VideoRender
         public bool cancelRequested, sceneExited, GpuReady;
         public bool QueueReady = true;
         private int frameIndex, hardStop = 2;
+        private int fps = 50, outputFps = 50, capturedFrames;
+        private double? frameSongPosition = null;
+        private readonly Queue<int> captureRepeats = new();
         private bool Flush()
         {
             if (cancelRequested) throw new OperationCanceledException();
@@ -715,10 +722,13 @@ public static class RenderRepairFixture_BackpressurePause
     }
 }
 """;
-        return RunFixture("BackpressurePause", fixture);
+        return RunFixture("BackpressurePause", Real("Features/VideoRender/Pipeline/RenderFrameSchedule.cs"), fixture);
     }
 
     internal static int RunFixture(string name, params string[] sources)
+        => RunFixtureWithReferences(name, Array.Empty<string>(), sources);
+
+    internal static int RunFixtureWithReferences(string name, string[] references, params string[] sources)
     {
         try
         {
@@ -726,6 +736,7 @@ public static class RenderRepairFixture_BackpressurePause
                 .Split(Path.PathSeparator)
                 .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location,
                     StringComparison.OrdinalIgnoreCase))
+                .Concat(references)
                 .Select(p => MetadataReference.CreateFromFile(p));
             var compilation = CSharpCompilation.Create("RenderRepair_" + name + "_" + Guid.NewGuid().ToString("N"),
                 sources.Select(source => CSharpSyntaxTree.ParseText(source)), trusted,

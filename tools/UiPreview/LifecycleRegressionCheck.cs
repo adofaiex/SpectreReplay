@@ -59,7 +59,7 @@ internal static class LifecycleRegressionCheck
                     .AddModifiers(SyntaxFactory.Token(SyntaxKind.StaticKeyword).WithTrailingTrivia(SyntaxFactory.Space))), StringComparison.Ordinal)
                 .Replace("__PREPARE_BRANCH__", prepareBranch, StringComparison.Ordinal)
                 .Replace("__CPU_RETRY_LEVEL__", string.Join("\n", render.Members.OfType<MethodDeclarationSyntax>()
-                    .Where(m => m.Identifier.ValueText is "RestartLevelForCpuRetry" or "ClearCpuRetryStart")
+                    .Where(m => m.Identifier.ValueText is "RestartLevelForCpuRetry" or "ClearCpuRetryStart" or "DisposeCpuRetryRestartWaits")
                     .Select(m => m.Modifiers.Any(SyntaxKind.StaticKeyword) ? Source(m) : StaticSource(m))), StringComparison.Ordinal)
                 .Replace("__SAVE_GLOBAL__", StaticSource(Method("Features/VideoRender/Pipeline/VideoRenderJob.cs", "VideoRenderJob", "SaveGlobalState")), StringComparison.Ordinal)
                 .Replace("__RESTORE_GLOBAL__", StaticSource(Method("Features/VideoRender/Pipeline/VideoRenderJob.cs", "VideoRenderJob", "RestoreGlobalState")), StringComparison.Ordinal)
@@ -145,6 +145,13 @@ public static class LifecycleFixture
     __SAVE_GLOBAL__
     __RESTORE_GLOBAL__
     __SAVED_FIELDS__
+    static bool globalStateSaved, autoRestart;
+    static readonly RandomScopeBoundary randomScope = new RandomScopeBoundary();
+    sealed class RandomScopeBoundary : IDisposable
+    {
+        public void ApplyExisting(IEnumerable<scrDecoration> decorations) { }
+        public void Dispose() { }
+    }
     static void BeginCaptureClock(int fps) { __CAPTURE_CLOCK__ }
     static int requestedStartFloor;
     static IEnumerator PrepareLevel() { __PREPARE_BRANCH__ yield break; }
@@ -155,6 +162,7 @@ public static class LifecycleFixture
     static string cpuRetryStartFailure;
     static scrController cpuRetryPreviousController;
     static scrController cpuRetryStartController;
+    static readonly Stack<IEnumerator> cpuRetryRestartWaits = new();
     static ReplayData sourceReplay;
     static bool playbackLive, cancelRequested, sawPositivePosition;
     static string playbackRejectReason;
@@ -355,6 +363,10 @@ public static class LifecycleFixture
     static void RenderManualStart()
     {
         ADOBase.editor = null;
+        Application.targetFrameRate = 93;
+        RestoreGlobalState();
+        Check(Application.targetFrameRate == 93 && !globalStateSaved,
+            "OF13 failure before global snapshot leaves existing game state untouched");
         requestedStartFloor = 0;
         var waiting = RenderWait();
         var controller = scrController.instance;
@@ -540,6 +552,8 @@ static class ReplayInputBridge { public static void Edge(ushort key, bool presse
 namespace SpectreReplay.Features.Compat { static class HitMarginCompat { public static bool HasXPerfect = true; public static double XAcc(int[] counts) => LifecycleFixture.BaseAccuracy; public static double LegacyXAcc(int[] counts) => LifecycleFixture.CrossAccuracy; public static double LegacyAccuracy(int[] counts) => 1.0; } }
 class scrController { public static int checkpointsUsed, Restarts; public static scrController instance; public States state; public bool setupComplete, isCutscene, levelWasSkipped; public void Restart() { Restarts++; } public IEnumerator ResetCustomLevel() { yield break; } }
 class scnGame { public bool isLoading; }
+class scrDecoration { }
+class scrDecorationManager { public static scrDecorationManager instance; public List<scrDecoration> allDecorations = new List<scrDecoration>(); }
 enum States { Start, Countdown, PlayerControl, Checkpoint, Fail2 }
 static class AudioListener { public static bool pause; }
 static class Mathf { public static int Max(int a, int b) => Math.Max(a, b); public static float Max(float a, float b) => Math.Max(a, b); public static int Clamp(int value, int min, int max) => Math.Clamp(value, min, max); }

@@ -10,7 +10,11 @@ internal static class ReadbackLifetimeCheck
         => RenderRepairCheck.RunFixture("ReadbackLifetime",
             SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/FrameBufferOwnership.cs"),
             SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/VideoFrameSource.cs"),
-            Boundary, Fixture);
+            SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Data/CursorSample.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Runtime/CursorTrackSampler.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderClock.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderFrameSchedule.cs"),
+            RenderFrameTimingCheck.CursorJobSource(), Boundary, Fixture);
 
     private const string Boundary = """
 using System;
@@ -35,6 +39,15 @@ namespace UnityEngine
     public struct Vector3 { public float x, y; }
     public static class Input { public static Vector3 mousePosition; public static bool mousePresent = true; }
     public static class Screen { public static int width = 2, height = 1; }
+    public sealed class WaitForEndOfFrame { }
+    public static class AudioSettings { public static double dspTime; }
+    public static class Mathf
+    {
+        public static int CeilToInt(float x) => (int)Math.Ceiling(x);
+        public static int Max(int x, int y) => Math.Max(x, y);
+        public static float Max(float x, float y) => Math.Max(x, y);
+        public static int Min(int x, int y) => Math.Min(x, y);
+    }
     public class RenderTexture : Object
     {
         public RenderTexture(int w, int h, int depth, RenderTextureFormat format) { }
@@ -51,7 +64,7 @@ namespace UnityEngine
         public bool orthographic, allowHDR, allowMSAA;
     }
     public static class Graphics { public static void Blit(RenderTexture a, RenderTexture b) { } }
-    public static class Debug { public static void LogException(Exception error) { } }
+    public static class Debug { public static void Log(object message) { } public static void LogException(Exception error) { } }
 }
 namespace UnityEngine.Experimental.Rendering
 {
@@ -126,25 +139,34 @@ public sealed class scrCamera
     public static scrCamera instance = new();
     public UnityEngine.Camera Bgcamstatic = new(), BGcam = new(), camobj = new();
 }
-namespace SpectreReplay.Features.Replay
+public enum States { Countdown, Checkpoint, PlayerControl }
+public sealed class scrController { public static scrController instance = new(); public States state = States.PlayerControl; }
+public sealed class Song { public float pitch = 1; }
+public sealed class scrConductor
 {
-    public struct CursorSample { }
-    public static class CursorTrackSampler
-    {
-        public static bool Sample(IReadOnlyList<CursorSample> track, double song, out float x, out float y)
-        { x = y = 0; return false; }
-    }
+    public Song song = new(); public bool hasSongStarted;
+    public double dspTimeSong, addoffset; public static float calibration_i;
+    public int countdownTicks = 4; public float countdownSpeedMultiplier = 1, crotchetAtStart = 0.5f;
 }
+public sealed class Mixdown { public int Captures; public void CaptureFrame() => Captures++; }
+public static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
 namespace SpectreReplay.Features.VideoRender
 {
+    internal static class UnscaledDeltaPin { public static int Ticks; public static void TickFrame() => Ticks++; }
     internal static class VideoRender
     {
         public static VideoSurface? CurrentSurface;
-        public static bool TryReadPinnedPosition(out double song) { song = 0; return false; }
+        public static bool Pinned;
+        public static double PinnedSongPosition;
+        public static VideoRenderJob Current = new();
+        public static void PinTimeline(double song) { Pinned = true; PinnedSongPosition = song; }
+        public static bool TryReadPinnedPosition(out double song) { song = PinnedSongPosition; return Pinned; }
     }
+    internal sealed class VideoRenderJob { public int FramesTotal; }
+
     public static class RenderOverlayCapture
     {
-        public static void InstallClockOverride() { }
+        public static void InstallClockOverride(IReadOnlyList<string> excludeTypes = null) { }
         public static void InstallCameraCapture(UnityEngine.Camera camera) { }
         public static void ReapplyIfNeeded() { }
         public static void Restore() { }
@@ -188,7 +210,7 @@ public static class RenderRepairFixture_ReadbackLifetime
         var r = new List<string>();
         AsyncGPUReadback.Reset();
         var source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(10);
+        source.Grab(10, null);
         AsyncGPUReadback.Complete(0, 0x31);
         AsyncGPUReadback.NextFrame(); // Encoding backpressure: native result is already disposed.
         Check(r, Take(source, 10, 0x31, out byte[] delayed) && source.SubstituteMissing == 0,
@@ -198,11 +220,11 @@ public static class RenderRepairFixture_ReadbackLifetime
 
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(0);
+        source.Grab(0, null);
         AsyncGPUReadback.Complete(0, 0x11);
         bool seed = Take(source, 0, 0x11, out byte[] first);
         source.RecycleOrHold(first);
-        source.Grab(1);
+        source.Grab(1, null);
         AsyncGPUReadback.Complete(1, 0x22);
         AsyncGPUReadback.NextFrame();
         Check(r, seed && Take(source, 1, 0x22, out _) && source.SubstituteCount == 0,
@@ -211,7 +233,7 @@ public static class RenderRepairFixture_ReadbackLifetime
 
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(0); source.Grab(1);
+        source.Grab(0, null); source.Grab(1, null);
         AsyncGPUReadback.Complete(1, 0x42);
         bool waitsForHead = !source.TryTake(out _, out _, out _);
         AsyncGPUReadback.NextFrame();
@@ -224,7 +246,7 @@ public static class RenderRepairFixture_ReadbackLifetime
 
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(0); source.Grab(1); source.Grab(2);
+        source.Grab(0, null); source.Grab(1, null); source.Grab(2, null);
         AsyncGPUReadback.Complete(0, 0x71);
         AsyncGPUReadback.Complete(2, 0x73); // Later success must not become frame 1's fallback.
         AsyncGPUReadback.Complete(1, 0, error: true);
@@ -239,7 +261,7 @@ public static class RenderRepairFixture_ReadbackLifetime
 
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(0);
+        source.Grab(0, null);
         source.Dispose();
         int readsBeforeCloseCallback = AsyncGPUReadback.NativeReads;
         AsyncGPUReadback.Complete(0, 0x51);
@@ -252,7 +274,7 @@ public static class RenderRepairFixture_ReadbackLifetime
         {
             AsyncGPUReadback.Reset();
             source = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1, tenBit: mode == 1, hdr10: mode == 2);
-            source.Grab(0);
+            source.Grab(0, null);
             AsyncGPUReadback.Complete(0, 0x61, length: mode == 0 ? 8 : 16);
             AsyncGPUReadback.NextFrame();
             bool ok = Take(source, 0, 0x61, out byte[] pixels);
@@ -265,7 +287,7 @@ public static class RenderRepairFixture_ReadbackLifetime
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1) { DrawCursor = true };
         UnityEngine.Input.mousePosition = new UnityEngine.Vector3 { x = 7 };
-        source.Grab(0);
+        source.Grab(0, null);
         UnityEngine.Input.mousePosition = new UnityEngine.Vector3 { x = 9 };
         AsyncGPUReadback.Complete(0, 0x21);
         AsyncGPUReadback.NextFrame();
@@ -274,11 +296,11 @@ public static class RenderRepairFixture_ReadbackLifetime
 
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(0);
+        source.Grab(0, null);
         AsyncGPUReadback.Complete(0, 0x81);
         bool beforeCopyFailure = Take(source, 0, 0x81, out first);
         source.RecycleOrHold(first);
-        source.Grab(1);
+        source.Grab(1, null);
         AsyncGPUReadback.Complete(1, 0x82, throwOnCopy: true);
         Check(r, beforeCopyFailure && Take(source, 1, 0x81, out fallback) && source.SubstituteCount == 1,
             "RF08 原生复制异常不发布半成品或外抛，仍顶替最近成功帧");
@@ -287,15 +309,73 @@ public static class RenderRepairFixture_ReadbackLifetime
 
         AsyncGPUReadback.Reset();
         source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
-        source.Grab(0);
+        source.Grab(0, null);
         AsyncGPUReadback.Complete(0, 0x91, length: 4);
         bool invalid = source.TryTake(out int invalidIndex, out byte[] invalidPixels, out bool invalidFailed);
-        source.Grab(1);
+        source.Grab(1, null);
         AsyncGPUReadback.Complete(1, 0x92);
         Check(r, invalid && invalidIndex == 0 && invalidFailed && invalidPixels == null
                 && source.SubstituteMissing == 1 && Take(source, 1, 0x92, out _),
             "RF09 长度异常仍按失败交付且不污染后续成功帧");
         source.Dispose();
+
+        AsyncGPUReadback.Reset();
+        UnityEngine.Screen.width = 200;
+        var track = new[]
+        {
+            new SpectreReplay.Features.Replay.CursorSample { SongPosition = 0, X = 0, Y = 0 },
+            new SpectreReplay.Features.Replay.CursorSample { SongPosition = 1, X = 1, Y = 1 }
+        };
+        source = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1)
+        { DrawCursor = true, CursorTrack = track };
+        VideoRender.Pinned = true; VideoRender.PinnedSongPosition = 0.95;
+        source.Grab(0, 0.25);
+        source.Grab(1, 0.75);
+        AsyncGPUReadback.Complete(1, 0x42, length: source.Width * source.Height * 4);
+        bool fifoHeld = !source.TryTake(out _, out _, out _);
+        AsyncGPUReadback.Complete(0, 0x41, length: source.Width * source.Height * 4);
+        AsyncGPUReadback.NextFrame();
+        VideoRender.PinnedSongPosition = 10;
+        Check(r, fifoHeld && Take(source, 0, 50, out _) && Take(source, 1, 150, out _),
+            "FPS04 real cursor sampler uses supplied pixel phase, not advanced pin, through delayed out-of-order readback");
+        source.Dispose();
+
+        bool callerPhase = true;
+        foreach ((int sim, int output) in new[] { (15,60), (59,60), (60,60), (120,60), (480,15) })
+        foreach (VideoSurface surface in new[] { VideoSurface.CleanCamera, VideoSurface.WholeScreen })
+        foreach (int mode in new[] { 0, 1, 2 }) // stable pin, first pin, destroyed conductor
+        {
+            AsyncGPUReadback.Reset(); UnscaledDeltaPin.Ticks = 0;
+            VideoRender.Pinned = mode != 1; VideoRender.PinnedSongPosition = 0.5;
+            UnityEngine.Input.mousePosition = new UnityEngine.Vector3 { x = 77 };
+            var capture = new CaptureSubject { fps = sim, outputFps = output, clock = new RenderClock(sim),
+                anchorSongPosition = 0.5, timelinePinned = mode != 1,
+                frames = new VideoFrameSource(surface, 2, 1) { DrawCursor = true,
+                    CursorTrack = new[] {
+                        new SpectreReplay.Features.Replay.CursorSample { SongPosition = 0.5, X = 0.25f },
+                        new SpectreReplay.Features.Replay.CursorSample { SongPosition = 0.5 + 1.0/sim, X = 0.75f } } } };
+            if (mode == 2) capture.conductor = null;
+            var flow = capture.Step();
+            bool reachedEof = flow.MoveNext() && flow.Current is UnityEngine.WaitForEndOfFrame;
+            // Model the rendered world at EOF; a replay callback may adjust pin during Update.
+            // The sample must be read after that callback, not before the EOF yield.
+            VideoRender.PinnedSongPosition = 0.5;
+            bool finished = !flow.MoveNext();
+            VideoRender.PinnedSongPosition = 10;
+            AsyncGPUReadback.Complete(0, 0x51, length: capture.frames.Width * capture.frames.Height * 4);
+            AsyncGPUReadback.NextFrame();
+            byte expected = mode == 1 ? (byte)77 : (byte)50;
+            callerPhase &= reachedEof && finished && capture.clock.FrameIndex == 1
+                && UnscaledDeltaPin.Ticks == 1 && capture.mixdown.Captures == 1
+                && capture.captureRepeats.Count == 1
+                && capture.captureRepeats.Dequeue() == RenderFrameSchedule.Repeats(0, sim, output)
+                && Take(capture.frames, 0, expected, out _);
+            capture.frames.Dispose();
+        }
+        Check(r, callerPhase,
+            "FPS05 production EOF caller preserves world/cursor phase across FPS, surfaces, first pin and destroyed conductor");
+        UnityEngine.Screen.width = 2;
+        VideoRender.Pinned = false; VideoRender.PinnedSongPosition = 0;
         return r.ToArray();
     }
 }

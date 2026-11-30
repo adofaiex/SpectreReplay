@@ -1260,9 +1260,9 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "㊴a 帧源必须无条件调 RenderOverlayCapture.InstallClockOverride，且在 surface 分支之前（两种来源的雨速都依赖它）",
                 "Features\\VideoRender\\Pipeline\\VideoFrameSource.cs",
-                s => s.Contains("RenderOverlayCapture.InstallClockOverride()", StringComparison.Ordinal)
+                s => s.Contains("RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes)", StringComparison.Ordinal)
                     && s.Contains("RenderOverlayCapture.InstallCameraCapture(", StringComparison.Ordinal)
-                    && s.IndexOf("RenderOverlayCapture.InstallClockOverride()", StringComparison.Ordinal)
+                    && s.IndexOf("RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes)", StringComparison.Ordinal)
                         < s.IndexOf("if (surface == VideoSurface.CleanCamera)", StringComparison.Ordinal));
             fail += Check(projectRoot,
                 "㊴b 雨滴时钟必须换轨到虚拟时钟（墙钟雨滴在慢放成片里是快放废片）",
@@ -1310,7 +1310,7 @@ namespace UiPreview
                 "Features\\VideoRender\\Pipeline\\VideoRenderJob.cs",
                 s => IndexBefore(s,
                     "if (frameIndex == 0)\n                ReplayPlayer.SyncQuartzHeld();",
-                    "frames.Grab(frameIndex);"));
+                    "frames.Grab(capturedFrames++, frameSongPosition);"));
             fail += Check(projectRoot,
                 "㊴h 帧源构造失败必须回滚 Quartz/时钟、相机目标和预览纹理",
                 "Features\\VideoRender\\Pipeline\\VideoFrameSource.cs",
@@ -1506,7 +1506,7 @@ namespace UiPreview
                 "成功帧回收必须走 RecycleOrHold（保留帧不提前回池）",
                 "Features\\VideoRender\\Pipeline\\VideoRenderJob.cs",
                 s => s.Contains("pendingRecycle = frames.RecycleOrHold", StringComparison.Ordinal)
-                    && s.Contains("encoder.TrySubmit(pendingPixels, pendingPixels.Length, 1, pendingRecycle", StringComparison.Ordinal)
+                    && s.Contains("encoder.TrySubmit(pendingPixels, pendingPixels.Length, pendingRepeats, pendingRecycle", StringComparison.Ordinal)
                     && !s.Contains("frames.Recycle,", StringComparison.Ordinal));
             // 渲染期歌曲排程推迟（2026-11-08 用户实测：画面源冷启动 1.3s 实时
             // 烧掉剩余倒计时，成片从歌曲 0 拍开始，倒计时整段丢失）。三条硬序：
