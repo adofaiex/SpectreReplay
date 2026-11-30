@@ -20,10 +20,21 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private VideoRender.RenderRange renderRange;
     // 本次作业绑定的硬件后端；CPU 重跑时在 Launch 读取一次，后续 resize 重建沿用。
     private VideoEncoder.HardwareBackend hardware;
+    private bool isCpuRetry;
+    private bool autoRestart;
+    private bool cpuRetryStartSignalSet;
+    // 复位失败（无控制器/超时）先落字段再由 Phases 统一上报：协程体内不能
+    // throw——嵌套协程的异常会被 Unity 吞掉，Phases 永远等不到失败信号。
+    private bool cpuRetryStartFailed;
+    private string cpuRetryStartFailure;
+    private scrController cpuRetryPreviousController;
+    private scrController cpuRetryStartController;
+    private readonly Stack<IEnumerator> cpuRetryRestartWaits = new();
     private RenderEncodingSettings options;
     private ReplayData sourceReplay;
     private bool finalizingReplay;
     internal string ActualEncoder => encoder?.ActualEncoder;
+    internal bool IsCpuRetryFor(ReplayData source) => isCpuRetry && ReferenceEquals(sourceReplay, source);
 
     private volatile bool cancelRequested;
     private VideoFrameSource frames;
@@ -37,6 +48,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private string wavPath;
     private byte[] blackout;
     private int delivered;
+    private int deliveredOutputFrames;
+    private int pendingRepeats;
+    private readonly Queue<int> captureRepeats = new();
     // 只接管背景视频的时钟；播放、歌曲 pitch 和 vidOffset 仍由游戏控制。
     private readonly List<UnityEngine.Video.VideoPlayer> pinnedVideos = new();
     private readonly List<UnityEngine.Video.VideoTimeUpdateMode> pinnedVideoClockModes = new();
@@ -70,6 +84,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
     // 主线程 Phases 里落值（校准读游戏静态属性），工作线程只读 —— Thread.Start
     // 自带 happens-before，无需 volatile（double 也没有 volatile 可用）。
     private double muxAudioOffsetSec;
+    private bool preserveWorkspace;
+    private readonly RenderRandomScope randomScope = new();
+    private double drainSeconds, muxSeconds;
 
     // 保存并恢复的全局状态
     private int savedCaptureFramerate;
@@ -78,6 +95,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private bool savedRunInBackground;
     private bool savedAudioPause;
     private int savedCheckpointNum;
+    private bool globalStateSaved;
 
     internal static VideoRenderJob Launch(string encoderPath, VideoRender.RenderRange range,
         RenderEncodingSettings settings = null)
@@ -91,7 +109,10 @@ internal sealed class VideoRenderJob : MonoBehaviour
         job.renderRange = range;
         job.options = settings ?? new RenderEncodingSettings();
         job.sourceReplay = SpectreState.data;
-        job.hardware = VideoRender.ForceCpuNextRun
+        job.wasPlayModeBeforeRender = SpectreState.PlayMode;
+        job.isCpuRetry = VideoRender.ForceCpuNextRun;
+        job.autoRestart = VideoRenderQueue.AutoStartRequested;
+        job.hardware = job.isCpuRetry
             ? VideoEncoder.HardwareBackend.Cpu
             : job.options.Hardware;
         return job;
@@ -242,7 +263,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     /// 残留值，不是玩家当前的选择——首次打开关卡时它为 0，正是「首次渲染从
     /// 第 0 块开始、必须先播一次才正常」的成因。
     /// </summary>
-    private int ResolveRequestedStartFloor()
+    internal static int ResolveRequestedStartFloor()
     {
         try
         {
@@ -358,7 +379,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
     private IEnumerator Phases()
     {
-        int fps = Math.Max(1, options.Fps);
+        int fps = Math.Max(1, options.SimulationFps);
+        int outputFps = Math.Max(1, options.Fps);
         VideoRender.RenderRange range = renderRange.Enabled ? renderRange : VideoRender.RenderRange.Full;
         // 起点 = **编辑器里当前选中的地板**，必须在下面的重启/切模式之前抓取。
         //
@@ -403,6 +425,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         bool tenBit = options.TenBit;
         int preW = cleanCamera ? options.Width : Screen.width;
         int preH = cleanCamera ? options.Height : Screen.height;
+        CheckDiskBudget(outputPath, preW, preH, AudioSettings.outputSampleRate, 8);
+        randomScope.Begin(options.FixedSeed, options.Seed);
         bool preFlip = cleanCamera;
         _encoderPreStartError = null;
         _encoderPreStart = new System.Threading.Thread(() =>
@@ -412,7 +436,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             try
             {
                 enc = new VideoEncoder(encoderPath, rawVideoPath, outputPath,
-                    preW, preH, fps,
+                    preW, preH, outputFps,
                     (VideoEncoder.Quality)options.Quality, options.QualityTier, preFlip,
                     container,
                     (VideoEncoder.VideoCodec)options.Codec,
@@ -505,8 +529,24 @@ internal sealed class VideoRenderJob : MonoBehaviour
         {
             int floorLimit = ADOBase.lm != null && ADOBase.lm.listFloors != null ? ADOBase.lm.listFloors.Count - 1 : 0;
             GCS.checkpointNum = Mathf.Clamp(requestedStartFloor, 0, Math.Max(0, floorLimit));
-            // 普通关卡只准备回放，保留当前预备状态，等待玩家按键起跑。
-            // CPU 重试也沿用这个入口，不替玩家重载关卡或自动起跑。
+            // 普通关卡首次渲染等待玩家起跑；自动 CPU 重试则按原生重开流程复位现场。
+            if (isCpuRetry || autoRestart)
+            {
+                yield return RestartLevelForCpuRetry();
+                if (cancelRequested)
+                {
+                    ClearCpuRetryStart();
+                    NotifyCanceled();
+                    yield break;
+                }
+                if (cpuRetryStartFailed)
+                {
+                    string failure = cpuRetryStartFailure;
+                    ClearCpuRetryStart();
+                    NotifyFailed(failure);
+                    yield break;
+                }
+            }
         }
 
         SetPhase(VideoRender.Phase.WaitingPlayback, "rendervideo.stage.waiting", "");
@@ -536,7 +576,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
         // 就位：画面源 + 混音轨 + 编码器
         System.Diagnostics.Stopwatch setupSw = System.Diagnostics.Stopwatch.StartNew();
-        frames = new VideoFrameSource((VideoSurface)options.Surface, options.Width, options.Height, tenBit, hdr10);
+        frames = new VideoFrameSource((VideoSurface)options.Surface, options.Width, options.Height, tenBit, hdr10,
+            options.OverlayExcludeTypes);
         LogTiming("frame-src", setupSw.ElapsedMilliseconds + "ms");
         // 指针是否进成片，由设置决定；具体在哪一层画见 CursorOverlay 与 VideoFrameSource.Flight。
             // 10-bit（8 字节/像素）第一版禁用光标叠加：CursorOverlay 仍按 4 字节绘制。
@@ -546,6 +587,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         frames.CursorTrack = data?.CursorTrack;
         setupSw.Restart();
         mixdown = new VideoAudioTrack(wavPath, fps);
+        CheckDiskBudget(outputPath, frames.Width, frames.Height, mixdown.SampleRate, mixdown.Channels, conductor.song.pitch);
         LogTiming("mixdown", setupSw.ElapsedMilliseconds + "ms");
         if (mixdown.Dead)
         {
@@ -600,7 +642,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             {
                 EncoderPreStartOwnership<VideoEncoder>.CreateAndBeginReplacement(
                     () => new VideoEncoder(encoderPath, rawVideoPath, outputPath,
-                        frames.Width, frames.Height, fps,
+                        frames.Width, frames.Height, outputFps,
                         (VideoEncoder.Quality)options.Quality, options.QualityTier, frames.NeedsRowFlip,
                         container,
                         (VideoEncoder.VideoCodec)options.Codec,
@@ -643,6 +685,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
             UnscaledDeltaPin.Install(fps);
         Time.captureFramerate = fps;
         UnscaledDeltaPin.InstallDsp();
+        // 首次普通渲染不会再经过 ResetParticle；从真实谱面装饰关系补种已有自动粒子。
+        // 此时已钉住时钟，避免手动起跑/预启动耗时改变它们在第一帧前的随机历史。
+        randomScope.ApplyExisting(scrDecorationManager.instance?.allDecorations);
         // **顺序敏感**：dsp 钉扎与 captureFramerate 必须先于 Release——排程
         // （StartMusic 协程）读到的 dspTime 从此就是虚拟时钟，且从本帧起每个
         // Unity 帧都会被捕获，游戏时钟与原生音频逐帧锁定，倒计时从成片
@@ -665,8 +710,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         delivered = 0;
         // 进度总数先给宽裕粗估：排程刚释放，songposition 尚未落地，EstimateFrames
         // 没有可靠起点；时间轴钉扎那一刻（见循环内 timelinePinned 段）按硬事实重算。
-        VideoRender.Current.FramesTotal = Math.Max(fps,
-            Mathf.CeilToInt((float)((ReplayEndSongPosition() + 6.0) * fps)));
+        VideoRender.Current.FramesTotal = Math.Max(outputFps,
+            Mathf.CeilToInt((float)((ReplayEndSongPosition() + 6.0) * outputFps)));
         // 回放终点的绝对歌曲时间。**结束判定必须同时看它**，不能只等
         // is_playing 翻假——见循环里 endFrame 的说明。
         double replayEndSong = ReplayEndSongPosition();
@@ -676,6 +721,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         replayEndSong = replayEndSongPosition;
         if (replayEndSong <= 0.0) replayEndSong = double.MaxValue;
         captureClock = System.Diagnostics.Stopwatch.StartNew();
+        VideoRender.Current.Encoder = encoder.ActualEncoder ?? "";
         VideoRender.Current.Detail = Path.GetFileName(outputPath);
         SetPhase(VideoRender.Phase.Capturing, "rendervideo.stage.rendering", VideoRender.Current.Detail);
         LogTiming("capture-ready");
@@ -684,9 +730,10 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // （见 Patch_StartRewind → NotifyPlaybackRestarted）。
         VideoRender.CaptureInProgress = true;
         int frameIndex = 0;
+        int capturedFrames = 0;
         // hardStop 是防死循环的保险丝。粗估总数 + 60s 起步，时间轴钉扎那一刻
         // 会按「锚点 → 回放终点」的硬事实收紧重算（见循环内 timelinePinned 段）。
-        int hardStop = VideoRender.Current.FramesTotal + 60 * fps;
+        int hardStop = Mathf.CeilToInt(VideoRender.Current.FramesTotal / (float)outputFps * fps) + 60 * fps;
         int tailFrames = Mathf.CeilToInt(tailSeconds * fps);
         int endFrame = -1;
         bool wasPlaying = SpectreState.is_playing;
@@ -711,6 +758,10 @@ internal sealed class VideoRenderJob : MonoBehaviour
             // 从 Unity 原生时间步计算起就正常推进，而不是在 Update 后半途解冻。
             UnscaledDeltaPin.EndBackpressureWait();
             yield return new WaitForEndOfFrame();
+
+            // 像素已按这一时刻完成；下面推进的是下一模拟帧，不能用于本帧光标。
+            double? frameSongPosition = VideoRender.TryReadPinnedPosition(out double renderedPosition)
+                ? renderedPosition : (double?)null;
 
             // 早期帧逐帧计时：首帧与头几帧若慢，间隙会直接落在日志里
             long frameTicks = _jobClock.ElapsedMilliseconds;
@@ -824,8 +875,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     int timelineStop = replayEndSongPosition > audioAnchor
                         ? Mathf.CeilToInt((float)((replayEndSongPosition - audioAnchor) / pitch * fps))
                         : 0;
-                    VideoRender.Current.FramesTotal = Mathf.Max(1,
-                        Mathf.CeilToInt((float)(pinnedElapsed * fps)) + timelineStop + tailFrames);
+                    VideoRender.Current.FramesTotal = RenderFrameSchedule.OutputFrames(Mathf.Max(1,
+                        Mathf.CeilToInt((float)(pinnedElapsed * fps)) + timelineStop + tailFrames), fps, outputFps);
                     hardStop = Math.Max(hardStop, frameIndex + timelineStop + 60 * fps);
                     int countdownTickCount = Mathf.Max(1, conductor.countdownTicks);
                     float countdownSpeed = Mathf.Max(0.01f, conductor.countdownSpeedMultiplier);
@@ -893,7 +944,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
             }
 
             mixdown.CaptureFrame();
-            frames.Grab(frameIndex);
+            int repeats = RenderFrameSchedule.Repeats(frameIndex, fps, outputFps);
+            if (repeats > 0)
+            {
+                captureRepeats.Enqueue(repeats);
+                frames.Grab(capturedFrames++, frameSongPosition);
+            }
             frameIndex++;
 
             // 星球平滑度记账（见字段注释）：采样本帧星球角度与上一帧求差。
@@ -966,6 +1022,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
             if (frameIndex % (fps * 5) == 0)
             {
+                string diskWarning = RenderDiskBudget.Check(RenderDiskBudget.Demand(tempDir, outputPath, 0, 0));
+                if (diskWarning.Length > 0) Debug.LogWarning("[SpectreReplay] disk check unavailable: " + diskWarning);
                 double ideal = frameIndex / (double)fps;
                 // **这一段必须自己做空值防护。** 上面 :261 已经因为"跨结算转场时
                 // conductor/song 会被销毁"而加了同样的判断，这里漏了：一旦转场后
@@ -1045,10 +1103,10 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
         if (cancelRequested) { NotifyCanceled(); yield break; }
 
-        if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, frameIndex))
+        if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, capturedFrames))
         {
             NotifyFailed("GPU readback drain incomplete (delivered=" + delivered
-                + ", captured=" + frameIndex + ", inFlight=" + frames.InFlight + ")");
+                + ", captured=" + capturedFrames + ", inFlight=" + frames.InFlight + ")");
             yield break;
         }
 
@@ -1081,6 +1139,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // **为什么不在这里 yield 分帧而是整段交给工作线程**：排空是「等别人干完活」，
         // 不是「我们自己有活要分摊」。分帧让出只是把冻结切成许多 16ms 的小卡顿，
         // 用户看到的仍是界面不响应；而工作线程能真正做到并行。
+        VideoRender.Current.CaptureSeconds = captureClock?.Elapsed.TotalSeconds ?? 0;
         captureClock = null;
         VideoRender.Current.EtaSeconds = -1;
         SetPhase(VideoRender.Phase.Finalizing, "rendervideo.stage.finalizing", Path.GetFileName(outputPath));
@@ -1106,6 +1165,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 所以这里对 cancelRequested 不做任何事——等它自然结束后再按取消上报。
         while (!finalizeDone)
             yield return null;
+        VideoRender.Current.DrainSeconds = drainSeconds;
+        VideoRender.Current.MuxSeconds = muxSeconds;
+        Debug.Log("[SpectreReplay] " + VideoRender.Diagnostics());
 
         if (cancelRequested || finalizeError is OperationCanceledException)
         {
@@ -1192,9 +1254,13 @@ internal sealed class VideoRenderJob : MonoBehaviour
         {
             try
             {
+                var phaseClock = System.Diagnostics.Stopwatch.StartNew();
                 enc.FinishVideo(() => cancelRequested);
+                drainSeconds = phaseClock.Elapsed.TotalSeconds;
+                phaseClock.Restart();
                 try
                 {
+                    SaveRecoveryRecord(wav, audioOffset);
                     enc.MuxWith(wav, audioOffset, () => cancelRequested);
                 }
                 catch (Exception muxEx)
@@ -1202,6 +1268,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     finalizeErrorFromMux = true;
                     throw muxEx;
                 }
+                finally { muxSeconds = phaseClock.Elapsed.TotalSeconds; }
             }
             catch (Exception ex)
             {
@@ -1219,12 +1286,20 @@ internal sealed class VideoRenderJob : MonoBehaviour
         finalizeWorker.Start();
     }
 
-    // mux 失败的止损：TearDown 会无条件清掉临时目录，不抢救就把已编码成品陪葬
+    // All recovery metadata is frozen before capture; only promote the reserved byte.
+    private void SaveRecoveryRecord(string wav, double offset)
+        => RenderRecovery.MarkComplete(tempDir);
+
     private void RescueMuxFailure(Exception cause)
     {
+        // Retain the only complete tracks even if the disk cannot fit a manifest
+        // or the legacy rescue copy. Cleanup must never erase this work.
+        preserveWorkspace = true;
         try
         {
             string target = VideoRender.Current.Output;
+            RenderRecovery.Save(tempDir, rawVideoPath, wavPath, target, muxAudioOffsetSec);
+            RenderRecovery.Refresh(Path.Combine(Main.mod.Path, "RenderTemp"));
             string dir = Path.GetDirectoryName(target) ?? "";
             string stem = Path.GetFileNameWithoutExtension(target);
             string videoCopy = Path.Combine(dir, stem + "_videoonly" + Path.GetExtension(rawVideoPath));
@@ -1255,8 +1330,146 @@ internal sealed class VideoRenderJob : MonoBehaviour
         }
         catch (Exception ex)
         {
-            Debug.Log("[SpectreReplay] mux 抢救也失败了（原始流随临时目录清理丢失）: " + ex.Message);
+            Debug.Log("[SpectreReplay] mux 备用副本未完成，原始轨道仍保留在 " + tempDir + ": " + ex.Message);
         }
+    }
+
+    private IEnumerator RestartLevelForCpuRetry()
+    {
+        // 预算从原生重开请求之前开始，不能把 ResetCustomLevel 交给 Unity 嵌套等待：
+        // 原生重复 Wipe 只走 onCancel，而 ResetCustomLevel 没传它，complete 会永远为 false。
+        const double WaitBudgetSeconds = 10.0;
+        var waitClock = System.Diagnostics.Stopwatch.StartNew();
+        if (cancelRequested) yield break;
+        cpuRetryPreviousController = scrController.instance;
+        if (cpuRetryPreviousController == null)
+        {
+            cpuRetryStartFailed = true;
+            cpuRetryStartFailure = "level controller missing before CPU retry restart";
+            yield break;
+        }
+
+        Exception restartError = null;
+        try
+        {
+            // 与 Fail2_Update 相同：自定义关卡原地 Reset，内置关卡重载并替换 controller。
+            if (ADOBase.customLevel != null)
+                cpuRetryRestartWaits.Push(cpuRetryPreviousController.ResetCustomLevel());
+            else
+                cpuRetryPreviousController.Restart();
+        }
+        catch (Exception ex) { restartError = ex; }
+
+        try
+        {
+            while (true)
+            {
+                if (cancelRequested)
+                    yield break;
+                if (restartError != null)
+                {
+                    cpuRetryStartFailed = true;
+                    cpuRetryStartFailure = "CPU retry restart failed: " + restartError.Message;
+                    Debug.LogException(restartError);
+                    yield break;
+                }
+                if (waitClock.Elapsed.TotalSeconds >= WaitBudgetSeconds)
+                {
+                    cpuRetryStartFailed = true;
+                    cpuRetryStartFailure = "CPU retry restart did not reach a fresh start within 10s"
+                        + " (state=" + (scrController.instance != null ? scrController.instance.state.ToString() : "<none>") + ")";
+                    yield break;
+                }
+
+                if (cpuRetryRestartWaits.Count > 0)
+                {
+                    IEnumerator pending = cpuRetryRestartWaits.Peek();
+                    bool advanced = false;
+                    object next = null;
+                    try
+                    {
+                        advanced = pending.MoveNext();
+                        if (advanced) next = pending.Current;
+                        else
+                        {
+                            cpuRetryRestartWaits.Pop();
+                            (pending as IDisposable)?.Dispose();
+                        }
+                    }
+                    catch (Exception ex) { restartError = ex; }
+                    if (restartError != null || !advanced)
+                        continue;
+                    if (next is IEnumerator nested)
+                    {
+                        cpuRetryRestartWaits.Push(nested);
+                        continue;
+                    }
+                    // 当前游戏 ResetCustomLevel 只 yield null。未知的原生等待不能再
+                    // 委托 Unity（否则预算/取消又会失效），应明确失败而不是提前跳过。
+                    if (next != null)
+                    {
+                        restartError = new InvalidOperationException("unsupported CPU retry restart wait: " + next.GetType().FullName);
+                        continue;
+                    }
+                    yield return null;
+                    continue;
+                }
+
+                scrController controller = scrController.instance;
+                // 只能在 Reset 完整退出后接受原地现场；内置关卡则必须等到新 controller。
+                bool ready = controller != null && controller.setupComplete
+                    && (ReferenceEquals(controller, cpuRetryPreviousController)
+                        ? ADOBase.customLevel != null && !ADOBase.customLevel.isLoading
+                        : true);
+                if (ready)
+                {
+                    cpuRetryStartController = controller;
+                    int floorLimit = ADOBase.lm != null && ADOBase.lm.listFloors != null
+                        ? ADOBase.lm.listFloors.Count - 1 : 0;
+                    GCS.checkpointNum = Mathf.Clamp(requestedStartFloor, 0, Math.Max(0, floorLimit));
+
+                    // 只跳过 WaitForStartCo 最后的按键等待；cutscene 与首次手动起跑不变。
+                    if (controller.state == States.Start && !controller.isCutscene && !controller.levelWasSkipped)
+                    {
+                        controller.levelWasSkipped = true;
+                        cpuRetryStartSignalSet = true;
+                    }
+                    yield break;
+                }
+                yield return null;
+            }
+        }
+        finally { DisposeCpuRetryRestartWaits(); }
+    }
+
+    private void DisposeCpuRetryRestartWaits()
+    {
+        while (cpuRetryRestartWaits.Count > 0)
+        {
+            try { (cpuRetryRestartWaits.Pop() as IDisposable)?.Dispose(); }
+            catch (Exception ex)
+            {
+                cpuRetryStartFailed = true;
+                cpuRetryStartFailure = cpuRetryStartFailure ?? "CPU retry restart cleanup failed: " + ex.Message;
+                Debug.LogException(ex);
+            }
+        }
+    }
+
+    private void ClearCpuRetryStart()
+    {
+        DisposeCpuRetryRestartWaits();
+        if (cpuRetryStartSignalSet && cpuRetryStartController != null)
+        {
+            // 只撤自己的置位：Awake_Rewind 在起跑瞬间会把它清回 false，
+            // 但取消可能发生在起跑前——留着会让玩家的下一次手动跳关被吞。
+            cpuRetryStartController.levelWasSkipped = false;
+        }
+        cpuRetryStartSignalSet = false;
+        cpuRetryStartFailed = false;
+        cpuRetryStartFailure = null;
+        cpuRetryPreviousController = null;
+        cpuRetryStartController = null;
     }
 
     private IEnumerator AwaitReplayAlive()
@@ -1407,6 +1620,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             if (pendingPixels == null)
             {
                 if (!frames.TryTake(out int index, out byte[] pixels, out bool failed)) return true;
+                pendingRepeats = captureRepeats.Dequeue();
                 if (failed || pixels == null)
                 {
                     Debug.LogWarning("[SpectreReplay] readback failed at frame " + index
@@ -1428,20 +1642,22 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     pendingRecycle = frames.RecycleOrHold;
                 }
             }
-            if (!encoder.TrySubmit(pendingPixels, pendingPixels.Length, 1, pendingRecycle, () => cancelRequested))
+            if (!encoder.TrySubmit(pendingPixels, pendingPixels.Length, pendingRepeats, pendingRecycle, () => cancelRequested))
                 return false;
             // 成功入队才转移所有权；失败/取消由 TearDown 归还尚未交付的这一帧。
             pendingPixels = null;
             pendingRecycle = null;
-            VideoRender.Current.FramesDone = ++delivered;
+            delivered++;
+            deliveredOutputFrames += pendingRepeats;
+            VideoRender.Current.FramesDone = deliveredOutputFrames;
             // 剩余时间 = 未交付帧数 ÷ 捕获以来平均交付速率；
             // 前半秒速率未成形（首帧含回读建立开销）时不给估计，避免开局跳变
             if (captureClock != null && delivered > 0)
             {
                 double elapsedSeconds = captureClock.Elapsed.TotalSeconds;
-                double rate = delivered / elapsedSeconds;
+                double rate = deliveredOutputFrames / elapsedSeconds;
                 VideoRender.Current.EtaSeconds = elapsedSeconds >= 0.5 && rate > 0.01
-                    ? Math.Max(0.0, (VideoRender.Current.FramesTotal - delivered) / rate)
+                    ? Math.Max(0.0, (VideoRender.Current.FramesTotal - deliveredOutputFrames) / rate)
                     : -1;
             }
         }
@@ -1545,9 +1761,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
     private string BuildOutputPath(VideoEncoder.OutContainer container)
     {
-        string dir = string.IsNullOrEmpty(Settings.RenderOutputDir)
-            ? Path.Combine(Settings.SavePath, "RenderVideos")
-            : Settings.RenderOutputDir;
+        string dir = options.OutputDirectory;
         // 原为 catch { } 完全静默：输出目录不可创建/不可写（用户自填路径、权限不足、
         // 路径含非法字符）时这里什么都不说，最终用户只看到"渲染失败"的通知，
         // 根因要靠猜。渲染本身会带着 ffmpeg 的错误结束，流程照旧往下走，
@@ -1608,6 +1822,35 @@ internal sealed class VideoRenderJob : MonoBehaviour
         rawVideoPath = Path.Combine(tempDir,
             container == VideoEncoder.OutContainer.WebM ? "temp_video.mkv" : "temp_video.mp4");
         wavPath = Path.Combine(tempDir, "audio.wav");
+        // Reserve a durable marker before rendering can fill the disk. A crash
+        // or failed later manifest write must not expose complete tracks to pruning.
+        RenderRecovery.Save(tempDir, rawVideoPath, wavPath, VideoRender.Current.Output, muxAudioOffsetSec, false);
+    }
+
+    private void CheckDiskBudget(string output, int width, int height, int sampleRate, int channels, double? playbackPitch = null)
+    {
+        double end = ReplayEndSongPosition();
+        if (renderRange.Enabled)
+            end = Math.Min(Math.Max(renderRange.EndSongPosition, renderRange.StartSongPosition), end);
+        // 捕获实际从选定砖（区间渲染则为区间前的砖）起跑，不是从整首歌的 0 秒起跑。
+        double start = 0;
+        var floors = ADOBase.lm?.listFloors;
+        if (floors != null && floors.Count > 0)
+            start = floors[Mathf.Clamp(requestedStartFloor, 0, floors.Count - 1)].entryTime;
+        double speed = sourceReplay?.PlaybackSpeed ?? 1;
+        if (ADOBase.isLevelEditor && sourceReplay?.QuickPitched != true) speed = 1;
+        var levelData = ADOBase.editor?.levelData ?? ADOBase.customLevel?.levelData;
+        double chartPitch = levelData != null ? levelData.pitch / 100.0 : (ADOBase.lm?.pitch_forUnityUseOnly ?? 1);
+        // 第一处检查尚未重开，用谱面 pitch × 本次回放倍速；第二处用已接管导体的真实 pitch。
+        double seconds = RenderDiskBudget.DurationSeconds(end, start, playbackPitch ?? chartPitch * speed, options.TailSeconds);
+        long videoBytes = RenderDiskBudget.VideoBytes(seconds, width, height, options.Fps, options.Bitrate, options.RateControl, options.QualityTier);
+        long audioBytes = checked((long)Math.Ceiling(seconds * sampleRate * (double)channels * 4 + 44));
+        string warning = RenderDiskBudget.Check(RenderDiskBudget.Demand(tempDir, output, checked(videoBytes + audioBytes), videoBytes + audioBytes / 4));
+        if (warning.Length > 0)
+        {
+            Debug.LogWarning("[SpectreReplay] disk estimate unavailable: " + warning);
+            TriggerMessage(SpectreReplay.Ui.Loc.T("render.disk.unknown") + "\n" + warning, type: NotifType.Warning);
+        }
     }
 
     /// <summary>
@@ -1629,6 +1872,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 try
                 {
                     if (Directory.GetLastWriteTimeUtc(stale) > cutoff) continue;
+                    if (RenderRecovery.RetainWorkspace(stale)) continue;
                     Directory.Delete(stale, true);
                 }
                 catch (Exception ex)
@@ -1685,6 +1929,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         savedRunInBackground = Application.runInBackground;
         savedAudioPause = AudioListener.pause;
         savedCheckpointNum = GCS.checkpointNum;
+        globalStateSaved = true;
 
         // 解除垂直同步 + 后台继续运行（渲染耗时较长，切窗口不中断）。
         // captureFramerate **不在这里设**：设了它倒计时也按 1/fps 每帧推进，
@@ -1703,6 +1948,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
     private void RestoreGlobalState()
     {
+        if (!globalStateSaved) { randomScope.Dispose(); return; }
+        globalStateSaved = false;
         // **逐项兜底，不能串行裸调。** 这里恢复的全是 Unity 全局状态，而渲染作业常在
         // 场景切换途中收尾，任一 API 抛异常都会让后面的项整批跳过：比如卡在
         // AudioListener.pause 之前就留下永久静音，卡在 vSyncCount 之前就留下异常帧率，
@@ -1717,6 +1964,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             }
         }
         Try("clock", () => UnscaledDeltaPin.Uninstall());
+        Try("random", () => randomScope.Dispose());
         Try("captureFramerate", () => Time.captureFramerate = savedCaptureFramerate);
         Try("targetFrameRate", () => Application.targetFrameRate = savedTargetFrameRate);
         Try("vSyncCount", () => QualitySettings.vSyncCount = savedVSyncCount);
@@ -1800,6 +2048,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         endStatus = status;
         endOutput = output;
         endError = error;
+        if (captureClock != null) VideoRender.Current.CaptureSeconds = captureClock.Elapsed.TotalSeconds;
         // 把终态同步进快照，界面据此显示「完成 / 失败 / 已取消」。
         // **必须在唯一的收口处写**：四个取消点 + 多个失败点，散着写必漏。
         // 成功时 Output 才有意义；取消/失败一律清空，否则界面会拿一个
@@ -1823,6 +2072,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
     private void ConsumeLoadedReplay()
     {
+        if (VideoRenderQueue.KeepReplay(sourceReplay))
+        {
+            if (ReferenceEquals(SpectreState.data, sourceReplay))
+                SpectreState.PlayActions.SwitchToPlayMode();
+            return;
+        }
         // 合成期间玩家可能已换装另一份回放，成功收尾不能把新选择一起卸掉。
         if (!ReferenceEquals(SpectreState.data, sourceReplay)) return;
         SpectreState.PlayActions.UnloadReplay();
@@ -2046,6 +2301,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // **先把游戏交还回去再看收尾。** 正常路径下协程走到这里时已经释放过（幂等），
         // 但 OnDestroy 兜底路径是从半途掐断的——此时游戏可能正带着冻结的钉扎时钟跑，
         // 早一帧释放就少一帧"星球不动"。
+        ClearCpuRetryStart();
         ReleaseGameControl();
         if (finalizingReplay && !consumeReplay && ReferenceEquals(SpectreState.data, sourceReplay))
         {
@@ -2079,7 +2335,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 工作线程还在跑时把引用交给延迟清理，否则就地释放。
         EncoderPreStartOwnership<VideoEncoder>.CleanupPlan cleanupPlan =
             EncoderPreStartOwnership<VideoEncoder>.CreateCleanupPlan(
-                closingEncoder, tempDir, workerStillRunning,
+                closingEncoder, preserveWorkspace ? null : tempDir, workerStillRunning,
                 current => current.Dispose(), current => current.HasActiveWorker);
         if (cleanupPlan.DisposeError != null)
             Debug.LogException(cleanupPlan.DisposeError);
@@ -2099,7 +2355,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 临时目录同理：里面正是工作线程还在读的 raw 视频与 wav。它对 tempDir 的
         // 使用一直持续到 RunAndWait 返回，提前 Delete 会让合成中途失败。
         // 留一个 RenderTemp 目录（几百 MB）远好过毁掉用户等了很久的成片。
-        if (canDeleteTempNow)
+        if (canDeleteTempNow && !preserveWorkspace)
         {
             try
             {
@@ -2120,7 +2376,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 }
             }
         }
-        else
+        else if (!canDeleteTempNow)
         {
             // **跳出前面那条“放手”路径后，清理不能就这么算了。** 编码器持有 ffmpeg
             // 进程与帧队列，临时目录里是它正在读的 raw 视频——这些迟早要释放，
@@ -2153,6 +2409,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 Debug.LogWarning("[SpectreReplay] 已装载另一份回放，取消旧作业的 CPU 重试。");
             }
         }
+        VideoRenderQueue.OnFinished(endStatus, sourceReplay);
         Destroy(gameObject);
     }
 

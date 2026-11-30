@@ -77,6 +77,9 @@
     <Compile Include="..\..\SpectreReplay\Features\EffectRemover\LevelFileIdentity.cs" Link="Real\LevelFileIdentity.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderOutputPolicy.cs" Link="Real\RenderOutputPolicy.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderEncodingSettings.cs" Link="Real\RenderEncodingSettings.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderFrameSchedule.cs" Link="Real\RenderFrameSchedule.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderDiskBudget.cs" Link="Real\RenderDiskBudget.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderRecovery.cs" Link="Real\RenderRecovery.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\VideoEncoder.cs" Link="Real\VideoEncoder.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\EncoderCatalog.cs" Link="Real\EncoderCatalog.cs" />
     <Compile Include="..\..\SpectreReplay\Ui\HitScatterMath.cs" Link="Real\HitScatterMath.cs" />

@@ -39,7 +39,7 @@ namespace SpectreReplay.Pages
             {
                 Gui.Section("render.start", Gui.Accent, () =>
                 {
-                    OnGui.Button("render.start", StartRender, true);
+                    OnGui.Button("render.start", StartRender, true, !RenderRecovery.Busy);
                     OnGui.Note("render.note.offline");
                 });
             }
@@ -58,9 +58,42 @@ namespace SpectreReplay.Pages
             // 用 Dim 包一整块而不是逐行加参数：这里二十多个控件，逐行写既啰嗦
             // 又容易漏一个，而漏的那一个正好会变成"整块都灰、只有它亮着"。
             Gui.Dim(!RenderOn, DrawRenderOptions);
+            DrawRenderTools();
 
             // 转换已有视频放在最后：它是"渲染完再做的事"，与渲染参数不是一类。
             DrawConvertSection();
+        }
+
+        private static bool _recoveryScanned;
+
+        private static void DrawRenderTools()
+        {
+            string root = Path.Combine(Main.mod.Path, "RenderTemp");
+            if (!_recoveryScanned) { _recoveryScanned = true; RenderRecovery.Refresh(root); }
+            Gui.Section("render.queue.title", Gui.Accent, () => {
+                GUILayout.Label(Loc.F("render.queue.count", VideoRenderQueue.Count), Gui.NoteStyle);
+                OnGui.Button("render.queue.add", VideoRenderQueue.Add, false, RenderOn && !Features.VideoRender.VideoRender.Active);
+                OnGui.Button("render.queue.resume", () => VideoRenderQueue.Resume(), false,
+                    RenderOn && VideoRenderQueue.Count > 0 && !Features.VideoRender.VideoRender.Active && !RenderRecovery.Busy);
+                OnGui.Button("render.queue.pause", VideoRenderQueue.Pause, false, !VideoRenderQueue.Paused);
+                OnGui.Button("render.queue.clear", VideoRenderQueue.Clear, false, VideoRenderQueue.Count > 0);
+                if (!string.IsNullOrEmpty(VideoRenderQueue.Error)) GUILayout.Label(VideoRenderQueue.Error, Gui.NoteStyle);
+            });
+            Gui.Section("render.recovery.title", Gui.Accent, () => {
+                OnGui.Button("render.recovery.refresh", () => RenderRecovery.Refresh(root), false, !RenderRecovery.Busy);
+                if (RenderRecovery.Busy) OnGui.Note("render.recovery.busy");
+                foreach (string marker in RenderRecovery.Available)
+                {
+                    GUILayout.Label(Path.GetFileName(Path.GetDirectoryName(marker)), Gui.NoteStyle);
+                    OnGui.Button("render.recovery.retry", () => {
+                        var probe = VideoEncoder.ReadProbeSnapshot();
+                        if (probe.State == VideoEncoder.ProbeState.Ready) RenderRecovery.Start(marker, probe.Path);
+                        else Status.Warn("render.ffmpeg.probing");
+                    }, false, !RenderRecovery.Busy && !Features.VideoRender.VideoRender.Active);
+                }
+                if (!string.IsNullOrEmpty(RenderRecovery.Result)) GUILayout.Label(RenderRecovery.Result, Gui.NoteStyle);
+                OnGui.Button("render.diagnostics.copy", () => GUIUtility.systemCopyBuffer = Features.VideoRender.VideoRender.Diagnostics(), false);
+            });
         }
 
         private static void StartRender()
@@ -86,6 +119,8 @@ namespace SpectreReplay.Pages
         private static void DrawRenderState()
         {
             var s = Features.VideoRender.VideoRender.Current;
+            if (s.CaptureSeconds > 0 || s.DrainSeconds > 0 || s.MuxSeconds > 0)
+                GUILayout.Label(Loc.F("render.timings", s.CaptureSeconds, s.DrainSeconds, s.MuxSeconds), Gui.NoteStyle);
             if (!Features.VideoRender.VideoRender.Active)
             {
                 string last;
@@ -155,6 +190,17 @@ namespace SpectreReplay.Pages
                 }
                 OnGui.RowSlider("render.fps", RenderFps, 15f, 480f,
                     v => ((int)v) + " fps", v => { RenderFps = (int)v; Commit(); });
+                OnGui.Row("render.simulation.follow", RenderSimulationFps == 0,
+                    v => { RenderSimulationFps = v ? 0 : RenderFps; Commit(); });
+                if (RenderSimulationFps > 0)
+                    OnGui.RowSlider("render.simulation.fps", RenderSimulationFps, 15f, 480f,
+                        v => ((int)v) + " fps", v => { RenderSimulationFps = (int)v; Commit(); });
+                OnGui.Row("render.seed.enabled", RenderFixedSeed,
+                    v => { RenderFixedSeed = v; Commit(); });
+                if (RenderFixedSeed)
+                    OnGui.RowTextField("render.seed.value", RenderSeed.ToString(), v => {
+                        if (int.TryParse(v, out int seed)) { RenderSeed = seed; Commit(); }
+                    });
                 OnGui.RowSlider("render.tail", RenderTailSeconds, 0f, 15f,
                     v => v.ToString("0.#") + " s", v => { RenderTailSeconds = v; Commit(); });
                 // 音画偏移：实机画面比音频滞后玩家校准量（扬声器延迟已被系统补偿），

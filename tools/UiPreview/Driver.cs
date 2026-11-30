@@ -171,6 +171,8 @@ namespace UiPreview
             total += ShippingReplayCheck.Run();
             total += ShippingRenderCheck.Run();
             total += ShippingUiCheck.Run();
+            total += RenderFeatureCheck.Run();
+            total += RenderFrameTimingCheck.Run();
             Console.WriteLine();
             Console.WriteLine(total == 0
                 ? "  全部通过"

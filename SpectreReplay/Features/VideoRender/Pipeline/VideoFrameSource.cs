@@ -107,7 +107,8 @@ internal sealed class VideoFrameSource
         }
     }
 
-    internal VideoFrameSource(VideoSurface surface, int width, int height, bool tenBit = false, bool hdr10 = false)
+    internal VideoFrameSource(VideoSurface surface, int width, int height, bool tenBit = false, bool hdr10 = false,
+        IReadOnlyList<string> overlayExcludeTypes = null)
     {
         this.surface = surface;
         this.hdr10 = hdr10;
@@ -127,7 +128,7 @@ internal sealed class VideoFrameSource
             // 成片里雨速都不对——必须在 surface 分支**之前**装配，「游戏画面」
             // 来源同样要吃虚拟时钟（放分支里 = 该来源永远走不到，正是修过的
             // 错位形态，㊴a 的位置判据钉着它）。
-            RenderOverlayCapture.InstallClockOverride();
+            RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes);
             if (surface == VideoSurface.CleanCamera)
             {
                 scrCamera cam = scrCamera.instance;
@@ -230,7 +231,7 @@ internal sealed class VideoFrameSource
     // 由渲染作业在创建帧源处赋一次；帧源自己不反向依赖 SpectreState。
     internal IReadOnlyList<CursorSample> CursorTrack { get; set; }
 
-    internal void Grab(int index)
+    internal void Grab(int index, double? frameSongPosition)
     {
         if (surface == VideoSurface.WholeScreen)
             ScreenCapture.CaptureScreenshotIntoRenderTexture(texture);
@@ -260,8 +261,8 @@ internal sealed class VideoFrameSource
         if (DrawCursor && bytesPerPixel == 4)
         {
             if (CursorTrack is { Count: > 0 }
-                && VideoRender.TryReadPinnedPosition(out double songPos)
-                && CursorTrackSampler.Sample(CursorTrack, songPos, out float nx, out float ny))
+                && frameSongPosition.HasValue
+                && CursorTrackSampler.Sample(CursorTrack, frameSongPosition.Value, out float nx, out float ny))
             {
                 flight.CursorFromTrack = true;
                 flight.CursorDrawn = true;

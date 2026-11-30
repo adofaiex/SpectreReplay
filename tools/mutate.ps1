@@ -3498,11 +3498,11 @@ switch ($Which) {
     }
     'MUT-RV18' {
         Backup 'Features\VideoRender\Pipeline\VideoRenderJob.cs'
-        ReplaceExact 'Features\VideoRender\Pipeline\VideoRenderJob.cs' 'if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, frameIndex))' 'if (false)'
+        ReplaceExact 'Features\VideoRender\Pipeline\VideoRenderJob.cs' 'if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, capturedFrames))' 'if (false)'
     }
     'MUT-RV19' {
         Backup 'Features\VideoRender\Pipeline\VideoRender.cs'
-        ReplaceAfter 'Features\VideoRender\Pipeline\VideoRender.cs' 'internal static bool TryStartRender(RenderRange range)' 'if (Job != null) return false;' 'if (Job != null) { CpuRetryUsed = false; return false; }'
+        ReplaceAfter 'Features\VideoRender\Pipeline\VideoRender.cs' 'internal static bool TryStartRender(RenderRange range)' 'if (Job != null || RenderRecovery.Busy) return false;' 'if (Job != null || RenderRecovery.Busy) { CpuRetryUsed = false; return false; }'
     }
     'MUT-RV20' {
         Backup 'Ui\OnGui.cs'
@@ -3545,7 +3545,7 @@ switch ($Which) {
     'MUT-RV29' {
         # R18：缺尾帧虽报错但不退出，继续合成缺尾成片。
         Backup 'Features\VideoRender\Pipeline\VideoRenderJob.cs'
-        ReplaceAfter 'Features\VideoRender\Pipeline\VideoRenderJob.cs' 'if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, frameIndex))' '            yield break;' ''
+        ReplaceAfter 'Features\VideoRender\Pipeline\VideoRenderJob.cs' 'if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, capturedFrames))' '            yield break;' ''
     }
     'MUT-RV30' {
         # R25：未还原的谱面随 Mod 卸载失去 Ctrl+S 保护。
@@ -5120,6 +5120,229 @@ switch ($Which) {
         # F21C2 回退为后台调用带 Unity 日志的包装层；真实保存失败必须被专项击中。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!noEncryption) bytes = ReplayCrypto.EncryptCore(bytes);' 'if (!noEncryption) bytes = ReplayCrypto.Encrypt(bytes);'
+    }
+    'MUT-RV60' {
+        # CPU 重跑：就绪后不置位原生跳等待（levelWasSkipped），重试停在「按任意键」
+        # 等玩家手动起跑——自动重跑失败。LC25/LC28 的 levelWasSkipped+signalSet 断言守住。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                    controller.levelWasSkipped = true;' '                    // mutation: skip the levelWasSkipped signal'
+    }
+    'MUT-OF01' {
+        Backup 'Features/VideoRender/Pipeline/RenderFrameSchedule.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderFrameSchedule.cs' '            - OutputFrames(simulationIndex, simulationFps, outputFps);' '            - OutputFrames(simulationIndex, simulationFps, outputFps) + 1;'
+    }
+    'MUT-OF02' {
+        Backup 'Features/VideoRender/Pipeline/RenderEncodingSettings.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderEncodingSettings.cs' '        FixedSeed = Settings.RenderFixedSeed;' '        FixedSeed = false;'
+    }
+    'MUT-OF03' {
+        Backup 'Features/VideoRender/Pipeline/RenderDiskBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' '            volumes[root] = checked(volumes[root] + bytes);' '            volumes[root] = Reserve + bytes;'
+    }
+    'MUT-OF04' {
+        Backup 'Features/VideoRender/Pipeline/RenderDiskBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' '        double mbps = (bitrate > 0 ? bitrate : target) * 1.5;' '        double mbps = (bitrate > 0 ? bitrate : 8) * 1.5;'
+    }
+    'MUT-OF05' {
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '        finally { if (File.Exists(staging)) File.Delete(staging); }' '        finally { /* mutation: partial output leaked */ }'
+    }
+    'MUT-OF06' {
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '            try { File.Delete(marker); } catch { }' '            // mutation: completed recovery remains queued'
+    }
+    'MUT-OF07' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '        if (VideoRender.CpuRetryPending || VideoRender.Job?.IsCpuRetryFor(source) == true) return;' '        if (false) return;'
+    }
+    'MUT-OF08' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '            if (VideoRender.Active || SpectreState.data == null || level == null || pending.Count >= 32)' '            if (SpectreState.data == null || level == null || pending.Count >= 32)'
+    }
+    'MUT-OF09' {
+        Backup 'Features/VideoRender/Pipeline/RenderRandomScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRandomScope.cs' '        UnityEngine.Random.state = original;' '        // mutation: global RNG not restored'
+    }
+    'MUT-OF10' {
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '        stream.WriteByte(1);' '        stream.WriteByte(0);'
+    }
+    'MUT-OF11' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            deliveredOutputFrames += pendingRepeats;' '            deliveredOutputFrames++;'
+    }
+    'MUT-OF12' {
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' "        if (Job != null || RenderRecovery.Busy)`n            return;" "        if (Job != null)`n            return;"
+    }
+    'MUT-OF13' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        if (!globalStateSaved) { randomScope.Dispose(); return; }' '        // mutation: restore defaults before a global snapshot exists'
+    }
+    'MUT-OF14' {
+        # Run with SRM_RENDER_CPU_CHECK pointing to a software-capable ffmpeg.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '            ? "libopus -b:a 192k -ar 48000" : "aac -b:a 320k";' '            ? "libopus -b:a 192k -ar 48000" : "invalid_audio_encoder -b:a 320k";'
+    }
+    'MUT-OF15' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' '                render_simulation_fps = Settings.RenderSimulationFps,' '                render_simulation_fps = 0,'
+    }
+    'MUT-OF16' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '            if (ReferenceEquals(entry.Replay, source)) return true;' '            if (running != null && ReferenceEquals(entry.Replay, source)) return true;'
+    }
+    'MUT-OF17' {
+        # Same ReplayData reference may have been reset for a different run.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '                || next.Replay.RecordingGeneration != next.RecordingGeneration || LevelIdentity() != next.Level)' '                || LevelIdentity() != next.Level)'
+    }
+    'MUT-OF18' {
+        # Old behavior permanently retained interrupted, invisible captures.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                    if (RenderRecovery.RetainWorkspace(stale)) continue;' '                    if (File.Exists(Path.Combine(stale, RenderRecovery.Marker))) continue;'
+    }
+    'MUT-OF19' {
+        Backup 'Features/Replay/Data/ReplayData.cs'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' '        RecordingGeneration = unchecked(RecordingGeneration + 1);' '        // mutation: recording overwrites the same object without advancing generation'
+    }
+    'MUT-OF20' {
+        # Missing lease metadata cannot be inferred from field initializer defaults.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '            var json = JObject.Parse(File.ReadAllText(marker));' '            var json = JObject.Parse(File.ReadAllText(marker)); json["Version"] ??= 1; json["Complete"] ??= false;'
+    }
+    'MUT-RF01' {
+        # CT1: a duplicate native Wipe must still reach the total restart deadline.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                if (waitClock.Elapsed.TotalSeconds >= WaitBudgetSeconds)' '                if (waitClock.Elapsed.TotalSeconds >= double.PositiveInfinity)'
+    }
+    'MUT-RF02' {
+        # CT2: cancellation must be checked while the native iterator is pending.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                if (cancelRequested)
+                    yield break;
+                if (restartError != null)' '                if (restartError != null)'
+    }
+    'MUT-RF03' {
+        # CT3: preserve the original ResetScene failure detail for the user.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                    catch (Exception ex) { restartError = ex; }
+                    if (restartError != null || !advanced)' '                    catch (Exception ex) { restartError = new InvalidOperationException("mutated reset error"); }
+                    if (restartError != null || !advanced)'
+    }
+    'MUT-RF04' {
+        # CT4: nested enumerators must run before checkpoint/start is signaled.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                        cpuRetryRestartWaits.Push(nested);' '                        // mutation: discard the nested native wait'
+    }
+    'MUT-RF05' {
+        # CT5: an unsupported non-null yield must fail rather than be skipped.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                    if (next != null)' '                    if (next is string)'
+    }
+    'MUT-RF06' {
+        # CT6: readiness must not receive a new budget after Reset completes.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                bool ready = controller != null && controller.setupComplete' '                waitClock = System.Diagnostics.Stopwatch.StartNew();
+                bool ready = controller != null && controller.setupComplete'
+    }
+    'MUT-RF07' {
+        # PW1: the actual capture boundary must reseed already-loaded particles.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        randomScope.ApplyExisting(scrDecorationManager.instance?.allDecorations);' '        // mutation: existing particles retain their pre-capture random history'
+    }
+    'MUT-RF08' {
+        # PW2: later native ResetParticle calls must apply the active scope too.
+        Backup 'Features/VideoRender/Patches/Patch_RenderParticleSeed.cs'
+        ReplaceExact 'Features/VideoRender/Patches/Patch_RenderParticleSeed.cs' '            RenderRandomScope.Active?.Apply(__instance.particleSystem, ev.floor, ev.GetInt("randomSeed"), restart);' '            RenderRandomScope.Active?.Apply(__instance.particleSystem, ev.floor, ev.GetInt("randomSeed"), false);'
+    }
+    'MUT-RF09' {
+        # PW3: an explicit chart seed must not be replaced by the render seed.
+        Backup 'Features/VideoRender/Pipeline/RenderRandomScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRandomScope.cs' '        if (!enabled || !restart || eventSeed != 0 || particle == null) return;' '        if (!enabled || !restart || particle == null) return;'
+    }
+    'MUT-RF10' {
+        # PW4: cleanup must restore the original seed of every captured particle.
+        Backup 'Features/VideoRender/Pipeline/RenderRandomScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRandomScope.cs' '                    item.Key.randomSeed = item.Value.seed;' '                    // mutation: leave the deterministic render seed installed'
+    }
+    'MUT-RF11' {
+        # OS1: Queue.Add options must not alias the settings-page mutable list.
+        Backup 'Features/VideoRender/Pipeline/RenderEncodingSettings.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderEncodingSettings.cs' '        OverlayExcludeTypes = new List<string>(Settings.RenderOverlayExcludeTypes ?? new List<string>()).AsReadOnly();' '        OverlayExcludeTypes = Settings.RenderOverlayExcludeTypes ?? new List<string>();'
+    }
+    'MUT-RF12' {
+        # OS2: the real Phases constructor call must pass the queued exclusions.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            options.OverlayExcludeTypes);' '            null);'
+    }
+    'MUT-RF13' {
+        # OS3: a failed entry resumed later must retain its original options.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '            pending.AddFirst(running);' '            running.Settings = new RenderEncodingSettings();
+            pending.AddFirst(running);'
+    }
+    'MUT-RF14' {
+        # OS4: a direct capture caller may also mutate its own exclusion list.
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' '        sessionExcludeTypes = new List<string>(source).AsReadOnly();' '        sessionExcludeTypes = source;'
+    }
+    'MUT-RF15' {
+        # OS5: Dispose and late constructor failure must restore capture state.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' '        if (targetsRestored) return;' '        if (!targetsRestored) return;'
+    }
+    'MUT-RF16' {
+        # OS6: WholeScreen needs the same clock session as CleanCamera.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' '            RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes);' '            if (surface == VideoSurface.CleanCamera) RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes);'
+    }
+    'MUT-RF17' {
+        # RB1: an interval render must not reserve space for the entire song.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        if (renderRange.Enabled)
+            end = Math.Min(Math.Max(renderRange.EndSongPosition, renderRange.StartSongPosition), end);' '        if (false)
+            end = Math.Min(Math.Max(renderRange.EndSongPosition, renderRange.StartSongPosition), end);'
+    }
+    'MUT-RF18' {
+        # RB2: the effective start floor, not song position zero, owns the budget.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            start = floors[Mathf.Clamp(requestedStartFloor, 0, floors.Count - 1)].entryTime;' '            start = 0;'
+    }
+    'MUT-RF19' {
+        # RB3: the post-start check must use the actual conductor pitch.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        double seconds = RenderDiskBudget.DurationSeconds(end, start, playbackPitch ?? chartPitch * speed, options.TailSeconds);' '        double seconds = RenderDiskBudget.DurationSeconds(end, start, chartPitch * speed, options.TailSeconds);'
+    }
+    'MUT-RF20' {
+        # RB4: each volume needs the complete 512 MiB reserve.
+        Backup 'Features/VideoRender/Pipeline/RenderDiskBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' '    internal const long Reserve = 512L * 1024 * 1024;' '    internal const long Reserve = 511L * 1024 * 1024;'
+    }
+    'MUT-RF21' {
+        # RB5: an unavailable capacity query must reach the user notification.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            TriggerMessage(SpectreReplay.Ui.Loc.T("render.disk.unknown") + "\n" + warning, type: NotifType.Warning);' '            // mutation: omit the capacity-estimate warning notification'
+    }
+    'MUT-FPS01' {
+        # FPS01: the real delta-source match must occur exactly once.
+        Backup 'Features/VideoRender/Patches/VideoRenderPatches.cs'
+        ReplaceExact 'Features/VideoRender/Patches/VideoRenderPatches.cs' '        if (matches != 1)' '        if (matches != 2)'
+    }
+    'MUT-FPS02' {
+        # FPS02: returning the pinned getter for previous position freezes delta-driven effects.
+        Backup 'Features/VideoRender/Patches/VideoRenderPatches.cs'
+        ReplaceExact 'Features/VideoRender/Patches/VideoRenderPatches.cs' '        => VideoRender.TryReadPinnedPosition(out _) ? RawPosition(conductor) : conductor.songposition_minusi;' '        => conductor.songposition_minusi;'
+    }
+    'MUT-FPS03' {
+        # FPS05: sampling the next simulated position puts the cursor ahead of rendered pixels.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                ? renderedPosition : (double?)null;' '                ? renderedPosition + 1.0 / fps : (double?)null;'
+    }
+    'MUT-FPS04' {
+        # FPS04: reading the live pin in Grab ignores the rendered-frame snapshot.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'CursorTrackSampler.Sample(CursorTrack, frameSongPosition.Value,' 'CursorTrackSampler.Sample(CursorTrack, VideoRender.PinnedSongPosition,'
     }
     default {
         throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14）"

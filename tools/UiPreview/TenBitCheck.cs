@@ -51,7 +51,7 @@ internal static class TenBitCheck
             && enc.Contains("if (tenBit && h264Hw)", StringComparison.Ordinal),
             "② H.264 硬件三档（nvenc/qsv/amf）无 10-bit 输入，10-bit 时整排跳过");
         Check(job.Contains("bool tenBit = options.TenBit;", StringComparison.Ordinal)
-            && job.Contains("options.Height, tenBit, hdr10)", StringComparison.Ordinal),
+            && job.Contains("options.Height, tenBit, hdr10,", StringComparison.Ordinal),
             "③ 渲染作业把 tenBit 传给帧源");
         Check(job.Contains("frames.DrawCursor = options.Cursor && !tenBit && !hdr10;", StringComparison.Ordinal),
             "③ 10-bit/HDR10 模式禁用光标叠加");

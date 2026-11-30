@@ -3,6 +3,8 @@ global using SpectreReplay.PatchShared;
 using HarmonyLib;
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using UnityEngine;
 
 namespace SpectreReplay.Features.VideoRender;
@@ -36,6 +38,52 @@ internal static class Patch_VideoPinGet
     {
         if (VideoRender.TryReadPinnedPosition(out double pinned))
             __result = pinned;
+    }
+}
+
+// Update 的 previous 读取不能也拿当前 pin，否则 deltaSongPos 永远是 P-P。
+// 只替换参与 delta 减法的那一次读取；嵌套输入、节拍、星球仍读当前 pin。
+internal static class Patch_VideoPreviousSongPosition
+{
+    private static readonly AccessTools.FieldRef<scrConductor, double> RawPosition =
+        AccessTools.FieldRefAccess<scrConductor, double>("_songposition_minusi");
+
+    internal static double ReadPrevious(scrConductor conductor)
+        => VideoRender.TryReadPinnedPosition(out _) ? RawPosition(conductor) : conductor.songposition_minusi;
+
+    [SpectrePatch(typeof(scrConductor), "Update", PatchType.Transpiler)]
+    internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = new List<CodeInstruction>(instructions);
+        MethodInfo getter = AccessTools.PropertyGetter(typeof(scrConductor), nameof(scrConductor.songposition_minusi));
+        MethodInfo setter = AccessTools.PropertySetter(typeof(scrConductor), nameof(scrConductor.songposition_minusi));
+        FieldInfo delta = AccessTools.Field(typeof(scrConductor), nameof(scrConductor.deltaSongPos));
+        int previous = -1, matches = 0;
+        for (int current = 0; current + 3 < code.Count; current++)
+        {
+            if (!code[current].Calls(getter) || !code[current + 1].IsLdloc()
+                || code[current + 2].opcode != OpCodes.Sub
+                || !code[current + 3].StoresField(delta)) continue;
+            int local = code[current + 1].LocalIndex();
+            bool assigned = false;
+            for (int i = current - 1; i >= 0; i--)
+            {
+                if (code[i].Calls(setter)) assigned = true;
+                if (!code[i].IsStloc() || code[i].LocalIndex() != local) continue;
+                if (assigned && i > 0 && code[i - 1].Calls(getter))
+                {
+                    previous = i - 1;
+                    matches++;
+                }
+                break;
+            }
+        }
+        if (matches != 1)
+            throw new InvalidOperationException("scrConductor.Update previous song position: expected one delta source, found " + matches);
+        // 原地改 call，保留跳转标签与异常块；setter 仍把当前 P 写回 backing field。
+        code[previous].opcode = OpCodes.Call;
+        code[previous].operand = AccessTools.Method(typeof(Patch_VideoPreviousSongPosition), nameof(ReadPrevious));
+        return code;
     }
 }
 

@@ -137,6 +137,8 @@ using UnityEngine;
             + "namespace SpectreReplay.Features.VideoRender {\n"
             + Class(clock, "RenderClock").ToFullString() + "\n"
             + Class(settings, "RenderEncodingSettings").ToFullString() + "\n}\n"
+            + "namespace SpectreReplay.Features.VideoRender { " + Class(SrcUtil.Source(Driver.ProjectDir,
+                "Features/VideoRender/Pipeline/RenderFrameSchedule.cs"), "RenderFrameSchedule").ToFullString() + " }\n"
             + "public sealed partial class RateSubject {\n" + Fields()
             + Method(capture, "PinVideoPlayers").ToFullString() + Method(capture, "UnpinVideoPlayers").ToFullString()
             + "\npublic void StartClock() { " + Local("fps").ToFullString() + Local("clock").ToFullString()
@@ -233,7 +235,7 @@ public sealed partial class EncoderSubject
     private string StderrSuffix() => "";
     public int LastWait => queue.LastWait;
     public int Count => queue.Items.Count;
-    public void Fill() => queue.Items.Enqueue(new PendingFrame { Data = new byte[] { 99 } });
+    public void Fill() => queue.Items.Enqueue(new PendingFrame { Data = new byte[] { 99 }, Repeat = 1 });
     public void FailPump() { pumpFailure = new System.IO.IOException("controlled pump failure"); }
     public bool ExercisePumpFailure(Action<byte[]> recycle, byte[] a, byte[] b)
     {
@@ -248,7 +250,7 @@ public sealed partial class EncoderSubject
     public void Pump(List<int> order)
     {
         var f = queue.Items.Dequeue();
-        order.Add(f.Data[0]);
+        for (int i = 0; i < f.Repeat; i++) order.Add(f.Data[0]);
         f.Recycle?.Invoke(f.Data);
     }
 }
@@ -258,7 +260,8 @@ public sealed class FramesBoundary
     public readonly Dictionary<byte[], int> Returns = new();
     public byte[] HeldFrame;
     public int Taken;
-    public byte[] Add(byte n) { var b = new[] { n }; ready.Enqueue(b); return b; }
+    public Action<int> OnCapture;
+    public byte[] Add(byte n, int repeats = 1) { var b = new[] { n }; ready.Enqueue(b); OnCapture?.Invoke(repeats); return b; }
     public bool TryTake(out int index, out byte[] pixels, out bool failed)
     {
         index = Taken; failed = false; pixels = null;
@@ -281,11 +284,15 @@ public sealed partial class JobSubject
 {
     public readonly FramesBoundary frames = new();
     public readonly EncoderSubject encoder = new();
+    private readonly Queue<int> captureRepeats = new();
+    private int pendingRepeats, deliveredOutputFrames;
+    public JobSubject() { frames.OnCapture = n => captureRepeats.Enqueue(n); }
     private readonly byte[] blackout = new byte[1];
     public bool cancelRequested;
     private int failedReadbacks, delivered;
     private FixtureStopwatch captureClock;
     public int Delivered => delivered;
+    public int OutputFrames => deliveredOutputFrames;
     public bool Owns(byte[] p) => ReferenceEquals(pendingPixels, p);
 }
 public static class Fixture
@@ -325,6 +332,17 @@ public static class Fixture
         }
         catch { }
         Check(correct, "FIFO preserved across yields; accepted buffers recycled only by pump, exactly once");
+        var repeated = new JobSubject(); repeated.encoder.Fill(); var repeatedPixels = repeated.frames.Add(4, 3);
+        var repeatFeed = repeated.Feed0(); var repeatedOrder = new List<int>(); bool repeatOk = false;
+        try
+        {
+            bool yielded = repeatFeed.MoveNext(); repeated.encoder.Pump(repeatedOrder);
+            bool finished = !repeatFeed.MoveNext(); repeated.encoder.Pump(repeatedOrder); repeated.Cleanup();
+            repeatOk = yielded && finished && repeated.Delivered == 1 && repeated.OutputFrames == 3
+                && repeatedOrder.SequenceEqual(new[] { 99, 4, 4, 4 }) && repeated.frames.Returned(repeatedPixels) == 1;
+        }
+        catch { }
+        Check(repeatOk, "OF11 real Flush preserves repeats across backpressure and recycles one buffer after all output frames");
         for (int call = 0; call < 3; call++)
         {
             var j = new JobSubject(); var heldPixels = j.frames.Add(8);
@@ -488,6 +506,7 @@ public static class SpectreAPI { public static void RaiseRenderStarted() { } }
 public static class VideoRenderJob { public static object Launch(string path, object range, object settings) => new(); }
 public static partial class RenderSubject
 {
+    public static class RenderRecovery { public static bool Busy; }
     public enum NotifType { Warning }
     public enum Phase { Restarting }
     public sealed class RenderRange { }
@@ -521,7 +540,10 @@ public static class Fixture
             && Gui.LastValue == "render.ffmpeg.probing" && RenderSubject.Job == null
             && RenderSubject.Message == "render.ffmpeg.probing" && Debug.Warnings == 0,
             "cold UI/start returns Pending without process calls or swallowed blocking exceptions");
-        Drain(); UiSubject.Draw(); RenderSubject.Start();
+        Drain(); UiSubject.Draw();
+        RenderSubject.RenderRecovery.Busy = true; RenderSubject.Start();
+        Check(RenderSubject.Job == null, "OF12 recovery mux excludes normal render through shared start path");
+        RenderSubject.RenderRecovery.Busy = false; RenderSubject.Start();
         Check(VideoEncoder.ReadProbeSnapshot().State == VideoEncoder.ProbeState.Ready && RenderSubject.Job != null
             && Gui.LastValue == "render.ffmpeg.ready" && VideoEncoder.ProcessCalls == 1 && Debug.Warnings == 0,
             "background publishes Ready; UI and pre-start consume cached path");
@@ -622,7 +644,8 @@ public sealed partial class AudioJobSubject
     public readonly VideoEncoder encoder = new();
     private readonly Frames frames = new();
     public string wavPath;
-    private double muxAudioOffsetSec;
+    private double muxAudioOffsetSec, drainSeconds, muxSeconds;
+    private void SaveRecoveryRecord(string wav, double offset) { }
     private bool cancelRequested;
     private System.Threading.Thread finalizeWorker;
     private volatile bool finalizeDone;
@@ -671,6 +694,10 @@ namespace SpectreReplay
         public static int RenderCaptureMode, RenderWidth, RenderHeight, RenderFps = 60, RenderEncoderMode, RenderQualityMode;
         public static int RenderVideoCodec, RenderOutputFormat, RenderRateControl, RenderCrf, RenderCqp, RenderBitrateMbps, RenderPreset;
         public static int RenderHardware, RenderAudioOffsetMs;
+        public static int RenderSimulationFps, RenderSeed;
+        public static bool RenderFixedSeed;
+        public static List<string> RenderOverlayExcludeTypes = new();
+        public static string RenderOutputDir = "", SavePath = "";
         public static bool RenderHdr10, Render10Bit, RenderCursorOn;
         public static float RenderTailSeconds;
     }

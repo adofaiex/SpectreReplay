@@ -191,6 +191,10 @@ public static class Settings
     public static int RenderWidth = 1920;
     public static int RenderHeight = 1080;
     public static int RenderFps = 60;
+    // 0 follows output FPS, preserving existing configurations and render timing.
+    public static int RenderSimulationFps = 0;
+    public static bool RenderFixedSeed = false;
+    public static int RenderSeed = 1;
     public static int RenderEncoderMode = 0;   // 速度/画质：0 自动 1 最快 2 质量
     public static int RenderQualityMode = 1;   // 画质档：0 低 1 标准 2 高 3 极致
     // 硬件后端：0 自动 1 NVENC 2 QSV 3 AMF 4 强制 CPU。

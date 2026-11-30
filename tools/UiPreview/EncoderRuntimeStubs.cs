@@ -8,6 +8,11 @@ namespace UnityEngine
     }
 }
 
+namespace SpectreReplay.Features.VideoRender
+{
+    internal static class VideoRender { internal static bool Active; }
+}
+
 namespace SpectreReplay
 {
     internal static class Main
@@ -22,6 +27,10 @@ namespace SpectreReplay
         internal static int RenderWidth, RenderHeight, RenderFps, RenderEncoderMode, RenderQualityMode;
         internal static int RenderRateControl, RenderCrf, RenderCqp, RenderBitrateMbps, RenderPreset;
         internal static int RenderAudioOffsetMs;
+        internal static int RenderSimulationFps, RenderSeed;
+        internal static bool RenderFixedSeed;
+        internal static System.Collections.Generic.List<string> RenderOverlayExcludeTypes = new();
+        internal static string SavePath = "", RenderOutputDir = "";
         internal static bool RenderOn, Render10Bit, RenderHdr10, RenderCursorOn;
         internal static float RenderTailSeconds;
     }

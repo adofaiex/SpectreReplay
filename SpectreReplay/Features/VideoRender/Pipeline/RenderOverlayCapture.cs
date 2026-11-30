@@ -55,6 +55,9 @@ internal static class RenderOverlayCapture
 
     private static readonly List<Entry> entries = new();
     private static Camera captureCamera;
+    // Each capture session owns a frozen copy; settings-page matching deliberately
+    // continues to read Settings.RenderOverlayExcludeTypes in ExcludedCount.
+    private static IReadOnlyList<string> sessionExcludeTypes;
 
     private static System.Reflection.MethodInfo clockTarget;
     private static FieldInfo clockStopwatchField;
@@ -75,8 +78,14 @@ internal static class RenderOverlayCapture
     /// 渲染会话开始时调一次（**与画面来源无关**，两种来源都必须）——
     /// JRP 雨滴吃墙钟，不换轨的话「游戏画面」成片里雨速全是错的。
     /// </summary>
-    internal static void InstallClockOverride()
+    internal static void InstallClockOverride(IReadOnlyList<string> overlayExcludeTypes)
     {
+        // Copy again at the session boundary so even another caller's mutable list
+        // cannot change exclusions after this capture has started.
+        IReadOnlyList<string> source = overlayExcludeTypes
+            ?? (IReadOnlyList<string>)SpectreReplay.Settings.RenderOverlayExcludeTypes
+            ?? Array.Empty<string>();
+        sessionExcludeTypes = new List<string>(source).AsReadOnly();
         InstallClockPatch();
         InstallQuartzDriver();
     }
@@ -93,7 +102,7 @@ internal static class RenderOverlayCapture
     /// <summary>每帧调（仅纯净相机生效）：登记的画布被重建时重新查找套用。</summary>
     internal static void ReapplyIfNeeded()
     {
-        if (captureCamera == null) return;
+        if (captureCamera == null || sessionExcludeTypes == null) return;
         for (int i = entries.Count - 1; i >= 0; i--)
         {
             Entry e = entries[i];
@@ -103,7 +112,7 @@ internal static class RenderOverlayCapture
                 entries.RemoveAt(i);
                 continue;
             }
-            if (IsExcluded(e.Canvas))
+            if (IsExcluded(e.Canvas, sessionExcludeTypes))
             {
                 // 被玩家排除：若之前已切换，先还原；本轮不再接管。
                 RestoreEntry(e);
@@ -142,11 +151,9 @@ internal static class RenderOverlayCapture
     /// 画布上是否有组件类型命中排除表。按类型全名或短名匹配；空表 = 不排除。
     /// 不手填 GameObject 名：运行时对象名不稳定。
     /// </summary>
-    private static bool IsExcluded(Canvas canvas)
+    private static bool IsExcluded(Canvas canvas, IReadOnlyList<string> list)
     {
-        if (canvas == null) return false;
-        List<string> list = SpectreReplay.Settings.RenderOverlayExcludeTypes;
-        if (list == null || list.Count == 0) return false;
+        if (canvas == null || list == null || list.Count == 0) return false;
         foreach (Component c in canvas.GetComponents<Component>())
         {
             if (c == null) continue;
@@ -164,7 +171,7 @@ internal static class RenderOverlayCapture
         int count = 0;
         foreach (Entry e in entries)
         {
-            if (e.Canvas != null && IsExcluded(e.Canvas)) count++;
+            if (e.Canvas != null && IsExcluded(e.Canvas, SpectreReplay.Settings.RenderOverlayExcludeTypes)) count++;
         }
         return count;
     }
@@ -172,14 +179,21 @@ internal static class RenderOverlayCapture
     /// <summary>渲染会话结束时调一次（幂等，两种来源都调）。时钟补丁卸载、已切换的画布恢复。</summary>
     internal static void Restore()
     {
-        UninstallQuartzDriver();
-        UninstallClockPatch();
-        foreach (Entry e in entries)
+        try
         {
-            RestoreEntry(e);
+            UninstallQuartzDriver();
+            UninstallClockPatch();
+            foreach (Entry e in entries)
+            {
+                RestoreEntry(e);
+            }
         }
-        captureCamera = null;
-        anchorTaken = false;
+        finally
+        {
+            captureCamera = null;
+            sessionExcludeTypes = null;
+            anchorTaken = false;
+        }
     }
 
     /// <summary>外部 mod 经 SpectreAPI 登记。重复登记无副作用；画布销毁自动除名。</summary>

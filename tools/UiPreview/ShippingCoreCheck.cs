@@ -48,7 +48,8 @@ internal static class ShippingCoreCheck
                 "SC17 仅少量旧扁平键也能识别并应用迁移",
                 "SC18 严格旧配置不写盘/改路径，启动迁移落盘失败仍保留已应用值",
                 "SC19 本次成功清除上次错误，配置保存输出可被验证",
-                "SC20 非空历史Colors只校验对象形状，载入/验证无副作用"
+                "SC20 非空历史Colors只校验对象形状，载入/验证无副作用",
+                "OF15 真实配置缺键保留默认模拟/种子，已设值保存载入往返一致"
             };
             for (int i = 0; i < result.Length; i++) Check(result[i], labels[i]);
         }
@@ -215,7 +216,16 @@ public static class Fixture
             string colorText = File.ReadAllText(path);
             bool colors = Valid(colorText) && ConfigManager.TryLoadConfigs(path, out e) && e == null
                 && before == Snapshot() && ConfigManager.configPath == oldPath && File.ReadAllText(path) == colorText;
-            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors };
+            Settings.RenderSimulationFps = 0; Settings.RenderFixedSeed = false; Settings.RenderSeed = 1;
+            File.WriteAllText(path, """{"Ints":{"render_fps":59}}""");
+            bool renderOptions = ConfigManager.TryLoadConfigs(path, out e) && Settings.RenderSimulationFps == 0
+                && !Settings.RenderFixedSeed && Settings.RenderSeed == 1;
+            Settings.RenderSimulationFps = 240; Settings.RenderFixedSeed = true; Settings.RenderSeed = -123;
+            renderOptions &= ConfigManager.SaveConfigs(path);
+            Settings.RenderSimulationFps = 0; Settings.RenderFixedSeed = false; Settings.RenderSeed = 1;
+            renderOptions &= ConfigManager.TryLoadConfigs(path, out e) && Settings.RenderSimulationFps == 240
+                && Settings.RenderFixedSeed && Settings.RenderSeed == -123;
+            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions };
         }
         finally { Directory.Delete(dir, true); }
     }
