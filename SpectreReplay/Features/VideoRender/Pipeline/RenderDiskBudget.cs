@@ -29,6 +29,13 @@ internal static class RenderDiskBudget
         return checked((long)Math.Ceiling(seconds * mbps * 125000));
     }
 
+    internal static long MasterVideoBytes(double seconds, int width, int height, int fps)
+    {
+        // ProRes 422 HQ 按 1080p30 约 220 Mbps 随像素数和帧率缩放，再留 1.5 倍余量；这是预估值，不是输出上限。
+        double mbps = 220 * (width * (double)height / (1920 * 1080)) * (fps / 30.0) * 1.5;
+        return checked((long)Math.Ceiling(seconds * mbps * 125000));
+    }
+
     internal static Dictionary<string, long> Demand(string temporary, string output, long tempBytes, long outputBytes)
     {
         var volumes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);

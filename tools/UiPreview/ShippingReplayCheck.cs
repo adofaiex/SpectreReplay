@@ -224,8 +224,10 @@ namespace SpectreReplay {
 }
 namespace SpectreReplay.Features.VideoRender {
  static class VideoRenderQueue { public static void Pause() { } }
+ static class RenderControlJobs { public static void CancelRetry(bool attemptActive = false) { } }
  static class VideoRender {
-  public static bool CaptureInProgress; public static VideoRenderJob Job;
+  public static bool CaptureInProgress, CpuRetryPending; public static VideoRenderJob Job;
+  public static object CpuRetrySettings;
   __CANCEL_RENDER__
  }
  sealed class VideoRenderJob {

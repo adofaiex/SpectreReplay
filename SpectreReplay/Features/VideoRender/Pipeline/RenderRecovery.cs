@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -14,6 +13,8 @@ internal sealed class RenderRecoveryRecord
     public string Video, Audio, Output;
     public double AudioOffset;
     public bool Complete;
+    public bool Master;
+    public int GainDb;
 }
 
 // The marker lives alongside the original tracks. Both normal and stale cleanup
@@ -27,9 +28,12 @@ internal static class RenderRecovery
     internal static volatile string[] Available = Array.Empty<string>();
     private static int operation;
 
-    internal static void Save(string directory, string video, string audio, string output, double offset, bool complete = true)
+    internal static void Save(string directory, string video, string audio, string output, double offset, bool complete = true,
+        bool master = false, int gainDb = 0)
     {
+        RenderMuxPolicy.Validate(offset, master, gainDb, output);
         var record = new RenderRecoveryRecord {
+            Version = 2, Master = master, GainDb = gainDb,
             Video = Path.GetFullPath(video), Audio = Path.GetFullPath(audio),
             Output = Path.GetFullPath(output), AudioOffset = offset, Complete = complete
         };
@@ -55,11 +59,17 @@ internal static class RenderRecovery
     internal static RenderRecoveryRecord Load(string marker)
     {
         if (new FileInfo(marker).Length > 65536) throw new InvalidDataException("Recovery record too large");
-        var record = JsonConvert.DeserializeObject<RenderRecoveryRecord>(File.ReadAllText(marker));
-        if (record == null || record.Version != 1 || (!record.Complete && !Completed(marker)) || string.IsNullOrEmpty(record.Output)
+        var json = JObject.Parse(File.ReadAllText(marker));
+        var record = json.ToObject<RenderRecoveryRecord>();
+        if (json["Version"]?.Type != JTokenType.Integer || (record.Version != 1 && record.Version != 2)
+            || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)
+            || (record.Version == 2 && (json["Master"]?.Type != JTokenType.Boolean || json["GainDb"]?.Type != JTokenType.Integer))
+            || (!record.Complete && !Completed(marker)) || string.IsNullOrEmpty(record.Output)
             || !File.Exists(record.Video) || !File.Exists(record.Audio)
             || double.IsNaN(record.AudioOffset) || double.IsInfinity(record.AudioOffset))
             throw new InvalidDataException("Recovery record or input tracks are invalid");
+        if (record.Version == 1) { record.Master = false; record.GainDb = 0; }
+        RenderMuxPolicy.Validate(record.AudioOffset, record.Master, record.GainDb, record.Output);
         string extension = Path.GetExtension(record.Output).ToLowerInvariant();
         if (extension != ".mp4" && extension != ".mkv" && extension != ".webm" && extension != ".mov")
             throw new InvalidDataException("Unsupported recovery container");
@@ -76,13 +86,17 @@ internal static class RenderRecovery
         {
             if (Completed(marker) || new FileInfo(marker).Length > 65536) return true;
             var json = JObject.Parse(File.ReadAllText(marker));
-            if (json["Version"]?.Type != JTokenType.Integer || json.Value<long>("Version") != 1
+            long version = json.Value<long?>("Version") ?? 0;
+            if (json["Version"]?.Type != JTokenType.Integer || (version != 1 && version != 2)
+                || (version == 2 && (json["Master"]?.Type != JTokenType.Boolean || json["GainDb"]?.Type != JTokenType.Integer))
                 || json["Complete"]?.Type != JTokenType.Boolean || json.Value<bool>("Complete")
                 || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)
                 || new[] { "Video", "Audio", "Output" }.Any(name => json[name]?.Type != JTokenType.String
                     || string.IsNullOrEmpty(json.Value<string>(name)) || !Path.IsPathRooted(json.Value<string>(name))))
                 return true;
             var record = json.ToObject<RenderRecoveryRecord>();
+            if (version == 1) { record.Master = false; record.GainDb = 0; }
+            RenderMuxPolicy.Validate(record.AudioOffset, record.Master, record.GainDb, record.Output);
             string completion = Path.Combine(directory, Completion);
             return double.IsNaN(record.AudioOffset) || double.IsInfinity(record.AudioOffset)
                 || !File.Exists(completion) || new FileInfo(completion).Length != 1
@@ -92,16 +106,8 @@ internal static class RenderRecovery
     }
 
     internal static string Arguments(RenderRecoveryRecord record, string staging)
-    {
-        double offset = Math.Round(record.AudioOffset, 3);
-        string number = Math.Abs(offset).ToString("0.###", CultureInfo.InvariantCulture);
-        string video = (offset < 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(record.Video);
-        string audio = (offset > 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(record.Audio);
-        string codec = Path.GetExtension(record.Output).Equals(".webm", StringComparison.OrdinalIgnoreCase)
-            ? "libopus -b:a 192k -ar 48000" : "aac -b:a 320k";
-        return "-n " + video + " " + audio + " -map 0:v:0 -map 1:a:0 -c:v copy -c:a "
-            + codec + " -ac 2 -shortest " + Quote(staging);
-    }
+        => RenderMuxPolicy.Arguments(record.Video, record.Audio, staging, record.AudioOffset,
+            record.Master, record.GainDb, false);
 
     internal static string Recover(string marker, Action<string, string> mux)
     {
@@ -169,10 +175,4 @@ internal static class RenderRecovery
         catch { return false; }
     }
 
-    private static string Quote(string path)
-    {
-        if (path.IndexOf('"') >= 0 || path.IndexOf('\r') >= 0 || path.IndexOf('\n') >= 0)
-            throw new InvalidDataException("Invalid media path");
-        return "\"" + path + "\"";
-    }
 }

@@ -108,7 +108,7 @@ internal sealed class VideoFrameSource
     }
 
     internal VideoFrameSource(VideoSurface surface, int width, int height, bool tenBit = false, bool hdr10 = false,
-        IReadOnlyList<string> overlayExcludeTypes = null)
+        IReadOnlyList<string> overlayExcludeTypes = null, bool bga = false)
     {
         this.surface = surface;
         this.hdr10 = hdr10;
@@ -163,7 +163,7 @@ internal sealed class VideoFrameSource
 
                 // 第三方画布 opt-in（SpectreAPI.RegisterRenderOverlay）：仅纯净相机
                 // 生效——「游戏画面」拍的就是后备缓冲，画布本来就在。
-                RenderOverlayCapture.InstallCameraCapture(cam.camobj);
+                if (!bga) RenderOverlayCapture.InstallCameraCapture(cam.camobj);
 
                 // **捕获期间屏幕必须还有东西在画。** 三台相机被劫持到我们的
                 // RenderTexture 之后，屏幕上没有任何相机清屏：世界冻在最后一帧，

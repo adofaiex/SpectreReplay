@@ -26,7 +26,8 @@ namespace SpectreReplay
         internal static int RenderOutputFormat, RenderVideoCodec, RenderHardware, RenderCaptureMode;
         internal static int RenderWidth, RenderHeight, RenderFps, RenderEncoderMode, RenderQualityMode;
         internal static int RenderRateControl, RenderCrf, RenderCqp, RenderBitrateMbps, RenderPreset;
-        internal static int RenderAudioOffsetMs;
+        internal static int RenderAudioOffsetMs, RenderGainDb, RenderOutputProfile;
+        internal static bool RenderBga;
         internal static int RenderSimulationFps, RenderSeed;
         internal static bool RenderFixedSeed;
         internal static System.Collections.Generic.List<string> RenderOverlayExcludeTypes = new();

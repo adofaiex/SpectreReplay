@@ -57,6 +57,8 @@ namespace SpectreReplay.Pages
             // 这些参数一个都不会被读到——留着可调等于让玩家白设一遍。
             // 用 Dim 包一整块而不是逐行加参数：这里二十多个控件，逐行写既啰嗦
             // 又容易漏一个，而漏的那一个正好会变成"整块都灰、只有它亮着"。
+            DrawRenderPresets();
+            DrawRenderControl();
             Gui.Dim(!RenderOn, DrawRenderOptions);
             DrawRenderTools();
 
@@ -181,7 +183,15 @@ namespace SpectreReplay.Pages
         {
             Gui.Section("render.options", Gui.Accent, () =>
             {
-                if (RenderCaptureMode != 1)
+                OnGui.RowDropdown("render.output.profile", new[] { Loc.T("render.output.standard"), Loc.T("render.output.master") },
+                    RenderOutputProfile, i => { RenderOutputProfile = i; Commit(); });
+                OnGui.RowSlider("render.audio.gain", RenderGainDb, -60f, 12f,
+                    v => ((int)v).ToString() + " dB", v => { RenderGainDb = (int)v; Commit(); });
+                if (RenderGainDb > 0) OnGui.Note("render.audio.gain.warning");
+                if (RenderOutputProfile == 1) OnGui.Note("render.master.note");
+                OnGui.Row("render.bga", RenderBga, v => { RenderBga = v; Commit(); });
+                if (RenderBga) OnGui.Note("render.bga.note");
+                if (RenderBga || RenderCaptureMode != 1)
                 {
                     OnGui.RowSlider("render.width", RenderWidth, 320f, 7680f,
                         v => ((int)v) + " px", v => { RenderWidth = (int)v; Commit(); });
@@ -218,22 +228,22 @@ namespace SpectreReplay.Pages
                     k => { RenderStopKey = k; Commit(); }, RenderStopOn);
                 if (RenderStopOn)
                     OnGui.Note("render.stop.hint");
-                OnGui.RowDropdown("render.surface", new[]
+                Gui.Dim(RenderBga, () => OnGui.RowDropdown("render.surface", new[]
                 {
                     Loc.T("render.surface.clean"), Loc.T("render.surface.screen"),
-                }, RenderCaptureMode, i => { RenderCaptureMode = i; Commit(); });
-                OnGui.Note(RenderCaptureMode == 1
+                }, RenderBga ? 0 : RenderCaptureMode, i => { RenderCaptureMode = i; Commit(); }));
+                OnGui.Note(!RenderBga && RenderCaptureMode == 1
                     ? "render.surface.screen_note" : "render.surface.clean_note");
-                OnGui.Row("render.cursor", RenderCursorOn,
-                    v => { RenderCursorOn = v; Commit(); });
+                Gui.Dim(RenderBga, () => OnGui.Row("render.cursor", !RenderBga && RenderCursorOn,
+                    v => { RenderCursorOn = v; Commit(); }, !RenderBga));
                 OnGui.Row("render.10bit", Render10Bit,
                     v => { Render10Bit = v; Commit(); });
-                if (RenderCaptureMode == 1 && Render10Bit)
+                if (!RenderBga && RenderCaptureMode == 1 && Render10Bit)
                     OnGui.Note("render.10bit.screen_note");
-                OnGui.Row("render.hdr10", RenderHdr10,
-                    v => { RenderHdr10 = v; Commit(); });
-                if (RenderHdr10 && !RenderOutputPolicy.Hdr10Enabled(
-                        true, RenderCaptureMode, RenderVideoCodec, RenderOutputFormat))
+                OnGui.Row("render.hdr10", RenderOutputProfile == 0 && RenderHdr10,
+                    v => { RenderHdr10 = v; Commit(); }, RenderOutputProfile == 0);
+                if (RenderOutputProfile == 0 && RenderHdr10 && !RenderOutputPolicy.Hdr10Enabled(
+                        true, RenderBga ? 0 : RenderCaptureMode, RenderVideoCodec, RenderOutputFormat))
                     OnGui.Note("render.hdr10.note");
 
                 // 组件类型排除：不手填 GameObject 名；空表 = 自动接管。
@@ -257,6 +267,12 @@ namespace SpectreReplay.Pages
 
             Gui.Section("render.codec", Gui.Accent, () =>
             {
+                if (RenderOutputProfile == 1)
+                {
+                    OnGui.Note("render.master.note");
+                    DrawEncoderNote();
+                    return;
+                }
                 OnGui.RowDropdown("render.codec", new[]
                 {
                     Loc.T("render.codec.auto"), Loc.T("render.codec.fastest"),
@@ -341,6 +357,7 @@ namespace SpectreReplay.Pages
                 VideoEncoder.ProbeSnapshot probe = VideoEncoder.ReadProbeSnapshot();
                 string name = Features.VideoRender.VideoRender.Job?.ActualEncoder ?? probe.Encoder;
                 Gui.KeyValue("render.codec.current", name, Gui.DimCol);
+                if (RenderOutputProfile == 1) return;
                 if (name.Contains("amf", StringComparison.Ordinal) && RenderRateControl == 1)
                     Gui.KeyValue("render.rate_control", "CRF → CQP", Gui.DimCol);
                 // 回退原因必须可见：玩家选了 AV1/MOV、或选了 QSV 但落到软件，

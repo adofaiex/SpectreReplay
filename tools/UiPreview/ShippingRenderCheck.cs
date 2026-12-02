@@ -433,8 +433,8 @@ namespace SpectreReplay
 {
     public static class Settings
     {
-        public static bool RenderOn = true, Render10Bit, RenderHdr10;
-        public static int RenderOutputFormat, RenderVideoCodec, RenderHardware, RenderCaptureMode;
+        public static bool RenderOn = true, Render10Bit, RenderHdr10, RenderBga;
+        public static int RenderOutputFormat, RenderVideoCodec, RenderHardware, RenderCaptureMode, RenderOutputProfile;
     }
     namespace Ui { public static class Loc { public static string T(string key) => key; } }
     namespace Features.VideoRender { public static class VideoRender { public static JobBoundary Job; } }
@@ -468,7 +468,7 @@ public static partial class VideoEncoder
         if (!Fixture.InWorker) throw new InvalidOperationException("UI performed synchronous -version");
         lock (ProbeLock) { ProcessCalls++; return Works; }
     }
-    public static string DescribeEncoder(OutContainer c, VideoCodec v, HardwareBackend h, bool t, bool hdr)
+    public static string DescribeEncoder(OutContainer c, VideoCodec v, HardwareBackend h, bool t, bool hdr, bool master = false)
     {
         if (!Fixture.InWorker) throw new InvalidOperationException("UI resolved encoder under probe lock");
         return "libx264 (CPU)";
@@ -506,11 +506,14 @@ public static class SpectreAPI { public static void RaiseRenderStarted() { } }
 public static class VideoRenderJob { public static object Launch(string path, object range, object settings) => new(); }
 public static partial class RenderSubject
 {
+    public static bool Installed = true;
     public static class RenderRecovery { public static bool Busy; }
     public enum NotifType { Warning }
     public enum Phase { Restarting }
     public sealed class RenderRange { }
-    public static object Job, CpuRetrySettings, PendingRange;
+    public static object Job, PendingRange;
+    public sealed class FrozenOptions { public bool Master; }
+    public static FrozenOptions CpuRetrySettings;
     public static Phase CurrentPhase;
     public static string Message;
     public static void TriggerMessage(string text, float extra = 0, NotifType type = NotifType.Warning) { Message = text; }
@@ -520,7 +523,7 @@ public static partial class RenderSubject
 }
 public static partial class UiSubject
 {
-    public static int RenderOutputFormat, RenderCaptureMode, RenderVideoCodec, RenderHardware, RenderRateControl, ConvertTarget;
+    public static int RenderOutputFormat, RenderCaptureMode, RenderVideoCodec, RenderHardware, RenderRateControl, ConvertTarget, RenderOutputProfile;
     public static bool RenderHdr10, Render10Bit;
     public static string RenderOutputDir = System.IO.Directory.GetCurrentDirectory(), SavePath;
     private static VideoConverter.ConvertState _convertState;
@@ -630,7 +633,7 @@ public sealed class VideoEncoder
 {
     public bool ReadFileOnWorker;
     public void FinishVideo(Func<bool> canceled) { }
-    public void MuxWith(string wav, double offset, Func<bool> canceled)
+    public void MuxWith(string wav, double offset, Func<bool> canceled, int gainDb = 0)
     {
         if (UnityEngine.AudioRenderer.Stops != 1) throw new Exception("AudioRenderer still owns output during mux");
         if (System.Threading.Thread.CurrentThread.ManagedThreadId == UnityEngine.AudioRenderer.Owner) throw new Exception("mux on main");
@@ -641,6 +644,8 @@ public sealed class VideoEncoder
 public sealed partial class AudioJobSubject
 {
     internal VideoAudioTrack mixdown;
+    private sealed class Options { public int GainDb; }
+    private readonly Options options = new();
     public readonly VideoEncoder encoder = new();
     private readonly Frames frames = new();
     public string wavPath;
@@ -693,7 +698,8 @@ namespace SpectreReplay
     {
         public static int RenderCaptureMode, RenderWidth, RenderHeight, RenderFps = 60, RenderEncoderMode, RenderQualityMode;
         public static int RenderVideoCodec, RenderOutputFormat, RenderRateControl, RenderCrf, RenderCqp, RenderBitrateMbps, RenderPreset;
-        public static int RenderHardware, RenderAudioOffsetMs;
+        public static int RenderHardware, RenderAudioOffsetMs, RenderOutputProfile, RenderGainDb;
+        public static bool RenderBga;
         public static int RenderSimulationFps, RenderSeed;
         public static bool RenderFixedSeed;
         public static List<string> RenderOverlayExcludeTypes = new();

@@ -172,7 +172,7 @@ internal static class VideoRender
     internal static bool TryStartRender(RenderRange range)
     {
         // 忙碌请求不能改变正在运行作业的重试预算，也不能谎报本次启动成功。
-        if (Job != null || RenderRecovery.Busy) return false;
+        if (Job != null || CpuRetryPending || RenderRecovery.Busy) return false;
         // 玩家手动开始 = 新一轮；允许下一次后端失败再自动回退 CPU 一次。
         CpuRetryUsed = false;
         CpuRetryPending = false;
@@ -184,7 +184,7 @@ internal static class VideoRender
 
     internal static bool TryStartQueued(RenderRange range, RenderEncodingSettings settings)
     {
-        if (Job != null || RenderRecovery.Busy) return false;
+        if (Job != null || CpuRetryPending || RenderRecovery.Busy) return false;
         CpuRetryUsed = false;
         CpuRetryPending = false;
         CpuRetryReason = null;
@@ -201,9 +201,11 @@ internal static class VideoRender
             + " result=" + Current.Result + " encoder=" + (Job?.ActualEncoder ?? Current.Encoder)
             + " error=" + Current.Error;
 
+    internal static bool Installed;
+
     private static void StartRenderInternal(RenderRange range)
     {
-        if (Job != null || RenderRecovery.Busy)
+        if (!Installed || Job != null || RenderRecovery.Busy)
             return;
         if (!Settings.RenderOn)
         {
@@ -225,7 +227,7 @@ internal static class VideoRender
         }
         // 点击开始也只读后台快照：冷缓存可见地拒绝本次启动，不能等预热线程的锁。
         var clickProbeClock = System.Diagnostics.Stopwatch.StartNew();
-        VideoEncoder.WarmUp();
+        VideoEncoder.WarmUp(masterOverride: CpuRetrySettings?.Master);
         VideoEncoder.ProbeSnapshot probe = VideoEncoder.ReadProbeSnapshot();
         Debug.Log("[SpectreReplay] render timing [click-verified] probe+"
             + clickProbeClock.ElapsedMilliseconds + "ms state=" + probe.State);
@@ -266,7 +268,7 @@ internal static class VideoRender
     /// <summary>在旧 job 已 CloseJob、Job 清空之后调用。整段重来，只自动一次。</summary>
     internal static void StartCpuRetry(RenderRange range, string reason)
     {
-        if (Job != null) return;
+        if (Job != null || !CpuRetryPending) return;
         CpuRetryPending = false;
         ForceCpuNextRun = true;
         try
@@ -281,11 +283,15 @@ internal static class VideoRender
         // 让重跑期间的阶段文字带上原因；job 后续会覆盖成正常阶段。
         if (Job != null)
             Current.Detail = reason;
+        else RenderControlJobs.RetryRejected();
     }
 
     internal static void CancelRender()
     {
         VideoRenderQueue.Pause();
+        if (Job != null || CpuRetryPending) RenderControlJobs.CancelRetry(Job != null);
+        CpuRetryPending = false;
+        CpuRetrySettings = null;
         Job?.RequestCancel();
     }
 

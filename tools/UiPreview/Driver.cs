@@ -172,6 +172,9 @@ namespace UiPreview
             total += ShippingRenderCheck.Run();
             total += ShippingUiCheck.Run();
             total += RenderFeatureCheck.Run();
+            total += RenderOutputCheck.Run();
+            total += RenderPresetCheck.Run();
+            total += RenderControlCheck.Run();
             total += RenderFrameTimingCheck.Run();
             Console.WriteLine();
             Console.WriteLine(total == 0
@@ -180,8 +183,38 @@ namespace UiPreview
             return total;
         }
 
+        private static int RunRenderFollowup(string group)
+        {
+            int fail = 0;
+            if (group == "all" || group == "lifecycle")
+            {
+                fail += CpuRetryCheck.Run().Failed;
+                fail += RenderControlCheck.Run();
+            }
+            if (group == "all" || group == "bga") fail += RenderFeatureCheck.RunBgaOffline();
+            if (group == "all" || group == "output") fail += RenderOutputCheck.Run();
+            if (group == "all" || group == "presets") fail += RenderPresetCheck.Run();
+            if (group == "all" || group == "compat")
+            {
+                fail += ReviewRegressionCheck.Run();
+                fail += EffectRemoverSnapshotCheck.Run().Failed;
+                fail += WriteSafetyCheck.Run().Failed;
+                fail += ShippingReplayCheck.Run();
+                fail += ShippingRenderCheck.Run();
+            }
+            return fail;
+        }
+
         internal static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--render-followup") return RunRenderFollowup("all");
+            if (args.Length == 2 && args[0] == "--render-group")
+            {
+                if (args[1] != "lifecycle" && args[1] != "bga" && args[1] != "output"
+                    && args[1] != "presets" && args[1] != "compat")
+                    throw new ArgumentException("Unknown offline render group: " + args[1]);
+                return RunRenderFollowup(args[1]);
+            }
             if (args.Length > 1 && args[0] == "--inspect")
             {
                 var files = new string[args.Length - 1];

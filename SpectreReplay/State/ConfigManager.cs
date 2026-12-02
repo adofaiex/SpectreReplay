@@ -109,6 +109,10 @@ public static class ConfigManager
         public int render_bitrate_mbps { get; set; }
         public int render_preset { get; set; }
         public int render_output_format { get; set; }
+        public int render_output_profile { get; set; }
+        public bool render_bga { get; set; }
+        public int render_gain_db { get; set; }
+        public bool render_control_enabled { get; set; }
         /// <summary>转换目标容器（与渲染格式解耦，见 Settings.ConvertTarget）。</summary>
         public int convert_target { get; set; }
         public int render_capture_mode { get; set; }
@@ -264,6 +268,10 @@ public static class ConfigManager
                 render_bitrate_mbps = Settings.RenderBitrateMbps,
                 render_preset = Settings.RenderPreset,
                 render_output_format = Settings.RenderOutputFormat,
+                render_output_profile = Settings.RenderOutputProfile,
+                render_bga = Settings.RenderBga,
+                render_gain_db = Settings.RenderGainDb,
+                render_control_enabled = Settings.RenderControlEnabled,
                 convert_target = Settings.ConvertTarget,
                 render_capture_mode = Settings.RenderCaptureMode,
                 render_tail = Settings.RenderTailSeconds,
@@ -733,6 +741,10 @@ public static class ConfigManager
                     if (rawHardware == null && rawEncoder == 3 && Settings.RenderPreset == 0)
                         Settings.RenderPreset = 3;
                     Settings.RenderOutputFormat = Mathf.Clamp(ints.Value<int?>("render_output_format") ?? Settings.RenderOutputFormat, 0, 3);
+                    Settings.RenderOutputProfile = Mathf.Clamp(ints.Value<int?>("render_output_profile") ?? Settings.RenderOutputProfile, 0, 1);
+                    Settings.RenderBga = ints.Value<bool?>("render_bga") ?? Settings.RenderBga;
+                    Settings.RenderGainDb = Mathf.Clamp(ints.Value<int?>("render_gain_db") ?? Settings.RenderGainDb, -60, 12);
+                    Settings.RenderControlEnabled = ints.Value<bool?>("render_control_enabled") ?? Settings.RenderControlEnabled;
                     // 旧配置没有这个键：缺省时**跟随渲染格式**，保持升级前的行为
                     // （升级前转换用的就是 RenderOutputFormat）。
                     Settings.ConvertTarget = Mathf.Clamp(ints.Value<int?>("convert_target") ?? Settings.RenderOutputFormat, 0, 3);
