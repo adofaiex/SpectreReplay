@@ -80,6 +80,10 @@
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderFrameSchedule.cs" Link="Real\RenderFrameSchedule.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderDiskBudget.cs" Link="Real\RenderDiskBudget.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderRecovery.cs" Link="Real\RenderRecovery.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderMuxPolicy.cs" Link="Real\RenderMuxPolicy.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderPresets.cs" Link="Real\RenderPresets.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Control\RenderControlHost.cs" Link="Real\RenderControlHost.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Control\RenderControlJobs.cs" Link="Real\RenderControlJobs.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\VideoEncoder.cs" Link="Real\VideoEncoder.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\EncoderCatalog.cs" Link="Real\EncoderCatalog.cs" />
     <Compile Include="..\..\SpectreReplay\Ui\HitScatterMath.cs" Link="Real\HitScatterMath.cs" />

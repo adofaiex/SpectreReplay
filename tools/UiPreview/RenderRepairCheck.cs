@@ -14,6 +14,19 @@ namespace UiPreview;
 // 渲染修复的离线行为检查：动态编译真实纯 helper，安排确定性交错并执行假进程。
 internal static class RenderRepairCheck
 {
+    internal static bool RejectsUnsafeDisable(string source)
+    {
+        var teardown = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes()
+            .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Teardown");
+        var unpatch = teardown.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .FirstOrDefault(n => n.Expression.ToString() == "SpectrePatchHub.UnpatchAll");
+        return unpatch != null && teardown.DescendantNodes().OfType<IfStatementSyntax>().Any(guard =>
+            guard.Condition.NormalizeWhitespace().ToFullString() == "!Features.EffectRemover.EffectRemover.TryPrepareForDisable()"
+            && guard.Statement.DescendantNodesAndSelf().OfType<ReturnStatementSyntax>()
+                .Any(r => r.Expression?.IsKind(SyntaxKind.FalseLiteralExpression) == true)
+            && guard.Span.End < unpatch.SpanStart);
+    }
+
     internal static int Run()
     {
         Console.WriteLine("  ── 渲染修复：所有权/取消/MOV 回退 ──");
@@ -28,7 +41,7 @@ internal static class RenderRepairCheck
         fail += RunFixture("JobCallers", ownershipSource, JobCallerSource(job), JobCallerFixture);
         string cleanup = job.Substring(job.IndexOf("private void DeferCleanupAfterWorker(", StringComparison.Ordinal));
         bool wired = job.Contains("enc.FinishVideo(() => cancelRequested);", StringComparison.Ordinal)
-            && job.Contains("enc.MuxWith(wav, audioOffset, () => cancelRequested);", StringComparison.Ordinal)
+            && job.Contains("enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb);", StringComparison.Ordinal)
             && job.Contains("try { frames?.Dispose(); }", StringComparison.Ordinal)
             && !cleanup.Contains("Frames?.Dispose", StringComparison.Ordinal)
             && !cleanup.Contains("frames?.Dispose", StringComparison.Ordinal);
@@ -234,7 +247,7 @@ public sealed class VideoEncoder
         FinishLaterTrue = cancel != null && cancel();
         if (FinishLaterTrue) throw new OperationCanceledException("finish canceled");
     }
-    public void MuxWith(string wav, double offset, Func<bool> cancel = null)
+    public void MuxWith(string wav, double offset, Func<bool> cancel = null, int gainDb = 0)
     {
         MuxCount++; MuxPath = wav; MuxOffset = offset;
         MuxInitiallyFalse = cancel != null && !cancel();
@@ -255,7 +268,8 @@ public sealed class VideoFrameSource
 public sealed class VideoAudioTrack { public void Dispose() { } }
 public sealed class FixtureOptions
 {
-    public int Quality, QualityTier, Codec, RateControl, Crf, Cqp, Bitrate;
+    public int Quality, QualityTier, Codec, RateControl, Crf, Cqp, Bitrate, GainDb;
+    public bool Master;
     public string Preset;
 }
 public static class SpectreState
@@ -269,7 +283,7 @@ public static class SpectreState
 }
 public static class SpectreAPI
 {
-    public enum RenderEndStatus { Failed }
+    public enum RenderEndStatus { Completed, Failed, Canceled }
     public static void RaiseRenderFinished(RenderEndStatus status, string output, string error) { }
 }
 public sealed class scrController
@@ -296,6 +310,10 @@ public static class VideoRender
 }
 public static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
 public static class VideoRenderQueue { public static void OnFinished(SpectreAPI.RenderEndStatus status, object source) { } }
+public static class RenderControlJobs {
+ public static void Finish(string id, string outcome, string output, bool retry) { }
+ public static void RetryRejected() { }
+}
 namespace SpectreReplay.Ui { public static class Loc { public static string T(string key) => key; } }
 public sealed partial class JobSubject
 {
@@ -314,6 +332,7 @@ public sealed partial class JobSubject
     private void SaveRecoveryRecord(string wav, double offset) { }
     private bool finalizingReplay, consumeReplay, wasPlayModeBeforeRender;
     private object sourceReplay, gameObject;
+    private string controlJobId;
     private SpectreAPI.RenderEndStatus endStatus;
     private string endOutput, endError;
     private int preW = 2, preH = 2, fps = 60, outputFps = 60, hardware, container;

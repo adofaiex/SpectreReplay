@@ -135,10 +135,280 @@ internal static class RenderFeatureCheck
             Real("RenderDiskBudget.cs").Replace("internal static class RenderDiskBudget", "internal static class ActualDiskBudget"));
         string prune = CSharpSyntaxTree.ParseText(Real("VideoRenderJob.cs")).GetRoot().DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "PruneStaleRenderTemps").ToFullString();
-        failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderDiskBudget.cs"),
+        failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
             SrcUtil.Source(Driver.ProjectDir, "State/AtomicFile.cs"), CleanupBoundary.Replace("__PRUNE__", prune));
+        failures += RunBgaOffline();
         return failures;
     }
+
+    // Source-only fixtures: no WarmUp/DescribeEncoder, ffmpeg, Unity runtime, or hardware probes.
+    internal static int RunBgaOffline()
+    {
+        string gameplay = MethodSource(Path.Combine(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderBgaScope.cs"), "GameplayRenderers");
+        int failures = RenderRepairCheck.RunFixture("BgaGameplayRenderers",
+            "using System.Collections.Generic; using UnityEngine; using Object = UnityEngine.Object; "
+            + "internal static class ActualBgaSelection { " + gameplay + " }", BgaGameplayFixture);
+
+        var encoder = CSharpSyntaxTree.ParseText(Real("VideoEncoder.cs")).GetRoot();
+        var warmUp = encoder.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "WarmUp");
+        // Keep only real main-thread configuration locals before the cache key; reject shape drift.
+        // Nothing after that point (including background work, IO and probes) is compiled here.
+        var locals = warmUp.Body.Statements.Skip(1).TakeWhile(s => !(s is LocalDeclarationStatementSyntax local
+            && local.Declaration.Variables.Any(v => v.Identifier.ValueText == "key"))).ToArray();
+        string[] allowedCalls = { "Mathf.Clamp", "RenderOutputPolicy.Hdr10Enabled" };
+        if (!(warmUp.Body.Statements[0] is IfStatementSyntax) || locals.Length == 0
+            || locals.Any(s => !(s is LocalDeclarationStatementSyntax))
+            || locals.SelectMany(s => s.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                .Any(call => !allowedCalls.Contains(call.Expression.ToString())))
+            throw new InvalidOperationException("BGA warm-up extraction must remain pure configuration locals");
+        var earlyRoute = encoder.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "ResolveCodec" && m.ParameterList.Parameters.Count == 6)
+            .Body.Statements.Take(2).ToArray();
+        if (earlyRoute.Length != 2 || earlyRoute.Any(s => !(s is IfStatementSyntax))
+            || earlyRoute.SelectMany(s => s.DescendantNodes().OfType<InvocationExpressionSyntax>()).Any())
+            throw new InvalidOperationException("BGA codec route extraction must stop before any encoder IO or probes");
+        string enums = string.Join("\n", encoder.DescendantNodes().OfType<EnumDeclarationSyntax>()
+            .Where(e => new[] { "HardwareBackend", "VideoCodec", "OutContainer", "Codec" }.Contains(e.Identifier.ValueText)));
+        string probe = "using System; using UnityEngine; namespace SpectreReplay.Features.VideoRender { internal static class VideoEncoder { "
+            + enums + " internal static ProbeInput ReadWarmUpInputs(bool forConversion = false, bool? masterOverride = null) { "
+            + string.Join("\n", locals.Select(s => s.ToFullString()))
+            + " return new ProbeInput { Master = master, Surface = surface, Container = (int)container, Codec = (int)codec, "
+            + "Hardware = (int)hardware, TenBit = tenBit, Hdr = hdr }; } "
+            + "private static Codec EarlyRoute(OutContainer container, bool hdr10) { "
+            + string.Join("\n", earlyRoute.Select(s => s.ToFullString()))
+            + " throw new InvalidOperationException(\"Not a pure early codec route\"); } "
+            + "internal static string ReadEarlyRoute(ProbeInput input) => EarlyRoute((OutContainer)input.Container, input.Hdr).ToString(); } }";
+        var page = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir, "Pages/RenderPage.cs")).GetRoot();
+        string cursor = page.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(call => call.Expression.ToString() == "OnGui.Row" && call.ArgumentList.Arguments.Count > 0
+                && call.ArgumentList.Arguments[0].Expression is LiteralExpressionSyntax label
+                && label.Token.ValueText == "render.cursor")
+            .Ancestors().OfType<ExpressionStatementSyntax>().First().ToFullString();
+        string screenNote = page.DescendantNodes().OfType<IfStatementSyntax>()
+            .Single(statement => statement.Condition.ToString().Contains("RenderCaptureMode")
+                && statement.Condition.ToString().Contains("Render10Bit")).ToFullString();
+        failures += RenderRepairCheck.RunFixture("BgaEffectiveSettings", probe, Real("RenderEncodingSettings.cs"),
+            Real("RenderOutputPolicy.cs"), Real("RenderFrameSchedule.cs"),
+            "using static SpectreReplay.Settings; internal static class ActualBgaUi { "
+                + "internal static int Commits; static void Commit() { Commits++; } "
+                + "internal static void Draw() { " + cursor + screenNote + " } }", BgaEffectiveSettingsFixture);
+        return failures;
+    }
+
+    private const string BgaGameplayFixture = """
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+namespace UnityEngine
+{
+    public enum FindObjectsInactive { Exclude, Include }
+    public enum FindObjectsSortMode { None }
+    public class Object
+    {
+        internal static readonly List<Object> Scene = new List<Object>();
+        public bool Active = true;
+        public Object() { Scene.Add(this); }
+        public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sort) where T : Object
+            => Scene.OfType<T>().Where(o => inactive == FindObjectsInactive.Include || o.Active).ToArray();
+    }
+    public class Component : Object
+    {
+        public Component[] Descendants = Array.Empty<Component>();
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component
+            => Descendants.OfType<T>().Where(o => includeInactive || o.Active).ToArray();
+    }
+    public class Renderer : Component { }
+    public class Transform : Component { }
+}
+internal sealed class FloorMeshRenderer { internal Renderer renderer; }
+internal sealed class SpriteBoundary { internal Renderer meshRenderer; }
+internal sealed class TransformBoundary { internal Transform transform; }
+internal sealed class scrFloor : Component
+{
+    internal bool isFake;
+    internal FloorMeshRenderer floorRenderer;
+    internal Renderer legacyFloorSpriteRenderer, iconsprite, outlineSprite, topGlow, bottomGlow, multiplanetLine;
+    internal Component holdRenderer, editorNumText;
+}
+internal sealed class scrObjectDecoration : Component { internal scrFloor floor; }
+internal sealed class PlanetRenderer : Component
+{
+    internal scrObjectDecoration objectDecoration;
+    internal SpriteBoundary sprite;
+    internal Renderer ring, glow, faceSprite, faceDetails, samuraiSprite;
+    internal Component coreParticles, tailParticles, sparks, deathExplosion, tailParticlesCoop;
+    internal TransformBoundary planetGold, planetOverseer;
+}
+internal sealed class scrMissIndicator : Component { internal Renderer sprite; }
+public static class RenderRepairFixture_BgaGameplayRenderers
+{
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        void Check(bool ok, string name) => results.Add((ok ? "✓ " : "✗ ") + name);
+        Renderer R(List<Renderer> group, bool active = true)
+        { var renderer = new Renderer { Active = active }; group.Add(renderer); return renderer; }
+        Component Children(List<Renderer> group) => new Component { Descendants = new Component[] { R(group, false) } };
+        scrFloor Floor(List<Renderer> group) => new scrFloor {
+            floorRenderer = new FloorMeshRenderer { renderer = R(group) }, legacyFloorSpriteRenderer = R(group),
+            iconsprite = R(group), outlineSprite = R(group), topGlow = R(group), bottomGlow = R(group),
+            multiplanetLine = R(group), holdRenderer = Children(group), editorNumText = Children(group)
+        };
+        PlanetRenderer Planet(List<Renderer> group) => new PlanetRenderer {
+            sprite = new SpriteBoundary { meshRenderer = R(group) }, ring = R(group), glow = R(group),
+            faceSprite = R(group), faceDetails = R(group), samuraiSprite = R(group),
+            coreParticles = Children(group), tailParticles = Children(group), sparks = Children(group),
+            deathExplosion = Children(group), tailParticlesCoop = Children(group),
+            planetGold = new TransformBoundary { transform = new Transform { Descendants = new Component[] { R(group, false) } } },
+            planetOverseer = new TransformBoundary { transform = new Transform { Descendants = new Component[] { R(group) } } }
+        };
+        var floorRenderers = new List<Renderer>();
+        Floor(floorRenderers);
+        var fakeFloorRenderers = new List<Renderer>();
+        var fakeFloor = Floor(fakeFloorRenderers); fakeFloor.isFake = true; fakeFloor.Active = false;
+        var decorationRenderers = new List<Renderer>();
+        var decorationFloor = Floor(decorationRenderers); decorationFloor.Active = false;
+        var decoration = new scrObjectDecoration { floor = decorationFloor, Active = false };
+        var activeDecoration = new scrObjectDecoration { floor = Floor(decorationRenderers) };
+        new scrObjectDecoration(); // Null floor references are harmless.
+        var planetRenderers = new List<Renderer>();
+        var planet = Planet(planetRenderers); planet.Active = false;
+        Planet(planetRenderers);
+        var decorationPlanetRenderers = new List<Renderer>();
+        var decorationPlanet = Planet(decorationPlanetRenderers);
+        decorationPlanet.objectDecoration = decoration; decorationPlanet.Active = false;
+        Planet(decorationPlanetRenderers).objectDecoration = activeDecoration;
+        var indicators = new List<Renderer>();
+        new scrMissIndicator { sprite = R(indicators, false), Active = false };
+        new scrFloor(); new PlanetRenderer(); new scrMissIndicator();
+        var unrelated = new Renderer();
+        HashSet<Renderer> actual = ActualBgaSelection.GameplayRenderers();
+        Check(floorRenderers.All(actual.Contains), "OF20 actual BGA selection keeps ordinary floor mesh/sprites/hold/editor renderers");
+        Check(fakeFloorRenderers.All(actual.Contains), "OF21 actual BGA selection keeps inactive ordinary fake floors and inactive hold descendants");
+        Check(decorationRenderers.All(r => !actual.Contains(r)), "OF22 actual BGA selection excludes floor decoration ownership, including inactive owners/floors");
+        Check(planetRenderers.All(actual.Contains), "OF23 actual BGA selection keeps inactive ordinary planets, particles and nested variants");
+        Check(decorationPlanetRenderers.All(r => !actual.Contains(r)), "OF24 actual BGA selection excludes planet decoration renderers");
+        var expected = new HashSet<Renderer>(floorRenderers.Concat(fakeFloorRenderers).Concat(planetRenderers).Concat(indicators));
+        Check(actual.SetEquals(expected) && !actual.Contains(unrelated), "OF25 actual BGA selection preserves inactive miss indicators and ignores unrelated renderers/null fields");
+        return results.ToArray();
+    }
+}
+""";
+
+    private const string BgaEffectiveSettingsFixture = """
+using System;
+using System.Collections.Generic;
+using SpectreReplay;
+using SpectreReplay.Features.VideoRender;
+namespace UnityEngine
+{
+    public static class Mathf { public static int Clamp(int value, int min, int max) => Math.Max(min, Math.Min(max, value)); }
+}
+namespace SpectreReplay
+{
+    internal static class Settings
+    {
+        internal static bool RenderOn = true, RenderBga, RenderFixedSeed, RenderHdr10, Render10Bit, RenderCursorOn, RenderStopOn;
+        internal static int RenderOutputProfile, RenderGainDb, RenderCaptureMode, RenderWidth, RenderHeight,
+            RenderFps = 60, RenderSimulationFps, RenderSeed, RenderEncoderMode, RenderQualityMode,
+            RenderVideoCodec, RenderOutputFormat, RenderRateControl, RenderCrf, RenderCqp, RenderBitrateMbps,
+            RenderPreset, RenderHardware, RenderAudioOffsetMs;
+        internal static string RenderOutputDir, SavePath = ".";
+        internal static float RenderTailSeconds;
+        internal static List<string> RenderOverlayExcludeTypes = new List<string>();
+    }
+}
+namespace SpectreReplay.Features.VideoRender
+{
+    internal sealed class ProbeInput
+    {
+        internal bool Master, TenBit, Hdr;
+        internal int Surface, Container, Codec, Hardware;
+    }
+}
+internal static class Gui { internal static void Dim(bool dim, Action draw) => draw(); }
+internal static class OnGui
+{
+    internal static bool Cursor, Enabled;
+    internal static Action<bool> Setter;
+    internal static int Notes;
+    internal static void Row(string label, bool value, Action<bool> setter, bool enabled)
+    { Cursor = value; Enabled = enabled; Setter = setter; }
+    internal static void Note(string label) { Notes++; }
+}
+public static class RenderRepairFixture_BgaEffectiveSettings
+{
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        void Check(bool ok, string name) => results.Add((ok ? "✓ " : "✗ ") + name);
+        Settings.RenderBga = true; Settings.RenderCaptureMode = 1; Settings.RenderCursorOn = true;
+        Settings.RenderVideoCodec = 1; Settings.RenderOutputFormat = 0; Settings.RenderHdr10 = true;
+        Settings.Render10Bit = false; Settings.RenderHardware = 1;
+        var actual = new RenderEncodingSettings();
+        var probe = VideoEncoder.ReadWarmUpInputs();
+        Check(actual.Surface == 0 && actual.Hdr10 && actual.TenBit && !actual.Cursor
+            && probe.Surface == actual.Surface && probe.Hdr == actual.Hdr10 && (probe.TenBit || probe.Hdr) == actual.TenBit
+            && VideoEncoder.ReadEarlyRoute(probe) == "X265",
+            "OF26 real warm-up configuration matches actual BGA clean-surface HEVC/HDR10/10-bit settings and software codec route with stored WholeScreen");
+        bool matrix = true, conversion = true, off = true;
+        foreach (bool bga in new[] { false, true })
+        foreach (int surface in new[] { 0, 1 })
+        foreach (int codec in new[] { 0, 1, 2 })
+        foreach (int container in new[] { 0, 1, 2, 3 })
+        foreach (bool hdr in new[] { false, true })
+        foreach (bool tenBit in new[] { false, true })
+        {
+            Settings.RenderBga = bga; Settings.RenderCaptureMode = surface; Settings.RenderVideoCodec = codec;
+            Settings.RenderOutputFormat = container; Settings.RenderHdr10 = hdr; Settings.Render10Bit = tenBit;
+            var snapshot = new RenderEncodingSettings();
+            var inputs = VideoEncoder.ReadWarmUpInputs();
+            matrix &= inputs.Surface == snapshot.Surface && inputs.Hdr == snapshot.Hdr10
+                && (inputs.TenBit || inputs.Hdr) == snapshot.TenBit && inputs.Codec == snapshot.Codec
+                && (!inputs.Hdr || VideoEncoder.ReadEarlyRoute(inputs) == "X265")
+                && inputs.Container == snapshot.Container && inputs.Hardware == (int)snapshot.Hardware && !inputs.Master;
+            var converted = VideoEncoder.ReadWarmUpInputs(forConversion: true, masterOverride: true);
+            conversion &= converted.Surface == surface && !converted.Master
+                && converted.Hdr == RenderOutputPolicy.Hdr10Enabled(hdr, surface, codec, container)
+                && converted.TenBit == tenBit;
+            if (!bga) off &= inputs.Surface == surface && snapshot.Surface == surface && snapshot.Cursor
+                && Settings.RenderCaptureMode == surface && Settings.RenderCursorOn;
+        }
+        Check(matrix, "OF27 extracted real warm-up inputs agree with real encoding snapshot across BGA/surface/codec/container/HDR/bit-depth matrix");
+        Check(conversion, "OF28 conversion ignores BGA surface override and master override without running encoder probes");
+        Check(off, "OF29 disabling BGA restores stored capture/cursor semantics");
+        bool ui = true;
+        foreach (bool bga in new[] { false, true })
+        foreach (bool storedCursor in new[] { false, true })
+        foreach (int surface in new[] { 0, 1 })
+        {
+            Settings.RenderBga = bga; Settings.RenderCursorOn = storedCursor; Settings.RenderCaptureMode = surface;
+            Settings.Render10Bit = true; OnGui.Notes = 0; ActualBgaUi.Commits = 0;
+            ActualBgaUi.Draw();
+            ui &= OnGui.Cursor == (!bga && storedCursor) && OnGui.Enabled == !bga
+                && Settings.RenderCursorOn == storedCursor && Settings.RenderCaptureMode == surface && ActualBgaUi.Commits == 0
+                && OnGui.Notes == (!bga && surface == 1 ? 1 : 0);
+            if (!bga)
+            {
+                OnGui.Setter(!storedCursor);
+                ui &= Settings.RenderCursorOn == !storedCursor && ActualBgaUi.Commits == 1;
+            }
+        }
+        Check(ui, "OF30 actual cursor UI shows effective value without changing stored cursor/surface, and screen-only warning follows effective surface");
+        Settings.RenderBga = true; Settings.RenderCaptureMode = 1; Settings.RenderHdr10 = true;
+        Settings.RenderOutputProfile = 1;
+        var master = new RenderEncodingSettings();
+        var masterInputs = VideoEncoder.ReadWarmUpInputs();
+        Check(master.Master && !master.Hdr10 && master.Container == 3 && master.Hardware == VideoEncoder.HardwareBackend.Cpu
+            && masterInputs.Master && !VideoEncoder.ReadWarmUpInputs(masterOverride: false).Master
+            && !VideoEncoder.ReadWarmUpInputs(forConversion: true).Master,
+            "OF31 actual master settings and warm-up branch selection retain existing master/conversion override semantics");
+        return results.ToArray();
+    }
+}
+""";
 
     private static string Real(string file) => SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/" + file);
 
@@ -265,7 +535,8 @@ namespace SpectreReplay {
   public static List<string> RenderOverlayExcludeTypes = new();
   public static int RenderOutputFormat, RenderVideoCodec, RenderHardware, RenderCaptureMode, RenderWidth = 640, RenderHeight = 480, RenderFps = 60, RenderEncoderMode, RenderQualityMode;
   public static int RenderRateControl, RenderCrf, RenderCqp, RenderBitrateMbps, RenderPreset, RenderAudioOffsetMs, RenderSimulationFps, RenderSeed;
-  public static bool RenderFixedSeed, Render10Bit, RenderHdr10, RenderCursorOn;
+  public static bool RenderFixedSeed, Render10Bit, RenderHdr10, RenderCursorOn, RenderBga;
+  public static int RenderOutputProfile, RenderGainDb;
   public static string SavePath = "fixture", RenderOutputDir = "fixture"; public static float RenderTailSeconds;
  }
  public static class SpectreState { public static Features.Replay.ReplayData data = new(); }
@@ -280,7 +551,7 @@ namespace SpectreReplay.Features.Replay {
 namespace SpectreReplay.Features.VideoRender {
  internal enum VideoSurface { CleanCamera, WholeScreen }
  internal class ResourceAdapter : IDisposable { public void Dispose() { } }
- internal class VideoEncoder { public enum HardwareBackend { Auto } }
+ internal class VideoEncoder { public enum HardwareBackend { Auto, Nvenc, Qsv, Amf, Cpu } }
  internal partial class VideoRenderJob { public static int ResolveRequestedStartFloor() => 7; public bool IsCpuRetryFor(Replay.ReplayData source) => false; }
  internal static class VideoRender {
   internal struct RenderRange { internal static RenderRange FromTimeline() => new(); }
@@ -413,13 +684,14 @@ namespace SpectreReplay {
   internal static Dictionary<string,long> LastDemand; internal static Func<string,long> Capacity = _ => long.MaxValue;
   internal static double DurationSeconds(double end, double start, double pitch, double tail) => Seconds = ActualDiskBudget.DurationSeconds(end,start,pitch,tail);
   internal static long VideoBytes(double seconds,int width,int height,int fps,int bitrate,int control,int quality) => Video = ActualDiskBudget.VideoBytes(seconds,width,height,fps,bitrate,control,quality);
+  internal static long MasterVideoBytes(double seconds,int width,int height,int fps) => Video = ActualDiskBudget.MasterVideoBytes(seconds,width,height,fps);
   internal static Dictionary<string,long> Demand(string temp,string output,long tempBytes,long outputBytes) {
    AudioAndVideo = tempBytes; Output = outputBytes; return LastDemand = ActualDiskBudget.Demand(temp,output,tempBytes,outputBytes);
   }
   internal static string Check(Dictionary<string,long> demand) => ActualDiskBudget.Check(demand, Capacity);
  }
  public static class VideoRender { public struct RenderRange { public bool Enabled; public double StartSongPosition, EndSongPosition; } }
- public sealed class RenderEncodingSettings { public int Fps = 60, Bitrate, RateControl, QualityTier = 3; public double TailSeconds; }
+ public sealed class RenderEncodingSettings { public int Fps = 60, Bitrate, RateControl, QualityTier = 3; public double TailSeconds; public bool Master; }
  public enum NotifType { Warning }
  internal sealed class VideoRenderJob {
   private VideoRender.RenderRange renderRange; private int requestedStartFloor; private RenderEncodingSettings options = new(); private ReplayData sourceReplay = SpectreState.data;

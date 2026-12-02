@@ -138,12 +138,11 @@ namespace SpectreReplay.Features.VideoRender
                 string line = raw.Trim();
                 if (line.Length == 0) continue;
                 string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                // ffmpeg -encoders 的视频行形如 ` V....D libx264 ...`。
-                // 只取视频编码器；音频/字幕行不参与。
+                // ffmpeg -encoders 的能力行形如 ` V....D libx264 ...`。
+                // 母版同时需要视频和 PCM 音频能力；字幕行不参与。
                 if (parts.Length >= 2
                     && parts[0].Length >= 6
-                    && parts[0][0] == 'V'
-                    && parts[0][2] == '.')
+                    && (parts[0][0] == 'V' || parts[0][0] == 'A'))
                 {
                     names.Add(parts[1]);
                 }

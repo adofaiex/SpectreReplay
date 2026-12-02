@@ -42,6 +42,7 @@ internal sealed class VideoEncoder : IDisposable
         EncoderCatalogUnavailable,
         HardwarePreflightTimeout,
         NoAv1Encoder,
+        MasterUnavailable,
         PreStartWaitTimeout,
         Generic
     }
@@ -63,6 +64,7 @@ internal sealed class VideoEncoder : IDisposable
         PreStartFailureReason.EncoderCatalogUnavailable => "rendervideo.encoder_catalog_unavailable",
         PreStartFailureReason.HardwarePreflightTimeout => "rendervideo.av1_preflight_timeout",
         PreStartFailureReason.NoAv1Encoder => "rendervideo.av1_unavailable",
+        PreStartFailureReason.MasterUnavailable => "render.master.unavailable",
         PreStartFailureReason.PreStartWaitTimeout => "rendervideo.encoder_prestart_timeout",
         _ => "rendervideo.encoder_prestart_failed",
     };
@@ -115,6 +117,7 @@ internal sealed class VideoEncoder : IDisposable
     private readonly OutContainer container;
     private readonly int bytesPerPixel;
     private readonly bool hdr10;
+    private readonly bool master;
     private readonly VideoCodec videoCodec;
     private readonly HardwareBackend hardware;
     private readonly RateControlMode rateControl;
@@ -189,8 +192,10 @@ internal sealed class VideoEncoder : IDisposable
         OutContainer container = OutContainer.Mp4,
         VideoCodec videoCodec = VideoCodec.H264, RateControlMode rateControl = RateControlMode.Abr,
         int crf = 20, int cqp = 23, int bitrateMbps = 0, int preset = 0,
-        HardwareBackend hardware = HardwareBackend.Auto, bool tenBit = false, bool hdr10 = false)
+        HardwareBackend hardware = HardwareBackend.Auto, bool tenBit = false, bool hdr10 = false,
+        bool master = false)
     {
+        this.master = master;
         this.exePath = exePath;
         this.rawVideoPath = rawVideoPath;
         this.finalVideoPath = finalVideoPath;
@@ -200,8 +205,8 @@ internal sealed class VideoEncoder : IDisposable
         this.quality = quality;
         this.qualityTier = Math.Max(0, Math.Min(3, qualityTier));
         this.flipRows = flipRows;
-        this.container = container;
-        this.hdr10 = RenderOutputPolicy.Hdr10Enabled(hdr10, 0, (int)videoCodec, (int)container);
+        this.container = master ? OutContainer.Mov : container;
+        this.hdr10 = !master && RenderOutputPolicy.Hdr10Enabled(hdr10, 0, (int)videoCodec, (int)container);
         this.bytesPerPixel = (tenBit || this.hdr10) ? 8 : 4;
         this.videoCodec = videoCodec;
         this.hardware = hardware;
@@ -331,17 +336,19 @@ internal sealed class VideoEncoder : IDisposable
     private static string lastWarmUpKey;
     private static int warmUpActive;
 
-    internal static void WarmUp(bool forConversion = false)
+    internal static void WarmUp(bool forConversion = false, bool? masterOverride = null)
     {
         if (!SpectreReplay.Settings.RenderOn && !forConversion) return;
+        bool master = !forConversion && (masterOverride ?? SpectreReplay.Settings.RenderOutputProfile == 1);
         // 设置快照只在主线程取；后台不读 Unity API。设置改变不受旧设置的冷却阻挡。
         var container = (OutContainer)Mathf.Clamp(SpectreReplay.Settings.RenderOutputFormat, 0, 3);
         var codec = (VideoCodec)Mathf.Clamp(SpectreReplay.Settings.RenderVideoCodec, 0, 2);
         var hardware = (HardwareBackend)Mathf.Clamp(SpectreReplay.Settings.RenderHardware, 0, 4);
         bool tenBit = SpectreReplay.Settings.Render10Bit;
+        int surface = !forConversion && SpectreReplay.Settings.RenderBga ? 0 : SpectreReplay.Settings.RenderCaptureMode;
         bool hdr = RenderOutputPolicy.Hdr10Enabled(SpectreReplay.Settings.RenderHdr10,
-            SpectreReplay.Settings.RenderCaptureMode, (int)codec, (int)container);
-        string key = container + "|" + codec + "|" + hardware + "|" + tenBit + "|" + hdr;
+            surface, (int)codec, (int)container);
+        string key = container + "|" + codec + "|" + hardware + "|" + tenBit + "|" + hdr + "|" + master;
         if (key == lastWarmUpKey && Cooling(lastWarmUpTick)) return;
         if (Interlocked.CompareExchange(ref warmUpActive, 1, 0) != 0) return;
         lastWarmUpKey = key;
@@ -364,7 +371,7 @@ internal sealed class VideoEncoder : IDisposable
                         return;
                     }
                     EncoderCatalog.EnsureLoaded(exe);
-                    string name = DescribeEncoder(container, codec, hardware, tenBit, hdr);
+                    string name = DescribeEncoder(container, codec, hardware, tenBit, hdr, master);
                     probeSnapshot = new ProbeSnapshot(ProbeState.Ready, exe, name);
                     // 待目录/硬件探测落定后刷新描述；至少间隔 1s，不能每个 OnGUI 起一条线程。
                     if (name == "…") lastWarmUpTick = unchecked(Environment.TickCount - (ProbeRetryMs - 1000));
@@ -390,12 +397,23 @@ internal sealed class VideoEncoder : IDisposable
 
     internal void Begin()
     {
-        if (videoCodec == VideoCodec.Av1 && container != OutContainer.WebM
-            && container != OutContainer.Mov && !hdr10 && !EncoderCatalog.WaitUntilLoaded(exePath))
-            throw new PreStartException(PreStartFailureReason.EncoderCatalogUnavailable,
-                "ffmpeg encoder catalog unavailable; cannot select AV1");
-        // 固定本次实际编码器；重试依据这个结果，不能再读会变动的 Settings。
-        selectedCodec = WaitForCodec();
+        if (master)
+        {
+            if (!EncoderCatalog.WaitUntilLoaded(exePath)
+                || !EncoderCatalog.Supports(exePath, "prores_ks") || !EncoderCatalog.Supports(exePath, "pcm_s24le"))
+                throw new PreStartException(PreStartFailureReason.MasterUnavailable,
+                    "Editing master requires prores_ks and pcm_s24le");
+            selectedCodec = Codec.ProRes;
+        }
+        else
+        {
+            if (videoCodec == VideoCodec.Av1 && container != OutContainer.WebM
+                && container != OutContainer.Mov && !hdr10 && !EncoderCatalog.WaitUntilLoaded(exePath))
+                throw new PreStartException(PreStartFailureReason.EncoderCatalogUnavailable,
+                    "ffmpeg encoder catalog unavailable; cannot select AV1");
+            // 固定本次实际编码器；重试依据这个结果，不能再读会变动的 Settings。
+            selectedCodec = WaitForCodec();
+        }
         string args = "-y -f rawvideo -pixel_format " + PixelFormat()
             + " -video_size " + width + "x" + height
             + " -framerate " + fps
@@ -568,23 +586,12 @@ internal sealed class VideoEncoder : IDisposable
     //                首段；两条路径都保持正时间戳起步。
     //   offset == 0 → 不加任何参数，命令行与无偏移时逐字一致（用户拿到与历史版本
     //                 bit 级相同的合成命令）。
-    internal void MuxWith(string wavPath, double audioOffsetSec, Func<bool> canceled = null, TimeSpan? timeout = null)
+    internal void MuxWith(string wavPath, double audioOffsetSec, Func<bool> canceled = null, TimeSpan? timeout = null,
+        int gainDb = 0)
     {
         if (!File.Exists(wavPath))
             throw new InvalidOperationException("mixdown file missing: " + wavPath);
-        bool webm = container == OutContainer.WebM;
-        string audio = webm ? "-c:a libopus -b:a 192k -ar 48000" : "-c:a aac -b:a 320k";
-        // **-shortest**：视频与音频长度由两条独立采集链决定，正常只差几十毫秒，
-        // 但音频采集重启/丢帧后可能明显短于视频。没有它时 ffmpeg 会把短的一轨
-        // 补静音/黑帧到另一轨长度，成片尾部出现一段无声空转；有它则按短轨收尾。
-        // itsoffset 平移会一并平移 -shortest 的比较基准：尾部最多被裁掉一个偏移量，
-        // 换取的是音画整体对齐，可接受。
-        double offset = Math.Round(audioOffsetSec, 3);
-        string videoPrefix = offset < 0 ? "-itsoffset " + (-offset).ToString("0.###", CultureInfo.InvariantCulture) + " " : "";
-        string audioPrefix = offset > 0 ? "-itsoffset " + offset.ToString("0.###", CultureInfo.InvariantCulture) + " " : "";
-        string args = "-y " + videoPrefix + "-i " + Quote(rawVideoPath) + " " + audioPrefix + "-i " + Quote(wavPath)
-            + " -map 0:v:0 -map 1:a:0 -c:v copy " + audio + " -ac 2 -shortest"
-            + " " + Quote(finalVideoPath);
+        string args = RenderMuxPolicy.Arguments(rawVideoPath, wavPath, finalVideoPath, audioOffsetSec, master, gainDb);
         try
         {
             RunAndWait(exePath, args, canceled, timeout);
@@ -724,7 +731,7 @@ internal sealed class VideoEncoder : IDisposable
     private string PixelFormat()
         => hdr10 ? "gbrpf32le" : bytesPerPixel == 8 ? "rgba64le" : "rgba";
 
-    private string TargetFormat() => bytesPerPixel == 8 ? "yuv420p10le" : "yuv420p";
+    private string TargetFormat() => master ? "yuv422p10le" : bytesPerPixel == 8 ? "yuv420p10le" : "yuv420p";
 
     // 相机纹理回读的行序与视频相反时补一次翻转；pad 把奇数宽高补偶数（yuv420p 要求）；
     // RGB→YUV 显式走 BT.709 矩阵——swscale 对无标记 RGB 默认 BT.601，HD 播放器按 709 解读会偏色
@@ -753,7 +760,7 @@ internal sealed class VideoEncoder : IDisposable
         QsvH264, QsvH265, QsvAv1,
         AmfH264, AmfH265, AmfAv1,
         SvtAv1, AomAv1,
-        X264, X265
+        X264, X265, ProRes
     }
 
     private static int hardwareFallbackLogged;
@@ -843,6 +850,7 @@ internal sealed class VideoEncoder : IDisposable
             case Codec.AomAv1: return "libaom-av1";
             case Codec.X264: return "libx264";
             case Codec.X265: return "libx265";
+            case Codec.ProRes: return "prores_ks";
             default: return "libvpx-vp9";
         }
     }
@@ -950,8 +958,15 @@ internal sealed class VideoEncoder : IDisposable
 
     internal static string DescribeEncoder(OutContainer container,
         VideoCodec videoCodec = VideoCodec.H264, HardwareBackend hardware = HardwareBackend.Auto,
-        bool tenBit = false, bool hdr10 = false)
+        bool tenBit = false, bool hdr10 = false, bool master = false)
     {
+        if (master)
+        {
+            string exe = LocateEncoder();
+            if (!EncoderCatalog.IsLoaded(exe)) { EncoderCatalog.EnsureLoaded(exe); return "…"; }
+            return EncoderCatalog.Supports(exe, "prores_ks") && EncoderCatalog.Supports(exe, "pcm_s24le")
+                ? "ProRes 422 HQ / PCM24 (CPU)" : "ProRes / PCM24 (—)";
+        }
         if (videoCodec == VideoCodec.Av1 && container != OutContainer.WebM
             && container != OutContainer.Mov && !hdr10)
         {
@@ -987,6 +1002,7 @@ internal sealed class VideoEncoder : IDisposable
 
     private string EncoderArguments()
     {
+        if (master) return "-c:v prores_ks -profile:v 3 -alpha_bits 0";
         int gop = Math.Max(1, fps * 2);
         // 直出默认 ABR（码率可控、体积可预估）；玩家选了 CRF/CQP/CBR 时，
         // 参数由 RateControl 按编码器类型映射。preset 只作用于软件编码；
