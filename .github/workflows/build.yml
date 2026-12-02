@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '补发已有标签（留空则只构建）'
+        required: false
+        type: string
 
 # 同一分支上重复触发时取消旧的一轮。与本项目的闸门哲学一致：
 # 让最新的结果尽快出来，旧结果作废比排队更有意义。
@@ -23,19 +28,32 @@ concurrency:
 # 「环境变量 → 仓库同级目录 → 历史绝对路径」三级回退，CI 里走第一级。
 env:
   ADOFAI_LIBS: ${{ github.workspace }}\adofai-libs
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           path: SpectreReplay
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
           # 不持久化 GITHUB_TOKEN 的 extraheader —— 下面克隆私有依赖仓用的是
           # URL 形式 token，extraheader 正是实测被拒的那种认证方式。
           persist-credentials: false
+
+      - name: 记录构建提交
+        id: source
+        shell: pwsh
+        working-directory: SpectreReplay
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
 
       # 私有依赖仓 2228293026/adofai-libs。用**显式 git clone + URL 形式 token**，
       # 不用 actions/checkout 的 `token:` 输入：后者内部走 http.extraheader，
@@ -103,16 +121,16 @@ jobs:
             SpectreReplay/SpectreReplay/bin/Release/info.json
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: build
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      # 检出触发标签对应的提交，与 build 使用的源码一致。
+      # 检出实际构建的准确提交，补发已有标签时也不混入新版源码。
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.build.outputs.source_sha }}
           persist-credentials: false
 
       - uses: actions/download-artifact@v8
@@ -129,7 +147,8 @@ jobs:
       - name: Check version consistency
         shell: pwsh
         run: |
-          $tag  = $env:GITHUB_REF_NAME
+          $tag  = $env:RELEASE_TAG
+          if ($tag -notmatch '\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z') { throw '无效的发布标签' }
           $base = (($tag -replace '^v', '') -split '-')[0]
           $infoFile = Get-ChildItem -Recurse -File build -Filter info.json | Select-Object -First 1
           if (-not $infoFile) { throw '构建产物里没有 info.json' }
@@ -164,25 +183,22 @@ jobs:
           New-Item -ItemType Directory -Force stage | Out-Null
           Copy-Item $dll.FullName  stage/
           Copy-Item $info.FullName stage/
-          Compress-Archive -Path stage/* -DestinationPath "SpectreReplay-${{ github.ref_name }}.zip"
+          $tag = $env:RELEASE_TAG
+          Compress-Archive -Path stage/* -DestinationPath "SpectreReplay-$tag.zip"
 
-      # 视频渲染需要 ffmpeg。钉死 BtbN 的 autobuild 与 SHA256：
-      # latest 端点不可复现，且供应链上「今天能下、明天被换」是最难查的一类。
-      # 升级时改 URL + 校验和，并跑一次本地渲染冒烟。
+      # 复用 v0.3.2 已发布的 ffmpeg，固定版本与 SHA256，避免上游每日构建清理后失效。
       - name: Download ffmpeg
         shell: pwsh
         run: |
-          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-13-12-43/ffmpeg-N-128889-g88c46fce27-win64-gpl.zip'
-          $expected = '35FA1C17EEEAD1F572072B134458788CAF71C4A7FBCE9E0BB2F3C41032959531'
-          curl.exe -L --fail --retry 10 --retry-delay 5 --retry-all-errors -o ffmpeg.zip $url
-          $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash
+          $url = 'https://github.com/adofaiex/SpectreReplay/releases/download/v0.3.2/ffmpeg.exe'
+          $expected = '21D0776828851572E58CE75393581D8BDFC70DA05049FC2B45D593B5EB227729'
+          curl.exe -L --fail --retry 10 --retry-delay 5 --retry-all-errors -o ffmpeg.exe $url
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash ffmpeg.exe -Algorithm SHA256).Hash
           if ($actual -ne $expected) {
-            Write-Error "ffmpeg.zip SHA256 不匹配：expected=$expected actual=$actual"
+            Write-Error "ffmpeg.exe SHA256 不匹配：expected=$expected actual=$actual"
             exit 1
           }
-          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg_extract
-          Get-ChildItem -Path ffmpeg_extract -Recurse -Filter ffmpeg.exe |
-            Select-Object -First 1 | Move-Item -Destination .
 
       # 能力断言只针对发布包里的 ffmpeg；玩家自备的旧 ffmpeg 由运行时
       # EncoderCatalog 处理，两者不能互相替代。失败时把 -encoders 清单存 artifact。
@@ -201,18 +217,20 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ needs.build.outputs.source_sha }}
           files: |
-            SpectreReplay-${{ github.ref_name }}.zip
+            SpectreReplay-${{ env.RELEASE_TAG }}.zip
             ffmpeg.exe
           # tag 里带 '-'（v0.1.0-rc1）即为预发布。**必须显式写**：
           # 不写时 softprops 默认建成正式版，预发布 tag 会直接出现在
           # 所有用户的"最新版本"里——而它按定义还不是发布候选。
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           generate_release_notes: true
           body: |
             安装 / Install：
             1. 安装 [UnityModManager](https://www.nexusmods.com/site/mods/21)
-            2. 解压 `SpectreReplay-${{ github.ref_name }}.zip`，把 `SpectreReplay.dll` 与 `info.json`
+            2. 解压 `SpectreReplay-${{ env.RELEASE_TAG }}.zip`，把 `SpectreReplay.dll` 与 `info.json`
                放入 `UnityModManager/ADOfAI/Mods/SpectreReplay/`
                （`info.json` 是 loader 发现模组的唯一依据，缺了它 DLL 不会被加载）
             3. 视频渲染需要 ffmpeg：下载本页 `ffmpeg.exe`（Windows x64），
