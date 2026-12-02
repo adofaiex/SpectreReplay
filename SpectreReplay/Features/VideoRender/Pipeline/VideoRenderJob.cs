@@ -86,6 +86,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private double muxAudioOffsetSec;
     private bool preserveWorkspace;
     private readonly RenderRandomScope randomScope = new();
+    private string controlJobId;
+    private RenderBgaScope bgaScope;
     private double drainSeconds, muxSeconds;
 
     // 保存并恢复的全局状态
@@ -111,6 +113,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         job.sourceReplay = SpectreState.data;
         job.wasPlayModeBeforeRender = SpectreState.PlayMode;
         job.isCpuRetry = VideoRender.ForceCpuNextRun;
+        job.controlJobId = RenderControlJobs.Begin(job.isCpuRetry);
         job.autoRestart = VideoRenderQueue.AutoStartRequested;
         job.hardware = job.isCpuRetry
             ? VideoEncoder.HardwareBackend.Cpu
@@ -443,7 +446,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     (VideoEncoder.RateControlMode)options.RateControl,
                     options.Crf, options.Cqp,
                     options.Bitrate, options.Preset,
-                    hardware, tenBit, hdr10);
+                    hardware, tenBit, hdr10, options.Master);
                 registered = encoderOwnership.TryRegister(enc);
                 if (!registered)
                 {
@@ -576,8 +579,13 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
         // 就位：画面源 + 混音轨 + 编码器
         System.Diagnostics.Stopwatch setupSw = System.Diagnostics.Stopwatch.StartNew();
+        if (options.Bga)
+        {
+            scrCamera capture = scrCamera.instance;
+            bgaScope = new RenderBgaScope(capture?.Bgcamstatic, capture?.BGcam, capture?.camobj);
+        }
         frames = new VideoFrameSource((VideoSurface)options.Surface, options.Width, options.Height, tenBit, hdr10,
-            options.OverlayExcludeTypes);
+            options.OverlayExcludeTypes, options.Bga);
         LogTiming("frame-src", setupSw.ElapsedMilliseconds + "ms");
         // 指针是否进成片，由设置决定；具体在哪一层画见 CursorOverlay 与 VideoFrameSource.Flight。
             // 10-bit（8 字节/像素）第一版禁用光标叠加：CursorOverlay 仍按 4 字节绘制。
@@ -649,7 +657,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                         (VideoEncoder.RateControlMode)options.RateControl,
                         options.Crf, options.Cqp,
                         options.Bitrate, options.Preset,
-                        hardware, tenBit, hdr10),
+                        hardware, tenBit, hdr10, options.Master),
                     value => encoder = value,
                     value => value.Begin());
             }
@@ -943,6 +951,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 clock.Advance();
             }
 
+            bgaScope?.EndFrame();
+            bgaScope?.RefreshAudio();
             mixdown.CaptureFrame();
             int repeats = RenderFrameSchedule.Repeats(frameIndex, fps, outputFps);
             if (repeats > 0)
@@ -1261,7 +1271,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 try
                 {
                     SaveRecoveryRecord(wav, audioOffset);
-                    enc.MuxWith(wav, audioOffset, () => cancelRequested);
+                    enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb);
                 }
                 catch (Exception muxEx)
                 {
@@ -1298,7 +1308,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         try
         {
             string target = VideoRender.Current.Output;
-            RenderRecovery.Save(tempDir, rawVideoPath, wavPath, target, muxAudioOffsetSec);
+            RenderRecovery.Save(tempDir, rawVideoPath, wavPath, target, muxAudioOffsetSec,
+                master: options.Master, gainDb: options.GainDb);
             RenderRecovery.Refresh(Path.Combine(Main.mod.Path, "RenderTemp"));
             string dir = Path.GetDirectoryName(target) ?? "";
             string stem = Path.GetFileNameWithoutExtension(target);
@@ -1306,26 +1317,10 @@ internal sealed class VideoRenderJob : MonoBehaviour
             string audioCopy = Path.Combine(dir, stem + "_audioonly" + Path.GetExtension(wavPath));
             File.Copy(rawVideoPath, videoCopy, overwrite: true);
             File.Copy(wavPath, audioCopy, overwrite: true);
-            // 手动合成命令必须与 MuxWith 的实际参数一致：
-            // · webm 只认 Vorbis/Opus，照抄 aac 会让用户拿到 "Could not find tag for codec aac"
-            // · 用实际定位到的编码器路径，而不是假定 ffmpeg 在 PATH 上
-            // · 音画偏移同样带上（与 MuxWith 同参）：漏掉它，照抄命令合出来的
-            //   成片就退回「没有实机对齐」的状态，偏移设置白改。
-            double offset = Math.Round(muxAudioOffsetSec, 3);
-            string videoInput = offset < 0
-                ? "-itsoffset " + (-offset).ToString("0.###", CultureInfo.InvariantCulture)
-                    + " -i \"" + videoCopy + "\""
-                : "-i \"" + videoCopy + "\"";
-            string audioInput = offset > 0
-                ? "-itsoffset " + offset.ToString("0.###", CultureInfo.InvariantCulture)
-                    + " -i \"" + audioCopy + "\""
-                : "-i \"" + audioCopy + "\"";
-            bool webm = string.Equals(Path.GetExtension(target), ".webm",
-                StringComparison.OrdinalIgnoreCase);
-            string audio = webm ? "libopus -b:a 192k -ar 48000" : "aac -b:a 320k";
+            string arguments = RenderMuxPolicy.Arguments(videoCopy, audioCopy, target, muxAudioOffsetSec,
+                options.Master, options.GainDb, false);
             Debug.Log("[SpectreReplay] mux 失败但已抢救原始流: " + videoCopy + "\n  " + audioCopy
-                + "\n  手动合成: \"" + encoderPath + "\" " + videoInput + " " + audioInput
-                + " -c:v copy -c:a " + audio + " -ac 2 -shortest \"" + target + "\""
+                + "\n  手动合成: " + RenderMuxPolicy.Quote(encoderPath) + " " + arguments
                 + "\n  失败原因: " + cause.Message);
         }
         catch (Exception ex)
@@ -1820,11 +1815,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // experimental（拒绝写入，渲染首帧即死）。.mkv（matroska）VP9/H.264 通吃；
         // 非 webm 目标编码器写的是 H.264，.mp4 中间文件各版本皆宜
         rawVideoPath = Path.Combine(tempDir,
-            container == VideoEncoder.OutContainer.WebM ? "temp_video.mkv" : "temp_video.mp4");
+            options.Master ? "temp_video.mov" : container == VideoEncoder.OutContainer.WebM ? "temp_video.mkv" : "temp_video.mp4");
         wavPath = Path.Combine(tempDir, "audio.wav");
         // Reserve a durable marker before rendering can fill the disk. A crash
         // or failed later manifest write must not expose complete tracks to pruning.
-        RenderRecovery.Save(tempDir, rawVideoPath, wavPath, VideoRender.Current.Output, muxAudioOffsetSec, false);
+        RenderRecovery.Save(tempDir, rawVideoPath, wavPath, VideoRender.Current.Output, muxAudioOffsetSec, false,
+            options.Master, options.GainDb);
     }
 
     private void CheckDiskBudget(string output, int width, int height, int sampleRate, int channels, double? playbackPitch = null)
@@ -1843,9 +1839,11 @@ internal sealed class VideoRenderJob : MonoBehaviour
         double chartPitch = levelData != null ? levelData.pitch / 100.0 : (ADOBase.lm?.pitch_forUnityUseOnly ?? 1);
         // 第一处检查尚未重开，用谱面 pitch × 本次回放倍速；第二处用已接管导体的真实 pitch。
         double seconds = RenderDiskBudget.DurationSeconds(end, start, playbackPitch ?? chartPitch * speed, options.TailSeconds);
-        long videoBytes = RenderDiskBudget.VideoBytes(seconds, width, height, options.Fps, options.Bitrate, options.RateControl, options.QualityTier);
+        long videoBytes = options.Master ? RenderDiskBudget.MasterVideoBytes(seconds, width, height, options.Fps)
+            : RenderDiskBudget.VideoBytes(seconds, width, height, options.Fps, options.Bitrate, options.RateControl, options.QualityTier);
         long audioBytes = checked((long)Math.Ceiling(seconds * sampleRate * (double)channels * 4 + 44));
-        string warning = RenderDiskBudget.Check(RenderDiskBudget.Demand(tempDir, output, checked(videoBytes + audioBytes), videoBytes + audioBytes / 4));
+        long outputAudio = options.Master ? checked((long)Math.Ceiling(seconds * sampleRate * 2.0 * 3 + 65536)) : audioBytes / 4;
+        string warning = RenderDiskBudget.Check(RenderDiskBudget.Demand(tempDir, output, checked(videoBytes + audioBytes), checked(videoBytes + outputAudio)));
         if (warning.Length > 0)
         {
             Debug.LogWarning("[SpectreReplay] disk estimate unavailable: " + warning);
@@ -2164,6 +2162,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         try { RestoreNativeInputSource(); }
         catch (Exception ex) { Debug.LogException(ex); }
 
+        try { bgaScope?.Dispose(); bgaScope = null; } catch (Exception ex) { Debug.LogException(ex); }
         try { frames?.RestoreTargets(); } catch (Exception ex) { Debug.LogException(ex); }
         try { RenderClockSource.ActiveClock = null; } catch (Exception ex) { Debug.LogException(ex); }
         try { UnpinVideoPlayers(); } catch (Exception ex) { Debug.LogException(ex); }
@@ -2392,6 +2391,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
         VideoRender.CloseJob();
         // 兜底：未报过终态的按失败；事件在 Job 清空之后触发，订阅者可安全启动下一个渲染
         ReportEnd(SpectreAPI.RenderEndStatus.Failed, null, null);
+        RenderControlJobs.Finish(controlJobId, endStatus == SpectreAPI.RenderEndStatus.Completed ? "completed"
+            : endStatus == SpectreAPI.RenderEndStatus.Canceled ? "canceled" : "failed", endOutput,
+            VideoRender.CpuRetryPending);
         SpectreAPI.RaiseRenderFinished(endStatus, endOutput, endError);
         // 终态已上报、旧 Job 已清空，才允许启动 CPU 重跑。不能放在捕获循环或
         // 编码错误回调里：那时 Job != null，StartRender 会被守卫直接挡掉。
@@ -2406,6 +2408,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             {
                 VideoRender.CpuRetryPending = false;
                 VideoRender.CpuRetrySettings = null;
+                RenderControlJobs.RetryRejected();
                 Debug.LogWarning("[SpectreReplay] 已装载另一份回放，取消旧作业的 CPU 重试。");
             }
         }

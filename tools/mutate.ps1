@@ -24,6 +24,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Which,
+    [ValidateSet('all', 'lifecycle', 'bga', 'output', 'presets', 'compat')][string]$RenderGroup = 'all',
     [switch]$ExpectGreen
 )
 
@@ -93,7 +94,9 @@ function Backup([string]$rel) {
         if (-not (Test-Path $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
         $saved = Join-Path $backupRoot ('mut_' + $Which + '_' + $tag)
         Copy-Item $p $saved -Force
-        [void]$touched.Add(@{ Rel = $rel; Full = $p; Saved = $saved })
+        $beforeHash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+        [void]$touched.Add(@{ Rel = $rel; Full = $p; Saved = $saved; Hash = $beforeHash })
+        Write-Host ('SOURCE-BEFORE ' + $p + ' SHA256=' + $beforeHash)
     }
 }
 
@@ -172,6 +175,9 @@ function Cleanup() {
         }
         try {
             Copy-Item $t.Saved $dst -Force -ErrorAction Stop
+            $afterHash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+            if ($afterHash -ne $t.Hash) { throw ('SHA256 mismatch: ' + $t.Hash + ' != ' + $afterHash) }
+            Write-Host ('SOURCE-RESTORED ' + $dst + ' SHA256=' + $afterHash + ' MATCH=True')
             Remove-Item $t.Saved -Force -ErrorAction Stop
         } catch {
             $failed += ($t.Rel + ' 还原失败：' + $_.Exception.Message)
@@ -186,6 +192,7 @@ function Cleanup() {
     if ($failed.Count -gt 0) {
         throw ('还原失败，源码可能仍停在变异态：' + ($failed -join '；'))
     }
+    $touched.Clear()
 }
 
 # 对方法内第一处锚点做替换，避免多个码控分支有同样返回语句时改错分支。
@@ -246,6 +253,39 @@ if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
     }
 }
 
+# Only this follow-up maps to targeted offline groups; all other mutations keep the default gate.
+$followupExpected = @{
+    'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
+    'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
+    'MUT-FLC07' = 'LC15'; 'MUT-FLC08' = 'LC17|LC18'; 'MUT-FLC09' = 'LC17'
+    'MUT-FLC10' = 'LC21'; 'MUT-FLC11' = 'LC24'; 'MUT-FLC12' = 'LC23'
+    'MUT-FLC13' = 'LC05|RC18'; 'MUT-FLC14' = 'LC08'; 'MUT-FLC15' = 'LC04'
+    'MUT-FBG01' = 'OF20'; 'MUT-FBG02' = 'OF21'; 'MUT-FBG03' = 'OF22'
+    'MUT-FBG04' = 'OF23'; 'MUT-FBG05' = 'OF24'; 'MUT-FBG06' = 'OF25'; 'MUT-FBG07' = 'OF22'
+    'MUT-FBG08' = 'OF26|OF27'; 'MUT-FBG09' = 'OF28'; 'MUT-FBG10' = 'OF29'
+    'MUT-FBG11' = 'OF30'; 'MUT-FBG12' = 'OF30'; 'MUT-FBG13' = 'OF31'
+    'MUT-FPR01' = 'RP15'; 'MUT-FPR02' = 'RP13'; 'MUT-FPR03' = 'RP13'; 'MUT-FPR04' = 'RP14'
+    'MUT-FPR05' = 'RP12'; 'MUT-FPR06' = 'RP17'; 'MUT-FPR07' = 'RP13'; 'MUT-FPR08' = 'RP13'
+    'MUT-FRO01' = 'RO13'; 'MUT-FRO02' = 'RO13'; 'MUT-FRO03' = 'RO12'; 'MUT-FRO04' = 'RO12'
+    'MUT-FRO05' = 'RO08'
+    'MUT-EF2' = 'R25'; 'MUT-RV19' = 'R19'; 'MUT-OF12' = 'OF12'
+}
+if ($followupExpected.ContainsKey($Which)) {
+    $expectedGroup = switch -Regex ($Which) {
+        '^MUT-FLC' { 'lifecycle'; break }
+        '^MUT-FBG' { 'bga'; break }
+        '^MUT-FPR' { 'presets'; break }
+        '^MUT-FRO' { 'output'; break }
+        default { 'compat' }
+    }
+    if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
+        throw ('Follow-up mutation requires group ' + $expectedGroup + ': ' + $Which)
+    }
+    $RenderGroup = $expectedGroup
+    Write-Host ('TARGET-GROUP=' + $RenderGroup + '; EXPECTED-FAILURE=' + $followupExpected[$Which])
+}
+
+try {
 switch ($Which) {
     # 无操作对照：只把一行注释改个说法，语义完全不变。它用来证明这套
     # 流程本身不会"无论如何都红"——如果连它都红，说明闸门或变异器件坏了，
@@ -3230,7 +3270,12 @@ switch ($Which) {
     'MUT-EF2' {
         # 关闭模组时不还原去特效谱面。玩家退出模组再保存，写回的是剥过特效的版本。
         Backup 'Main.cs'
-        ReplaceExact 'Main.cs' '            if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable()) return false;' ''
+        ReplaceExact 'Main.cs' '            if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())
+            {
+                // UMM 拒绝禁用时补丁与控制服务仍在；恢复入口，但收尾回调期间仍须关门。
+                Features.VideoRender.VideoRender.Installed = renderWasInstalled;
+                return false;
+            }' ''
     }
     'MUT-WS1' {
         # 写入安全回归：配置保存退回直接 WriteAllText。崩溃/断电会留下
@@ -3502,7 +3547,7 @@ switch ($Which) {
     }
     'MUT-RV19' {
         Backup 'Features\VideoRender\Pipeline\VideoRender.cs'
-        ReplaceAfter 'Features\VideoRender\Pipeline\VideoRender.cs' 'internal static bool TryStartRender(RenderRange range)' 'if (Job != null || RenderRecovery.Busy) return false;' 'if (Job != null || RenderRecovery.Busy) { CpuRetryUsed = false; return false; }'
+        ReplaceAfter 'Features\VideoRender\Pipeline\VideoRender.cs' 'internal static bool TryStartRender(RenderRange range)' 'if (Job != null || CpuRetryPending || RenderRecovery.Busy) return false;' 'if (Job != null || CpuRetryPending || RenderRecovery.Busy) { CpuRetryUsed = false; return false; }'
     }
     'MUT-RV20' {
         Backup 'Ui\OnGui.cs'
@@ -5173,7 +5218,7 @@ switch ($Which) {
     }
     'MUT-OF12' {
         Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' "        if (Job != null || RenderRecovery.Busy)`n            return;" "        if (Job != null)`n            return;"
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' "        if (!Installed || Job != null || RenderRecovery.Busy)`n            return;" "        if (!Installed || Job != null)`n            return;"
     }
     'MUT-OF13' {
         Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
@@ -5324,6 +5369,214 @@ switch ($Which) {
         Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
         ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            TriggerMessage(SpectreReplay.Ui.Loc.T("render.disk.unknown") + "\n" + warning, type: NotifType.Warning);' '            // mutation: omit the capacity-estimate warning notification'
     }
+    'MUT-FLC01' {
+        # LC02: a synchronous manual request erases the pending CPU attempt.
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/VideoRender.cs' 'internal static bool TryStartRender(RenderRange range)' 'Job != null || CpuRetryPending || RenderRecovery.Busy' 'Job != null || RenderRecovery.Busy'
+    }
+    'MUT-FLC02' {
+        # LC03: a queued request replaces the frozen pending retry settings.
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/VideoRender.cs' 'internal static bool TryStartQueued(' 'Job != null || CpuRetryPending || RenderRecovery.Busy' 'Job != null || RenderRecovery.Busy'
+    }
+    'MUT-FLC03' {
+        # LC04/RC25: rejection leaves the logical job permanently retrying.
+        Backup 'Features/VideoRender/Control/RenderControlJobs.cs'
+        ReplaceExact 'Features/VideoRender/Control/RenderControlJobs.cs' 'if (state == "retrying") state = "failed";' 'if (state == "retrying") state = "retrying";'
+    }
+    'MUT-FLC04' {
+        # LC01/04: start CPU before delivering synchronous finished callbacks.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        SpectreAPI.RaiseRenderFinished(endStatus, endOutput, endError);' ''
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        VideoRenderQueue.OnFinished(endStatus, sourceReplay);' "        SpectreAPI.RaiseRenderFinished(endStatus, endOutput, endError);`n        VideoRenderQueue.OnFinished(endStatus, sourceReplay);"
+    }
+    'MUT-FLC05' {
+        # LC11/12, RC22-24: active cancel publishes a terminal state too early.
+        Backup 'Features/VideoRender/Control/RenderControlJobs.cs'
+        ReplaceExact 'Features/VideoRender/Control/RenderControlJobs.cs' 'if (!attemptActive) state = "canceled";' 'state = "canceled";'
+    }
+    'MUT-FLC06' {
+        # RC23: late failure revives a CPU retry after cancellation.
+        Backup 'Features/VideoRender/Control/RenderControlJobs.cs'
+        ReplaceExact 'Features/VideoRender/Control/RenderControlJobs.cs' 'retry && !cancelRequested ? "retrying" : outcome' 'retry ? "retrying" : outcome'
+    }
+    'MUT-FLC07' {
+        # LC15: idle CancelRender overwrites the completed output/status.
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' 'if (Job != null || CpuRetryPending) RenderControlJobs.CancelRetry(Job != null);' 'RenderControlJobs.CancelRetry(Job != null);'
+    }
+    'MUT-FLC08' {
+        # LC17/18: the common launch path ignores an uninstalled render feature.
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' 'if (!Installed || Job != null || RenderRecovery.Busy)' 'if (Job != null || RenderRecovery.Busy)'
+    }
+    'MUT-FLC09' {
+        # LC17: Teardown closes render entry only after synchronous stop callbacks.
+        Backup 'Main.cs'
+        ReplaceAfter 'Main.cs' 'private static bool Teardown()' '            Features.VideoRender.VideoRender.Installed = false;' ''
+        ReplaceAfter 'Main.cs' 'private static bool Teardown()' '            Features.VideoRender.RenderControl.Uninstall();' "            Features.VideoRender.VideoRender.Installed = false;`n            Features.VideoRender.RenderControl.Uninstall();"
+    }
+    'MUT-FLC10' {
+        # LC21: refused disable leaves the previous enabled entry closed.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '                Features.VideoRender.VideoRender.Installed = renderWasInstalled;' ''
+    }
+    'MUT-FLC11' {
+        # LC24: failed enable lets Teardown rollback reopen an invalid entry.
+        Backup 'Main.cs'
+        ReplaceAfter 'Main.cs' 'UnityEngine.Debug.LogError("[SpectreReplay] 装配失败：" + ex);' '                Features.VideoRender.VideoRender.Installed = false;' ''
+    }
+    'MUT-FLC12' {
+        # LC23: quit flush callbacks can still launch a new render.
+        Backup 'Main.cs'
+        ReplaceAfter 'Main.cs' 'private static void OnQuitting()' '            Features.VideoRender.VideoRender.Installed = false;' ''
+    }
+    'MUT-FLC13' {
+        # LC05/RC18: a CPU attempt obtains a new logical identity.
+        Backup 'Features/VideoRender/Control/RenderControlJobs.cs'
+        ReplaceExact 'Features/VideoRender/Control/RenderControlJobs.cs' 'if (!cpuRetry || state != "retrying") Id = Guid.NewGuid().ToString("N");' 'Id = Guid.NewGuid().ToString("N");'
+    }
+    'MUT-FLC14' {
+        # LC08: a CPU retry can acquire another automatic fallback budget.
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' 'if (CpuRetryUsed || CpuRetryPending) return;' 'if (CpuRetryPending) return;'
+    }
+    'MUT-FLC15' {
+        # LC04: the real rejected launch never reports logical failure.
+        Backup 'Features/VideoRender/Pipeline/VideoRender.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRender.cs' '        else RenderControlJobs.RetryRejected();' ''
+    }
+    'MUT-FBG01' {
+        # OF20: normal floor mesh is no longer selected.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' '            Add(floor.floorRenderer?.renderer);' ''
+    }
+    'MUT-FBG02' {
+        # OF21: fake floors are excluded instead of checking decoration ownership.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' 'if (decorationFloors.Contains(floor)) continue;' 'if (decorationFloors.Contains(floor) || floor.isFake) continue;'
+    }
+    'MUT-FBG03' {
+        # OF22: object-decoration floors are accidentally selected as gameplay.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' '            if (decorationFloors.Contains(floor)) continue;' ''
+    }
+    'MUT-FBG04' {
+        # OF23: ordinary planet mesh disappears from the selected set.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' 'Add(planet.sprite?.meshRenderer); Add(planet.ring); Add(planet.glow);' 'Add(planet.ring); Add(planet.glow);'
+    }
+    'MUT-FBG05' {
+        # OF24: object-decoration planets are treated as gameplay renderers.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' '            if (planet.objectDecoration != null) continue;' ''
+    }
+    'MUT-FBG06' {
+        # OF25: miss indicators are omitted.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' 'Add(indicator.sprite);' 'Add(null);'
+    }
+    'MUT-FBG07' {
+        # OF22: inactive decoration ownership is lost during enumeration.
+        Backup 'Features/VideoRender/Pipeline/RenderBgaScope.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderBgaScope.cs' 'foreach (scrObjectDecoration decoration in Object.FindObjectsByType<scrObjectDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None))' 'foreach (scrObjectDecoration decoration in Object.FindObjectsByType<scrObjectDecoration>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))'
+    }
+    'MUT-FBG08' {
+        # OF26/27: preflight routes stored WholeScreen while the job uses BGA CleanCamera.
+        Backup 'Features/VideoRender/Pipeline/VideoEncoder.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoEncoder.cs' 'int surface = !forConversion && SpectreReplay.Settings.RenderBga ? 0 : SpectreReplay.Settings.RenderCaptureMode;' 'int surface = SpectreReplay.Settings.RenderCaptureMode;'
+    }
+    'MUT-FBG09' {
+        # OF28: conversion inherits the BGA-only surface override.
+        Backup 'Features/VideoRender/Pipeline/VideoEncoder.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoEncoder.cs' 'int surface = !forConversion && SpectreReplay.Settings.RenderBga ? 0 : SpectreReplay.Settings.RenderCaptureMode;' 'int surface = SpectreReplay.Settings.RenderBga ? 0 : SpectreReplay.Settings.RenderCaptureMode;'
+    }
+    'MUT-FBG10' {
+        # OF29: disabling BGA fails to restore stored WholeScreen semantics.
+        Backup 'Features/VideoRender/Pipeline/RenderEncodingSettings.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderEncodingSettings.cs' 'Surface = Bga ? 0 : Settings.RenderCaptureMode;' 'Surface = 0;'
+    }
+    'MUT-FBG11' {
+        # OF30: cursor UI displays the stored rather than effective BGA value.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' 'OnGui.Row("render.cursor", !RenderBga && RenderCursorOn,' 'OnGui.Row("render.cursor", RenderCursorOn,'
+    }
+    'MUT-FBG12' {
+        # OF30: screen-only warning ignores the BGA effective surface.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' 'if (!RenderBga && RenderCaptureMode == 1 && Render10Bit)' 'if (RenderCaptureMode == 1 && Render10Bit)'
+    }
+    'MUT-FBG13' {
+        # OF31: preflight ignores the caller master override.
+        Backup 'Features/VideoRender/Pipeline/VideoEncoder.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoEncoder.cs' 'bool master = !forConversion && (masterOverride ?? SpectreReplay.Settings.RenderOutputProfile == 1);' 'bool master = !forConversion && (SpectreReplay.Settings.RenderOutputProfile == 1);'
+    }
+    'MUT-FPR01' {
+        # RP15: preview strictly validates the invalid current settings again.
+        Backup 'Pages/RenderPresetsPage.cs'
+        ReplaceExact 'Pages/RenderPresetsPage.cs' 'JObject current = RenderPresets.Capture(validate: false);' 'JObject current = RenderPresets.Capture();'
+    }
+    'MUT-FPR02' {
+        # RP13: default capture silently skips validation (Save remains independently strict).
+        Backup 'Features/VideoRender/Pipeline/RenderPresets.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPresets.cs' 'Capture(bool validate = true)' 'Capture(bool validate = false)'
+    }
+    'MUT-FPR03' {
+        # RP13: overlong overlay names become persistable.
+        Backup 'Features/VideoRender/Pipeline/RenderPresets.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPresets.cs' '((string)x).Length <= 256' '((string)x).Length <= 512'
+    }
+    'MUT-FPR04' {
+        # RP14: the valid inclusive overlay boundary becomes exclusive.
+        Backup 'Features/VideoRender/Pipeline/RenderPresets.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPresets.cs' '((string)x).Length <= 256' '((string)x).Length < 256'
+    }
+    'MUT-FPR05' {
+        # RP12: Differences validates current settings instead of just the saved patch.
+        Backup 'Features/VideoRender/Pipeline/RenderPresets.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderPresets.cs' 'internal static string[] Differences(JObject values)' '        Validate(values);' '        Validate(values); Capture();'
+    }
+    'MUT-FPR06' {
+        # RP17: clicking Apply commits without repairing the current invalid values.
+        Backup 'Pages/RenderPresetsPage.cs'
+        ReplaceExact 'Pages/RenderPresetsPage.cs' '                        RenderPresets.Apply(_renderPresetPreview);' ''
+    }
+    'MUT-FPR07' {
+        # RP13: durable Save accepts an invalid patch.
+        Backup 'Features/VideoRender/Pipeline/RenderPresets.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderPresets.cs' 'internal void Save(string name, JObject values, bool overwrite)' '        Validate(values);' ''
+    }
+    'MUT-FPR08' {
+        # RP13: Apply writes fields before rejecting an invalid patch.
+        Backup 'Features/VideoRender/Pipeline/RenderPresets.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPresets.cs' '        Validate(copy);' ''
+    }
+    'MUT-FRO01' {
+        # RO13: Load coerces missing/string/bool offsets into numeric defaults.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'internal static RenderRecoveryRecord Load(string marker)' '            || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)' ''
+    }
+    'MUT-FRO02' {
+        # RO13: cleanup expires malformed unfinished recovery records.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'internal static bool RetainWorkspace(string directory)' '                || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)' ''
+    }
+    'MUT-FRO03' {
+        # RO12: reload succeeds but mux silently loses signed offsets.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'RenderMuxPolicy.Arguments(record.Video, record.Audio, staging, record.AudioOffset,' 'RenderMuxPolicy.Arguments(record.Video, record.Audio, staging, 0,'
+    }
+    'MUT-FRO04' {
+        # RO12: V2 recovered master/gain are dropped at the actual mux boundary.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '            record.Master, record.GainDb, false);' '            false, 0, false);'
+    }
+    'MUT-FRO05' {
+        # RO08：退回宏块上限估算，1080p30 十分钟的空间门槛必须超出合理预算。
+        Backup 'Features/VideoRender/Pipeline/RenderDiskBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' '        double mbps = 220 * (width * (double)height / (1920 * 1080)) * (fps / 30.0) * 1.5;' '        double blocks = Math.Ceiling(width / 16.0) * Math.Ceiling(height / 16.0);'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' 'internal static long MasterVideoBytes(' '        return checked((long)Math.Ceiling(seconds * mbps * 125000));' '        return checked((long)Math.Ceiling(seconds * fps * (blocks * 1024 + 65536) * 1.1));'
+    }
     'MUT-FPS01' {
         # FPS01: the real delta-source match must occur exactly once.
         Backup 'Features/VideoRender/Patches/VideoRenderPatches.cs'
@@ -5349,6 +5602,8 @@ switch ($Which) {
     }
 }
 
+# 定向离线子进程不得继承可选真实媒体编码开关；不修改用户/机器持久环境。
+if ($RenderGroup -ne 'all') { $env:SRM_RENDER_CPU_CHECK = $null }
 # 跑闸门
 Push-Location (Join-Path $root 'tools\UiPreview')
 $b = & dotnet build UiPreview.csproj -c Release --no-incremental --verbosity quiet 2>&1
@@ -5364,7 +5619,9 @@ if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
     }
     exit 2
 }
-$out = & dotnet run --no-build -c Release 2>&1
+$runArgs = @('--no-build', '-c', 'Release')
+if ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
+$out = & dotnet run @runArgs 2>&1
 $runExit = $LASTEXITCODE
 Pop-Location
 
@@ -5382,13 +5639,26 @@ if (($good.Count + $bad.Count) -eq 0) {
     $out | Select-Object -Last 15 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
     exit 2
 }
-if ($runExit -ne $bad.Count) {
+if ($followupExpected.ContainsKey($Which) -and @($out | Where-Object { $_ -match 'fixture failed:' }).Count -gt 0) {
+    Write-Host '✗ fixture 编译/执行异常，不能算作行为断言检出' -ForegroundColor Red
+    exit 2
+}
+if ($followupExpected.ContainsKey($Which) -and $runExit -ne $bad.Count) {
     Cleanup
     Write-Host ("✗ UiPreview 原生退出码与行为断言失败数不符（exit=" + $runExit + "，解析失败=" + $bad.Count + "）——无法判定本次变异") -ForegroundColor Red
     $out | Select-Object -Last 15 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
     exit 2
 }
 
+if ($followupExpected.ContainsKey($Which) -and -not $ExpectGreen -and $bad.Count -gt 0) {
+    $targetPattern = '(?:' + $followupExpected[$Which] + ')\b'
+    $targetHits = @($bad | Where-Object { $_ -match $targetPattern })
+    if ($targetHits.Count -eq 0) {
+        Write-Host ('✗ 其他检查变红，但未命中目标断言 ' + $followupExpected[$Which]) -ForegroundColor Red
+        exit 2
+    }
+    foreach ($hit in $targetHits) { Write-Host ('TARGET-HIT ' + $hit.Trim()) }
+}
 Cleanup
 Write-Host ("已还原 " + $Which) -ForegroundColor Yellow
 
@@ -5407,3 +5677,6 @@ if ($bad.Count -eq 0) {
 }
 Write-Host ("✓ $Which 被检出（失败 " + $bad.Count + " 条）") -ForegroundColor Green
 exit 0
+} finally {
+    Cleanup
+}

@@ -13,12 +13,17 @@ internal sealed class RenderEncodingSettings
     internal readonly bool Hdr10Requested, Hdr10, TenBit, Cursor;
     internal readonly IReadOnlyList<string> OverlayExcludeTypes;
     internal readonly float TailSeconds;
+    internal readonly bool Master, Bga;
+    internal readonly int GainDb;
     internal readonly VideoEncoder.HardwareBackend Hardware;
     internal int? StartFloor;
 
     internal RenderEncodingSettings()
     {
-        Surface = Settings.RenderCaptureMode;
+        Master = Settings.RenderOutputProfile == 1;
+        Bga = Settings.RenderBga;
+        GainDb = System.Math.Max(-60, System.Math.Min(12, Settings.RenderGainDb));
+        Surface = Bga ? 0 : Settings.RenderCaptureMode;
         Width = Settings.RenderWidth;
         Height = Settings.RenderHeight;
         Fps = Settings.RenderFps;
@@ -30,17 +35,17 @@ internal sealed class RenderEncodingSettings
         Quality = Settings.RenderEncoderMode;
         QualityTier = Settings.RenderQualityMode;
         Codec = Settings.RenderVideoCodec;
-        Container = Settings.RenderOutputFormat;
+        Container = Master ? 3 : Settings.RenderOutputFormat;
         RateControl = Settings.RenderRateControl;
         Crf = Settings.RenderCrf;
         Cqp = Settings.RenderCqp;
         Bitrate = Settings.RenderBitrateMbps;
         Preset = Settings.RenderPreset;
-        Hardware = (VideoEncoder.HardwareBackend)Settings.RenderHardware;
-        Hdr10Requested = Settings.RenderHdr10;
+        Hardware = Master ? VideoEncoder.HardwareBackend.Cpu : (VideoEncoder.HardwareBackend)Settings.RenderHardware;
+        Hdr10Requested = !Master && Settings.RenderHdr10;
         Hdr10 = RenderOutputPolicy.Hdr10Enabled(Hdr10Requested, Surface, Codec, Container);
         TenBit = Settings.Render10Bit || Hdr10;
-        Cursor = Settings.RenderCursorOn;
+        Cursor = !Bga && Settings.RenderCursorOn;
         OverlayExcludeTypes = new List<string>(Settings.RenderOverlayExcludeTypes ?? new List<string>()).AsReadOnly();
         TailSeconds = Settings.RenderTailSeconds;
         AudioOffsetMs = Settings.RenderAudioOffsetMs;

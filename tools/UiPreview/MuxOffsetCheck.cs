@@ -25,6 +25,7 @@
 // 删调用点、留死代码骗过。
 using System;
 using System.Text.RegularExpressions;
+using SpectreReplay.Features.VideoRender;
 
 namespace UiPreview
 {
@@ -60,24 +61,20 @@ namespace UiPreview
             //    正值 → 音频 -i 前插 itsoffset；负值 → 视频 -i 前插 itsoffset
             //    （对音频用负 itsoffset 会把起始 PTS 推到负数，muxer 拒收）。
             //    零值 → 两个前缀都是空串，命令行与无偏移时逐字一致。
-            Expect(Has(enc, @"string videoPrefix = offset < 0 \? ""-itsoffset """),
-                "②a 负偏移分支缺失 —— 音频应提前时无人把视频延后，负校准被静默丢弃");
-            Expect(Has(enc, @"string audioPrefix = offset > 0 \? ""-itsoffset """),
-                "②b 正偏移分支缺失 —— 音频应延后时命令行原样，实机滞后不再生效");
-            Expect(!Has(enc, @"string args = ""-y -itsoffset"),
-                "②c 偏移被硬编码进 args 常量 —— 零偏移不再逐字回到历史命令行");
-
-            // ③ 两个前缀必须真流进 args：只声明不拼接 = 分支形同虚设。
-            Expect(Has(enc, @"string args = ""-y "" \+ videoPrefix \+ ""-i """),
-                "③a videoPrefix 没有拼进 args —— 负偏移分支白写");
-            Expect(Has(enc, @"\+ audioPrefix \+ ""-i """),
-                "③b audioPrefix 没有拼进 args —— 正偏移分支白写");
-
-            // ④ itsoffset 注入恰好两处（正分支 + 负分支）。注释已被剥掉，
-            //    多出来的第三处说明有人在绕参数注入硬编码；少一处说明分支被删。
-            //    （救援命令在 VideoRenderJob 里单独计数，见 ⑥。）
-            Expect(enc.Split(new[] { "\"-itsoffset " }, StringSplitOptions.None).Length - 1 == 2,
-                "④ VideoEncoder 里 itsoffset 注入点不是恰好 2 处 —— 注入机制被旁路或分支被删");
+            string negative = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", -0.12);
+            string positive = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", 0.12);
+            string zero = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", 0);
+            Expect(negative.StartsWith("-y -itsoffset 0.12 -i \"video.mp4\" -i \"audio.wav\"", StringComparison.Ordinal),
+                "②a 负偏移实际延后视频，不产生负时间戳");
+            Expect(positive.StartsWith("-y -i \"video.mp4\" -itsoffset 0.12 -i \"audio.wav\"", StringComparison.Ordinal),
+                "②b 正偏移实际延后音频");
+            Expect(zero == "-y -i \"video.mp4\" -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -ac 2 -shortest \"out.mp4\"",
+                "②c 零偏移命令逐字保持历史行为");
+            Expect(Has(enc, @"string args = RenderMuxPolicy\.Arguments\(rawVideoPath, wavPath, finalVideoPath, audioOffsetSec, master, gainDb\)"),
+                "③ 正常合成使用共享策略并传递冻结偏移和增益");
+            Expect(negative.Split("-itsoffset", StringSplitOptions.None).Length == 2
+                && positive.Split("-itsoffset", StringSplitOptions.None).Length == 2,
+                "④ 正负偏移均只施加一次");
 
             // ⑤ 快照形状：-1 跟随游戏校准（scrConductor.calibration_i），≥0 显式毫秒。
             //    这是 MUT-MUX2 钉的那条 —— 跟随分支读成 0 时，全新会话的渲染
@@ -91,19 +88,21 @@ namespace UiPreview
             // ⑤c 调用点把快照带进 MuxWith，且本地快照来自字段（主线程先取、线程里用）。
             Expect(Has(job, @"double audioOffset = muxAudioOffsetSec;"),
                 "⑤c 收尾没有先在主线程落一份偏移局部快照 —— 线程里直接读字段");
-            Expect(job.Contains("enc.MuxWith(wav, audioOffset, () => cancelRequested);"),
+            Expect(job.Contains("enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb);"),
                 "⑤c MuxWith 调用点没传偏移 —— 编译能过但偏移永远不生效");
             Expect(!job.Contains("MuxWith(wav);"),
                 "⑤c 还留着单参调用 MuxWith(wav) —— 改签名漏改调用点");
 
             // ⑥ 抢救命令与 MuxWith 同参：手动合成是 mux 失败后的唯一退路，
             //    漏掉偏移就退回「没有实机对齐」。
-            Expect(Has(job, @"string videoInput = offset < 0\s*\?\s*""-itsoffset """),
-                "⑥a 抢救命令的负偏移分支缺失 —— 手动合成退回无对齐");
-            Expect(Has(job, @"string audioInput = offset > 0\s*\?\s*""-itsoffset """),
-                "⑥b 抢救命令的正偏移分支缺失 —— 手动合成退回无对齐");
-            Expect(job.Split(new[] { "\"-itsoffset " }, StringSplitOptions.None).Length - 1 == 2,
-                "⑥c VideoRenderJob 里 itsoffset 出现次数不是恰好 2 处 —— 抢救命令与 MuxWith 不同参");
+            Expect(Has(job, @"RenderMuxPolicy\.Arguments\(videoCopy, audioCopy, target, muxAudioOffsetSec,\s*options\.Master, options\.GainDb, false\)"),
+                "⑥a 救援命令沿用同一冻结偏移、母版与增益策略");
+            var record = new RenderRecoveryRecord { Video = "video.mp4", Audio = "audio.wav", Output = "out.mp4", AudioOffset = -0.12 };
+            Expect(RenderRecovery.Arguments(record, "out.mp4") == negative.Replace("-y ", "-n "),
+                "⑥b 恢复合成保留同一负偏移并禁止覆盖");
+            record.AudioOffset = 0.12;
+            Expect(RenderRecovery.Arguments(record, "out.mp4") == positive.Replace("-y ", "-n "),
+                "⑥c 恢复合成保留同一正偏移并禁止覆盖");
 
             // ⑦ 设置项四件套：字段、落盘、读取、界面。
             Expect(settings.Contains("public static int RenderAudioOffsetMs = -1;"),

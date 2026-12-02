@@ -224,6 +224,10 @@ public static class Settings
     // NVENC/VP9 不使用这个值（它们有自己的 preset 映射）。
     public static int RenderPreset = 0;
     public static int RenderOutputFormat = 0;  // 输出容器：0 mp4 1 mkv 2 webm 3 mov（见 VideoEncoder.OutContainer）
+    public static int RenderOutputProfile;
+    public static bool RenderBga;
+    public static int RenderGainDb;
+    public static bool RenderControlEnabled;
     public static int ConvertTarget = 0;       // 转换目标容器：0 mp4 1 mkv 2 webm 3 mov
     public static float RenderTailSeconds = 3f;
     public static bool RenderCursorOn = false;
@@ -368,6 +372,8 @@ public static class Settings
         RenderStopKey = NormalizeHotkey(RenderStopKey, 292, "RenderStopKey", disallowNone: false);
         // 编码参数：手改配置可能写进越界值。x264/x265 的 CRF/CQP 域是 0..51，
         // 码率上限按 160 Mbps 收（4K 高帧率也够用），预设只接受已知的 10 档。
+        RenderOutputProfile = Mathf.Clamp(RenderOutputProfile, 0, 1);
+        RenderGainDb = Mathf.Clamp(RenderGainDb, -60, 12);
         RenderVideoCodec = Mathf.Clamp(RenderVideoCodec, 0, 2);
         RenderEncoderMode = Mathf.Clamp(RenderEncoderMode, 0, 2);
         RenderHardware = Mathf.Clamp(RenderHardware, 0, 4);

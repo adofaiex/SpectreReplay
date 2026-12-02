@@ -1120,7 +1120,7 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "㉚ 渲染选项里的鼠标指针开关必须接到 Settings.RenderCursorOn",
                 "Pages\\Pages.cs",
-                s => s.Contains("OnGui.Row(\"render.cursor\", RenderCursorOn", StringComparison.Ordinal)
+                s => s.Contains("OnGui.Row(\"render.cursor\", !RenderBga && RenderCursorOn,", StringComparison.Ordinal)
                     && s.Contains("RenderCursorOn = v;", StringComparison.Ordinal));
             fail += Check(projectRoot,
                 "㉛ 渲染作业必须把「录不录指针」交给画面源(否则开关只在界面上存在)",

@@ -161,7 +161,7 @@ internal static class ReviewRegressionCheck
             && Before(phases, "RenderOutputPolicy.DrainComplete", "StartFinalizeOnWorker();"),
             "R18 缺尾帧在本失败分支退出，不进入合成");
         string vr = Read("Features/VideoRender/Pipeline/VideoRender.cs");
-        Check(Before(Body(vr, "TryStartRender"), "if (Job != null || RenderRecovery.Busy) return false;", "CpuRetryUsed = false;")
+        Check(Before(Body(vr, "TryStartRender"), "if (Job != null || CpuRetryPending || RenderRecovery.Busy) return false;", "CpuRetryUsed = false;")
             && Read("State/SpectreAPI.cs").Contains("return Features.VideoRender.VideoRender.TryStartRender(", StringComparison.Ordinal),
             "R19 忙碌请求返回失败并保留正在使用的重试预算");
         string gui = Read("Ui/OnGui.cs");
@@ -189,7 +189,7 @@ internal static class ReviewRegressionCheck
         string prepare = Body(fx, "TryPrepareForDisable");
         Check(Before(prepare, "RestoreOriginalLevelData();", "if (HasProtectedEditorData()) DisabledEffectSaveGuard.Install();")
             && BlockAfter(prepare, "catch (Exception ex)").Contains("return false;", StringComparison.Ordinal)
-            && Before(Body(main, "Teardown"), "if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable()) return false;", "SpectrePatchHub.UnpatchAll();")
+            && RenderRepairCheck.RejectsUnsafeDisable(main)
             && main.Contains("return Teardown();", StringComparison.Ordinal)
             && disabledGuard.Contains("typeof(scnEditor), \"SaveLevel\"", StringComparison.Ordinal)
             && disabledGuard.Contains("private const string Owner = \"com.spectre.replay.disabled-effect-save-guard\";", StringComparison.Ordinal),
