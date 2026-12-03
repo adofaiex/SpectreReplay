@@ -40,15 +40,15 @@ internal static class RenderOutputCheck
             .Invoke(null, new object[] { " VFS... prores_ks ProRes\n A....D pcm_s24le PCM\n S..... text subtitles", names });
         Check(names.SetEquals(new[] { "prores_ks", "pcm_s24le" }), "RO03 encoder catalog retains software video and PCM audio capabilities");
         string normal = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", 0);
-        Check(normal == "-y -i \"video.mp4\" -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -ac 2 -shortest \"out.mp4\"",
-            "RO04 ordinary zero-gain mux preserves the old command exactly");
+        Check(normal == "-y -i \"video.mp4\" -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -af \"apad\" -ac 2 -shortest \"out.mp4\"",
+            "RO04 ordinary zero-gain mux pads short audio before shortest stops at the video end");
         string master = RenderMuxPolicy.Arguments("video.mov", "audio.wav", "out.mov", -0.125, true, -6, false);
         Check(master.StartsWith("-n -itsoffset 0.125 -i \"video.mov\" -i \"audio.wav\"", StringComparison.Ordinal)
-            && master.Contains("-c:a pcm_s24le -af \"volume=-6dB\" -ac 2 -shortest", StringComparison.Ordinal),
-            "RO05 master mux combines PCM24, a single final gain and negative video-side offset");
+            && master.Contains("-c:a pcm_s24le -af \"volume=-6dB,apad\" -ac 2 -shortest", StringComparison.Ordinal),
+            "RO05 master mux combines PCM24, a single final gain and audio padding with negative video-side offset");
         Check(RenderMuxPolicy.Arguments("video.mkv", "audio.wav", "out.webm", 0.125, gainDb: 6)
-            .Contains("-itsoffset 0.125 -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a libopus -b:a 192k -ar 48000 -af \"volume=6dB\"", StringComparison.Ordinal),
-            "RO06 WebM retains Opus and positive audio-side offset alongside final gain");
+            .Contains("-itsoffset 0.125 -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a libopus -b:a 192k -ar 48000 -af \"volume=6dB,apad\"", StringComparison.Ordinal),
+            "RO06 WebM retains Opus and positive audio-side offset alongside final gain and audio padding");
         bool invalid = false;
         try { RenderMuxPolicy.Arguments("v", "a", "out.mov", double.NaN, true); } catch (InvalidDataException) { invalid = true; }
         bool range = false;

@@ -60,7 +60,8 @@ namespace UiPreview
             // ② 正负两条注入分支都存在，且**都由偏移参数驱动**：
             //    正值 → 音频 -i 前插 itsoffset；负值 → 视频 -i 前插 itsoffset
             //    （对音频用负 itsoffset 会把起始 PTS 推到负数，muxer 拒收）。
-            //    零值 → 两个前缀都是空串，命令行与无偏移时逐字一致。
+            //    零值 → 两个前缀都是空串；混音统一 apad，短音频不会靠
+            //    -shortest 把视频一起截短。
             string negative = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", -0.12);
             string positive = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", 0.12);
             string zero = RenderMuxPolicy.Arguments("video.mp4", "audio.wav", "out.mp4", 0);
@@ -68,8 +69,8 @@ namespace UiPreview
                 "②a 负偏移实际延后视频，不产生负时间戳");
             Expect(positive.StartsWith("-y -i \"video.mp4\" -itsoffset 0.12 -i \"audio.wav\"", StringComparison.Ordinal),
                 "②b 正偏移实际延后音频");
-            Expect(zero == "-y -i \"video.mp4\" -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -ac 2 -shortest \"out.mp4\"",
-                "②c 零偏移命令逐字保持历史行为");
+            Expect(zero == "-y -i \"video.mp4\" -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -af \"apad\" -ac 2 -shortest \"out.mp4\"",
+                "②c 零偏移保留原映射与最短流语义，并补齐短音频");
             Expect(Has(enc, @"string args = RenderMuxPolicy\.Arguments\(rawVideoPath, wavPath, finalVideoPath, audioOffsetSec, master, gainDb\)"),
                 "③ 正常合成使用共享策略并传递冻结偏移和增益");
             Expect(negative.Split("-itsoffset", StringSplitOptions.None).Length == 2
