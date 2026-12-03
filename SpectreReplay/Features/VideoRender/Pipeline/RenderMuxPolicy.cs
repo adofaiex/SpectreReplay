@@ -16,9 +16,10 @@ internal static class RenderMuxPolicy
         string audioInput = (offset > 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(audio);
         bool webm = Path.GetExtension(output).Equals(".webm", StringComparison.OrdinalIgnoreCase);
         string codec = master ? "pcm_s24le" : webm ? "libopus -b:a 192k -ar 48000" : "aac -b:a 320k";
-        string gain = gainDb == 0 ? "" : " -af " + Quote("volume=" + gainDb.ToString(CultureInfo.InvariantCulture) + "dB");
+        string audioFilter = gainDb == 0 ? "apad" : "volume=" + gainDb.ToString(CultureInfo.InvariantCulture) + "dB,apad";
         return (overwrite ? "-y " : "-n ") + videoInput + " " + audioInput
-            + " -map 0:v:0 -map 1:a:0 -c:v copy -c:a " + codec + gain + " -ac 2 -shortest " + Quote(output);
+            + " -map 0:v:0 -map 1:a:0 -c:v copy -c:a " + codec + " -af " + Quote(audioFilter)
+            + " -ac 2 -shortest " + Quote(output);
     }
 
     internal static void Validate(double offset, bool master, int gainDb, string output)
