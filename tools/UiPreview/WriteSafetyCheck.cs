@@ -45,7 +45,7 @@ internal static class WriteSafetyCheck
             && main.Contains("PatchManager.UnpatchAll();", StringComparison.Ordinal)
             && main.Contains("MainThread.Uninstall();", StringComparison.Ordinal),
             "③ 收尾卸载补丁与线程");
-        Check(main.Contains("if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable()) return false;", StringComparison.Ordinal),
+        Check(RenderRepairCheck.RejectsUnsafeDisable(main),
             "③ 收尾还原去特效谱面或保留保存保护");
         Check(settings.Contains("Enum.IsDefined(typeof(KeyCode)", StringComparison.Ordinal),
             "④ 热键配置做 Enum.IsDefined 校验");

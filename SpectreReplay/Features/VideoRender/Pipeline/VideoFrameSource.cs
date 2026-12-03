@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using SpectreReplay.Features.Replay;
 using Unity.Collections;
@@ -23,10 +22,11 @@ internal enum VideoSurface
 
 internal sealed class VideoFrameSource
 {
-    private struct Flight
+    private sealed class Flight
     {
         public int Index;
-        public AsyncGPUReadbackRequest Request;
+        public bool Completed;
+        public byte[] Pixels;
         // 指针位置必须在 Grab 那一刻采样、随帧排队：回读是异步的，交付时才读
         // Input.mousePosition 会把「两三帧之后」的位置画进这一帧，快速移动会甩尾。
         // 见 CursorOverlay 的类注释。
@@ -49,13 +49,11 @@ internal sealed class VideoFrameSource
     private readonly VideoSurface surface;
     private readonly RenderTexture texture;
     private readonly Queue<Flight> flights = new Queue<Flight>();
-    // 帧缓冲池必须线程安全：Recycle 由编码器泵线程回调（写完 stdin 后），
-    // Rent 在主线程取用。普通 Queue 跨线程 Enqueue/Dequeue 会破坏内部环形结构，
-    // 长渲染收尾阶段可能 Dequeue 出 null（曾致 CopyTo ArgumentNullException 崩溃）
-    private readonly ConcurrentQueue<byte[]> spares = new ConcurrentQueue<byte[]>();
-    // 池上限：默认 8（轻负载够用），渲染作业在 Begin 后按 队列容量+MaxInFlight
-    // 抬高——满载时在飞 buffer 远超 8 个，池太小会每帧把几十 MB 大数组丢进 LOH
-    private int spareLimit = 8;
+    // 只同步回读发布/消费和关闭；不与编码泵共锁，整帧复制不会阻塞泵回收。
+    private readonly object readbackGate = new object();
+    private bool disposed;
+    // 所有权状态与池共用一个锁。大数组复制在 FrameBufferOwnership 返回后进行。
+    private readonly FrameBufferOwnership buffers = new FrameBufferOwnership(8);
     private readonly int frameBytes;
     private readonly int bytesPerPixel;
     private readonly bool hdr10;
@@ -109,7 +107,8 @@ internal sealed class VideoFrameSource
         }
     }
 
-    internal VideoFrameSource(VideoSurface surface, int width, int height, bool tenBit = false, bool hdr10 = false)
+    internal VideoFrameSource(VideoSurface surface, int width, int height, bool tenBit = false, bool hdr10 = false,
+        IReadOnlyList<string> overlayExcludeTypes = null, bool bga = false)
     {
         this.surface = surface;
         this.hdr10 = hdr10;
@@ -129,7 +128,7 @@ internal sealed class VideoFrameSource
             // 成片里雨速都不对——必须在 surface 分支**之前**装配，「游戏画面」
             // 来源同样要吃虚拟时钟（放分支里 = 该来源永远走不到，正是修过的
             // 错位形态，㊴a 的位置判据钉着它）。
-            RenderOverlayCapture.InstallClockOverride();
+            RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes);
             if (surface == VideoSurface.CleanCamera)
             {
                 scrCamera cam = scrCamera.instance;
@@ -164,7 +163,7 @@ internal sealed class VideoFrameSource
 
                 // 第三方画布 opt-in（SpectreAPI.RegisterRenderOverlay）：仅纯净相机
                 // 生效——「游戏画面」拍的就是后备缓冲，画布本来就在。
-                RenderOverlayCapture.InstallCameraCapture(cam.camobj);
+                if (!bga) RenderOverlayCapture.InstallCameraCapture(cam.camobj);
 
                 // **捕获期间屏幕必须还有东西在画。** 三台相机被劫持到我们的
                 // RenderTexture 之后，屏幕上没有任何相机清屏：世界冻在最后一帧，
@@ -232,7 +231,7 @@ internal sealed class VideoFrameSource
     // 由渲染作业在创建帧源处赋一次；帧源自己不反向依赖 SpectreState。
     internal IReadOnlyList<CursorSample> CursorTrack { get; set; }
 
-    internal void Grab(int index)
+    internal void Grab(int index, double? frameSongPosition)
     {
         if (surface == VideoSurface.WholeScreen)
             ScreenCapture.CaptureScreenshotIntoRenderTexture(texture);
@@ -251,12 +250,7 @@ internal sealed class VideoFrameSource
             if (camBackground != null && camBackground.targetTexture != texture) camBackground.targetTexture = texture;
             if (camMain != null && camMain.targetTexture != texture) camMain.targetTexture = texture;
         }
-        AsyncGPUReadbackRequest request = bytesPerPixel == 8
-            ? (hdr10
-                ? AsyncGPUReadback.Request(texture, 0, GraphicsFormat.R16G16B16A16_SFloat, _ => { })
-                : AsyncGPUReadback.Request(texture, 0, GraphicsFormat.R16G16B16A16_UNorm, _ => { }))
-            : AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, _ => { });
-        Flight flight = new Flight { Index = index, Request = request };
+        Flight flight = new Flight { Index = index };
         // 指针位置在**这一帧**采样：见 Flight 里 CursorDrawn 的注释。
         // 两条来源：
         //   · 录制轨迹——按钉扎歌曲时间插值，与画面同源，渲染速度/管线波动
@@ -267,8 +261,8 @@ internal sealed class VideoFrameSource
         if (DrawCursor && bytesPerPixel == 4)
         {
             if (CursorTrack is { Count: > 0 }
-                && VideoRender.TryReadPinnedPosition(out double songPos)
-                && CursorTrackSampler.Sample(CursorTrack, songPos, out float nx, out float ny))
+                && frameSongPosition.HasValue
+                && CursorTrackSampler.Sample(CursorTrack, frameSongPosition.Value, out float nx, out float ny))
             {
                 flight.CursorFromTrack = true;
                 flight.CursorDrawn = true;
@@ -294,6 +288,48 @@ internal sealed class VideoFrameSource
             }
         }
         flights.Enqueue(flight);
+        // Unity 的成功回读结果只保留完成那一帧；编码背压可能让 FIFO 等待多帧，
+        // 此后 request 已释放，hasError 也会变 true。必须在完成回调里拷出像素，
+        // 不能把 request 留到 TryTake 再 GetData。光标快照先填好，回调不操作画布。
+        Action<AsyncGPUReadbackRequest> completed = request => CompleteReadback(flight, request);
+        if (bytesPerPixel == 8)
+        {
+            if (hdr10)
+                AsyncGPUReadback.Request(texture, 0, GraphicsFormat.R16G16B16A16_SFloat, completed);
+            else
+                AsyncGPUReadback.Request(texture, 0, GraphicsFormat.R16G16B16A16_UNorm, completed);
+        }
+        else
+            AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, completed);
+    }
+
+    private void CompleteReadback(Flight flight, AsyncGPUReadbackRequest request)
+    {
+        lock (readbackGate)
+        {
+            if (disposed) return;
+            byte[] pixels = null;
+            try
+            {
+                if (request.hasError) return;
+                NativeArray<byte> data = request.GetData<byte>();
+                if (data.Length != frameBytes) return;
+                if (!buffers.TryRentForReadback(frameBytes, out pixels)) return;
+                data.CopyTo(pixels);
+                flight.Pixels = pixels;
+                pixels = null; // 所有权交给该 flight，直到 FIFO 交付或 Dispose。
+            }
+            catch (Exception ex)
+            {
+                // 原生数据/复制失败按该帧回读失败处理，不从 Unity 回调向外抛。
+                Debug.LogException(ex);
+            }
+            finally
+            {
+                if (pixels != null) buffers.Recycle(pixels);
+                flight.Completed = true;
+            }
+        }
     }
 
     // 只看队首：完成或出错才交付，保证帧序
@@ -304,22 +340,19 @@ internal sealed class VideoFrameSource
         failed = false;
         if (flights.Count == 0) return false;
         Flight head = flights.Peek();
-        if (!head.Request.done && !head.Request.hasError)
-            return false;
+        lock (readbackGate)
+        {
+            if (!head.Completed) return false;
+            pixels = head.Pixels;
+            head.Pixels = null;
+        }
         flights.Dequeue();
         index = head.Index;
-        if (head.Request.hasError)
+        if (pixels == null)
             return SubstituteLastGood(out pixels, out failed);
-        NativeArray<byte> data = head.Request.GetData<byte>();
-        if (data.Length != frameBytes)
-            return SubstituteLastGood(out pixels, out failed);
-        // 上一份保留帧先归队（顶替职责已由本帧接棒）。归队后 Rent 可能取回
-        // 同一个缓冲，CopyTo 覆盖没有问题——本帧成功即不再需要它的内容。
-        RetireHeld();
-        pixels = Rent();
-        data.CopyTo(pixels);
-        heldFrame = pixels;
-        heldWritten = false;
+        // 完成回调可以乱序；只有 FIFO 消费时才替换「上一成功帧」。
+        // 保留位与泵回收的交接由同一把池锁保护，不再复制整帧。
+        buffers.HoldFrame(pixels);
         // 指针最后画：此时像素已拷进托管数组，且位置是 Grab 那一帧记下的。
         // rowsBottomUp 照 NeedsRowFlip——编码器只对 CleanCamera 做 vflip。
         if (head.CursorDrawn)
@@ -348,13 +381,8 @@ internal sealed class VideoFrameSource
     // 而顶替只在 2.4% 的帧发生——改为引用保留：heldFrame 持有最近成功帧的
     // 缓冲（池外），交付下一帧时由 RetireHeld 归还；归还与复用的时序由
     // RecycleOrHold（编码器写完才回调）保证，无数据竞争。失败帧复制一份租借
-    // 缓冲提交——顶替帧画面滞后 ≤MaxInFlight 帧（240fps 下 ≤25ms），不可感知，
-    // 行序/字节序与正常帧 100% 一致。上个成功帧缺位（开局连败）才回落黑帧。
-    private byte[] heldFrame;
-    // 曾是保留帧、泵尚未写完的缓冲：写完的回调会把它回池（pendingReturn 被
-    // 新值覆盖时，旧缓冲的回调走默认分支照常回池，无泄漏）。
-    private byte[] pendingReturn;
-    private bool heldWritten;
+    // 缓冲提交，行序/字节序与正常帧一致。连续失败仍会造成可见停顿，
+    // 顶替只是防闪黑，不能代替及时保存成功回读。上个成功帧缺位才回落黑帧。
     // 顶替计数（供作业收尾写进完成日志）
     internal int SubstituteCount => substituteCount;
     internal int SubstituteMissing => substituteMissing;
@@ -366,39 +394,19 @@ internal sealed class VideoFrameSource
     // 保留帧若被提前复用，顶替读到的就是被覆盖后的新画面。
     internal void RecycleOrHold(byte[] pixels)
     {
-        if (pixels == null) return;
-        if (pixels == heldFrame)
-        {
-            heldWritten = true;
-            return;
-        }
-        if (pixels == pendingReturn)
-        {
-            spares.Enqueue(pixels);
-            pendingReturn = null;
-            return;
-        }
-        spares.Enqueue(pixels);
-    }
-
-    // 卸任当前保留帧：已写完直接回池；未写完挂滞留位，等写完的回调回池。
-    private void RetireHeld()
-    {
-        if (heldFrame == null) return;
-        if (heldWritten) spares.Enqueue(heldFrame);
-        else pendingReturn = heldFrame;
-        heldFrame = null;
-        heldWritten = false;
+        buffers.RecycleOrHold(pixels);
     }
 
     // 回读失败的顶替出口（hasError 与尺寸突变共用）：复制保留帧顶替，
     // 缺位（开局连败）才回落黑帧，由作业端 failedReadbacks 计数并提示。
     private bool SubstituteLastGood(out byte[] pixels, out bool failed)
     {
-        if (heldFrame != null)
+        // 只在 helper 锁内取得源引用和目的 buffer；整帧复制在锁外，
+        // 避免编码回调被大像素复制阻塞。
+        if (buffers.TryRentSubstitute(frameBytes, out byte[] source, out pixels))
         {
-            pixels = Rent();
-            Buffer.BlockCopy(heldFrame, 0, pixels, 0, frameBytes);
+            try { Buffer.BlockCopy(source, 0, pixels, 0, frameBytes); }
+            finally { buffers.ReleaseSubstituteSource(source); }
             failed = false;
             substituteCount++;
             return true;
@@ -411,13 +419,10 @@ internal sealed class VideoFrameSource
 
     // 由渲染作业在编码器启动后调用：上限只升不降，避免时序竞争下缩池
     internal void SetSparePoolLimit(int limit)
-        => spareLimit = Math.Max(spareLimit, limit);
+        => buffers.SetSparePoolLimit(limit);
 
     internal void Recycle(byte[] pixels)
-    {
-        if (pixels != null && spares.Count < spareLimit)
-            spares.Enqueue(pixels);
-    }
+        => buffers.Recycle(pixels);
     /// <summary>
     /// 建一台只负责「清屏 + 把当前捕获画面贴回屏幕」的相机。
     ///
@@ -509,10 +514,18 @@ internal sealed class VideoFrameSource
 
     internal void Dispose()
     {
+        lock (readbackGate)
+        {
+            if (disposed) return;
+            disposed = true;
+            // 回读晚到时不得再读原生数据或租借缓冲；清理尚未交付的托管像素。
+            foreach (Flight flight in flights) flight.Pixels = null;
+            flights.Clear();
+            // 后台泵回调可在 Dispose 后到达；池关闭后只丢弃回收。
+            buffers.Dispose();
+        }
         RestoreTargets();
         VideoRender.CurrentSurface = null;   // 会话结束：飘字门随帧源一起撤
-        flights.Clear();
-        while (spares.TryDequeue(out _)) { } // net47 的 ConcurrentQueue 没有 Clear()
         if (texture != null)
         {
             texture.Release();
@@ -520,6 +533,4 @@ internal sealed class VideoFrameSource
         }
     }
 
-    private byte[] Rent()
-        => spares.TryDequeue(out byte[] buf) ? buf : new byte[frameBytes];
 }

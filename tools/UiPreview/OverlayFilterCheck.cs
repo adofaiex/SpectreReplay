@@ -27,7 +27,7 @@ internal static class OverlayFilterCheck
         Check(cfg.Contains("render_overlay_exclude_types = Settings.RenderOverlayExcludeTypes,", StringComparison.Ordinal)
             && cfg.Contains("ParseOverlayTypes", StringComparison.Ordinal),
             "① ConfigManager 数组持久化");
-        Check(overlay.Contains("if (IsExcluded(e.Canvas))", StringComparison.Ordinal)
+        Check(overlay.Contains("if (IsExcluded(e.Canvas, sessionExcludeTypes))", StringComparison.Ordinal)
             && overlay.Contains("GetComponents<Component>()", StringComparison.Ordinal),
             "② 按组件类型全名/短名排除");
         Check(overlay.Contains("ExcludedCount()", StringComparison.Ordinal),

@@ -72,6 +72,25 @@ internal static class Patch_RDInput
         catch (Exception ex) { Debug.LogException(ex); }
     }
 
+    // 原生 UpdateInput 按 eventTick 分组并对每组各调用 ProcessKeyInputs。
+    // 多来源同VK时只在被HashSet合并的tick组内用托管来源计数，不能整帧回退，
+    // 否则同帧多个tick组会重复读取整帧PressCount。
+    [SpectrePatch(typeof(scrController), "ProcessKeyInputs", PatchType.Prefix, Feature = FeatureKeys.Replay)]
+    internal static void ProcessKeyInputs_Prefix(long __0)
+        => ManagedInput.BeginNativeTick(__0);
+
+    [SpectrePatch(typeof(scrController), "ProcessKeyInputs", PatchType.Finalizer, Feature = FeatureKeys.Replay)]
+    internal static Exception ProcessKeyInputs_Finalizer(Exception __exception)
+    {
+        ManagedInput.EndNativeTick();
+        return __exception;
+    }
+
+    // Native focus/hook resets discard queued events as well as held masks.
+    [SpectrePatch(typeof(AsyncInputManager), "ClearKeys", PatchType.Postfix, Feature = FeatureKeys.Replay)]
+    internal static void ClearKeys_Postfix()
+        => ManagedInput.ClearNativeEvents();
+
     // 检查点前导期也要泵（2026-11-07「中间开始按键提前/晚打」实测）：中间
     // 开始时游戏走 States.Checkpoint——音乐已 scrub、歌曲位置已从起点起走，
     // 但 PlayerControl_Update 在前导期不跑，泵挂在它上面会让首键等到状态
@@ -91,12 +110,13 @@ internal static class Patch_RDInput
     {
         // NativeTakeover 时放行：事件已进 AsyncInputManager.keyQueue，游戏自己按 tick
         // 分组算 mainPressCount。这里再覆盖会把每个 tick 组都算成「本帧刚按下」。
-        if (!ManagedInput.Active || ManagedInput.NativeTakeover) return;
+        if (!ManagedInput.Active) return;
         if (TimelineController.InputCaptured)
         {
             __result = 0;
             return;
         }
+        if (ManagedInput.NativeTakeover) return;
         __result = ManagedInput.Count(state);
     }
 
@@ -105,12 +125,13 @@ internal static class Patch_RDInput
     [SpectrePatch(typeof(RDInput), "GetState", PatchType.Postfix, Feature = FeatureKeys.Replay)]
     internal static void GetState_Postfix(ref bool __result, InputAction inputAction, ButtonState state)
     {
-        if (!ManagedInput.Active || ManagedInput.NativeTakeover || !IsGameplayAction(inputAction)) return;
+        if (!ManagedInput.Active || !IsGameplayAction(inputAction)) return;
         if (TimelineController.InputCaptured)
         {
             __result = false;
             return;
         }
+        if (ManagedInput.NativeTakeover) return;
         __result = ManagedInput.Matches(inputAction, state);
     }
 
@@ -130,13 +151,14 @@ internal static class Patch_RDInput
         Feature = FeatureKeys.Replay, MaxVersion = 149)]
     internal static void GetStateKeys_PostfixOld(ref List<AnyKeyCode> __result, ButtonState state)
     {
-        if (!ManagedInput.Active || ManagedInput.NativeTakeover) return;
+        if (!ManagedInput.Active) return;
         if (TimelineController.InputCaptured)
         {
             if (__result != null)
                 __result.Clear();
             return;
         }
+        if (ManagedInput.NativeTakeover) return;
         List<AnyKeyCode> list = __result;
         if (list == null) list = new List<AnyKeyCode>();
         else list.Clear();
@@ -151,11 +173,15 @@ internal static class Patch_RDInput
     {
         // NativeTakeover 时放行：pressCount/heldCount 已由游戏按真实事件累积，
         // 覆盖成「此刻按住的全集」会丢掉 pressCount（WentDown）的语义。
-        if (!ManagedInput.Active || ManagedInput.NativeTakeover || keys == null) return;
+        if (!ManagedInput.Active || keys == null) return;
+        if (TimelineController.InputCaptured)
+        {
+            keys.Clear();
+            return;
+        }
+        if (ManagedInput.NativeTakeover) return;
         keys.Clear();
         ManagedInput.Append(keys, state);
-        if (TimelineController.InputCaptured)
-            keys.Clear();
     }
 
     /// <summary>

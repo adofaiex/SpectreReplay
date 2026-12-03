@@ -43,7 +43,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
 线上 dll 与构建产物的 sha256 一致、上游 Spectre 工作区干净。
 （后两项只在本地跑，`-Ci` 跳过；上游路径优先读 `SPECTRE_UPSTREAM`。）
 
-> **当前打印 404 条断言 0 失败**（2026-11-23 离线套件实跑；14 语言 × 523 键）。
+> **当前打印 713 条断言 0 失败**（2026-11-28 原生输入 tick 状态修复后 `verify.ps1 -Ci` 实跑；Release 0 错误/0 警告、6 项只读审计通过；闸门退出码 1，唯一失败为本轮未提交改动，不宣称干净工作区全绿）。
 > 这个数字会随轮次变，引用前先跑一遍 `verify.ps1` 看真实条数。
 > **注意它是「✓ 行数」而不是判据数**——`UiLogicShapeCheck` 现有 195 条判据只印 1 行，
 > 所以加判据这个数字不变。
@@ -79,14 +79,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
 | CrossPlatformInputCheck | 回放输入是**真注入**而不是占位：`RDInput` 三入口（GetMain / GetState / GetStateKeys）都补上、补丁体真并进返回值、**去重绝不许看「另一条路的状态」**（`KeyboardSimulation.Available` / `Application.isFocused` 都不得出现在 `ManagedInput.Active` 里）、`holdKeys` 必须是真实 `AsyncKeyCode`（不许 `AnyKeyCode(null)`、也不许 `KeyCode`——装箱判等恒不等，每帧被剥光）、**原生异步链可用时三个覆盖点必须整体放行**（否则帧粒度抹平事件的 tick 粒度，一次按键被重复消费）、**「一瞬间全部模拟完」必须钉死**（注入侧的 `dspTimeSong` 未就绪不得入队、`evTicks` 必须落在 `nowTicks` 的 ±2 秒窗口内；回放侧 `Start` 必须按当前歌曲时间对齐游标、`PumpInput` 必须有单帧事件上限并在触顶后重新对齐）、**放行的判据必须是「实际入队成功」（`Healthy`）而不是「看起来可用」（`Usable`）**——`Inject` 的每条失败分支都要记到失败帧上，否则 conductor 未建好 / pitch 为 0 / keyQueue 被换掉时，游戏那条链读到永远空的 `keyMask`，而托管层已经放行，两条路同时失效、**广播判据与「游戏是否出队」必须分开**（`Injectable` 只看钩子活着，`Usable` 额外要求 `asyncKeyboard.isActive`；后者只在 PlayerControl 为真，混用会让直接订阅 `SkyHookManager.KeyUpdated` 的键位显示模组在非 PlayerControl 状态整段失明，`MUT-CI10` 守这条）、原生接管时 `holdKeys` 必须与 `ValidInputWasReleased` 比对的那份数据同源、按下集合逐帧过期、开始/停止/跳转三处清理、非 Windows 不碰 user32、**命中推进取本帧现算角度**（`GetAngleThisFrame`：星球角度是歌曲位置导出值、刷新跑在 controller 之后，字段直读=上一帧旧值→命中固定晚一帧→越界帧先冲过砖块再弹回录制角度的成片「新球飘移」；2026-11-15 修，`MUT-U134` 守） |
 | CursorTrackCheck | 指针轨迹段（容器尾部可选段）：往返（含倒计时负区间）、旧文件无轨迹段→空轨迹且旧段完好、未知尾部整体忽略、段版本上界、count 走 ReadCount 防护、插值/夹取/单样本/空表行为 |
 | LogPrefixCheck | 全部日志用 `[SpectreReplay]` 前缀（真实 Spectre 模组也装着会跑，前缀是区分来源的唯一依据） |
-| MuxOffsetCheck | 音画偏移（2026-11-12 加，20 行）：mux 侧 `-itsoffset` 正负两分支都存在且由偏移参数驱动（负向必须走视频侧，对音频用负 itsoffset 会把起始 PTS 推到负数被 muxer 拒收）、零偏移命令行与历史版本逐字一致、itsoffset 注入点恰好各 2 处（编码器与抢救命令）、快照必须带「-1 跟随校准」语义且在主线程落值、设置项四件套（字段/落盘/读取/界面）、抢救命令与 `MuxWith` 同参。变异 `MUT-MUX1`（正偏移分支失效）/`MUT-MUX2`（跟随分支读成 0）守 |
+| MuxOffsetCheck | 音画偏移（2026-11-12 加，20 行）：mux 侧 `-itsoffset` 正负两分支都存在且由偏移参数驱动（负向必须走视频侧，对音频用负 itsoffset 会把起始 PTS 推到负数被 muxer 拒收）、零偏移命令行完整校验并包含 apad 补音、itsoffset 注入点恰好各 2 处（编码器与抢救命令）、快照必须带「-1 跟随校准」语义且在主线程落值、设置项四件套（字段/落盘/读取/界面）、抢救命令与 `MuxWith` 同参。变异 `MUT-MUX1`（正偏移分支失效）/`MUT-MUX2`（跟随分支读成 0）/`MUT-MUX3`（apad 缺失）守 |
 | ApiSurfaceCheck | 回放按键查询 API 对外契约（2026-11-12 加）：`SpectreAPI` 六个成员在位且委托同源（拉取接口必须与补丁桥同一套键码换算）、`ReplayKeyChanged` 事件与 raiser 同在、`ManagedInput.Note` 在**状态写入之后**发事件、`GetHeldReplayKeys` 无回放分支永不返回 null、两参 Raise 走主线程封送 + 逐订阅者异常隔离、`ApiVersion` 随成员升级。变异 `MUT-API1`（Note 不再发事件）/`MUT-API2`（无回放分支返回 null）/`MUT-API3`（事件成员删除）守 |
 | ReplayInputBridgeCheck | ReplayInput 推桥接线（2026-11-12 加，跨 KV 通用约定）：Start/Stop/PumpInput 边沿/Rebuild 重播种/Main 复位五处在位、**按类型名 `ReplayInput` 扫描全部程序集（不许绑死某一家程序集——同类 mod 多、接口通用）**、四方法全解析、VK→KeyCode 走 SkyHook 逆链（与 `KeyViewerBridge.ToNativeVk` 互逆）且保留 VK_APPS=93 ↔ KeyCode.Menu 特判。这类 KV 受控模式只认显式调用，桥断在游戏里毫无异常。变异 `MUT-RI1`（不喂边沿）/`MUT-RI2`（不发 OnEndInputs）守 |
 | ReplayTimingContextCheck | 设置页分布图缓存含样本和窗口指纹，卸载清图。`MUT-U142` 守 |
 | EffectSaveGuardCheck | 链接真实临时保护代码，六组故障注入覆盖六个必需钩子返回空、非空但未实际挂载、单 Harmony 幂等与按 owner 释放、动态第二 Harmony 的真实跨程序集反射卸载、卸载无效时拒绝成功及残留回调失能、安装/回滚双失败和恢复。仅使用内存补丁记录，不创建真实 detour。配 `MUT-SG01` 至 `MUT-SG07`，本轮实跑逐条核对源码还原哈希。 |
 | ReviewRegressionCheck | 审查回归 38 组：真实文件写入验证恢复备份独立、备份失败保留旧文件；去特效后编辑冲突保护、禁用 Mod 后最终 `SaveLevel()` 与 `RDFile.WriteAllText` 路径保护、另存新路径放行、重载解除及撤销/重做对象快照校验；HDR10 组合、尾帧排空守恒、默认全长选区、末击 EndTile 证据；真实编码参数验证 AV1 冷目录、QSV/SVT/AMF 码控与实际软硬件区分；内存目录与预探测缓存验证仅硬件 AV1、pending、软件回退及预启动等待预算；配置快照、首次作业保存重试起点、普通关卡重开、忙碌启动返回值、文本草稿提交及公开旧签名。云恢复复制备份、缺尾帧分支退出、最终保存入口、对象快照复制、当前对象切换，以及 Mod 卸载后新建撤销副本的保护传播都限定在本方法/分支。真实硬链接和扩展路径验证别名拦截，覆盖原路径移除/替换、独立文件放行和目标探测失败；普通保存及复制钩子均挂载后才释放临时保护。同编辑器成功加载当前关卡后直接刷新按钮，仅当前对象和撤销/重做栈均无保护时释放临时 owner；失败加载和非当前关卡不触发清理。RV46 独立验证遗漏重做栈保护，不再重复 RV44 的复制钩子变异。配 `MUT-RV01` 至 `MUT-RV56`，包含关键动作的删除和反向变异。不运行硬件编码或 HDR 探针。 |
 
-**总数以 `verify.ps1` 实跑为准**（2026-11-23 离线套件实跑 404 条 `✓` 行、0 失败；CI 闸门仅因预期的脏工作区返回 1）。
+### 2026-11-27 收尾回归
+
+- 退出保存：`ReplaySaveShutdown` 在 `Main.Load` 挂到 `Application.wantsToQuit`，有已接受的保存便暂缓退出，保留正常帧循环；凭据在等待录音封头前登记，直到真实写盘及主线程保存事件/云入口发布完才释放。独立等待器在全部释放后重新调用 `Application.Quit`，继续尊重游戏及其它模组的否决，不在 Unity 主线程 Join。`ShippingReplayCheck` 的 F28 覆盖排队线程、未完成封头、重复退出/重复装配、排队失败释放凭据，并启动独立 .NET 子进程，确认正常结束后父进程仍能解密读取完整回放和嵌入录音。`MUT-SFIX2/3/4` 分别撤掉退出订阅、把凭据登记延至线程启动、删除排队失败释放；均检出行为失败并核对源码 SHA256 还原。引擎边界为替身，原生 Unity 退出事件、MonoBehaviour 生命周期与真实 Steam 顺序仍待实机验收。
+- 退出重入：F29 验证保存完成后玩家主动重试退出会取消旧的自动重试；新一轮退出按代际作废旧等待器，避免在其它处理器取消确认后重复弹出退出请求。修前失败、修后通过，`MUT-SFIX5/6` 分别恢复旧自动重试与遗漏旧代际回收。死代码审计仅在 `Main` 的真实事件订阅存在时把 `WantsToQuit` 认作回调入口，漏订阅仍会报错。
+- 异步同局重启：`AsyncRepairCheck` 的 AS13 覆盖未取得歌曲时钟时捕获完整 DOWN/UP、关闭并再次开启，时钟分别在重启前/后恢复；两个边沿均保留并只消费一次。修前失败，修后通过；`MUT-SFIX1` 恢复开启时无条件丢弃队列，AS13 失败。新局仍由 `BeginRecording` 清队列，局外开启不保留旧输入。
+- `AsyncRepairCheck` 的 AS11 以真实异步录制器覆盖失焦/输入停用、有/无导体四种断档：局外按键仍丢弃，恢复无新事件时也补齐旧持键的松开，清理来源去重与同步轮询基线，保住回焦首键并保持事件有序。AS12 验证新录制清除旧断档，不误释放新局同步种下的持键。对应 `MUT-SHR10` 至 `MUT-SHR14`，不启动游戏或全局键盘监听。
+- `ShippingRenderCheck` 的 F17 用实际 `Flush` 和三条协程调用路径验证保留帧：编码器泵回调不能提前回池，只能由保留帧所有者释放。`MUT-U111` 恢复裸 `Recycle`，对应三项行为失败；不是以夹具编译失败充作检出。`MUT-U33` 已更新到当前 `RowHotkey`，仍由原行距检查检出。
+- `ShippingReplayCheck` 的 F21R 提取真实手动保存、普通过关、无失误过关和失败保存调用方，实际制造目录为文件的双重写盘失败，再经真实保存热键重试；请求接受与失败均不能清 `PendingSave`，成功完成才清。另验证旧作业完成不能修改替换实例或原地 `Reset` 后的新会话，失败不能重新开启已取消的待保存。对应 `MUT-SHR2` 至 `MUT-SHR9`；仅使用临时目录和受控 Unity 边界，不接触真实设备、游戏或云端。
+- `ShippingRenderCheck` 的 F20 当前9项：提取真实视频时钟接管函数及 `TearDown → ReleaseGameControl → UnpinVideoPlayers` 调用，保留释放入口的幂等守卫。验证已激活/未激活播放器切换 `GameTime`，不抢跑或改写游戏播放状态、pitch/time，受控游戏启动门仍按阈值初始化 `vidOffset/pitch/time`，收尾逐个恢复原模式，无视频关卡可走完生命周期，并保留作业帧率快照。旧代码六项行为红；`MUT-SHV1` 至 `MUT-SHV8` 均有效检出，其中SHV6验证不能把各播放器原模式统一记为DSPTime。这里没有独立的重复收尾行为断言；调用提取不保留完整协程顺序、分支及所有退出路径，假VideoPlayer也不推进时间或解码。因此不能据此证明准备/寻帧、反压等待期间的视频时间冻结、画面连续性或音画同步；这些仍待实机验收。独立专项审查未发现高置信度新增缺陷，但不作原始视觉问题已修复的保证。
+- 键盘多来源映射：`ManagedInput` 为合成按下事件保留原生 tick 记录；当不同来源键映射到同一 VK 时，按 tick 暂时退出原生 HashSet 接管并由托管来源计数补齐按下沿，同 tick 两个来源则保留双计数。`ProcessKeyInputs` 的 Prefix/Finalizer 设置并清理 tick 上下文；记录保留到对应 tick 消费完，过期两秒后清理未消费事件（此两句为设计语义，暂无变异背书——掏空 EndNativeTick 或删 Prune 调用现有断言不会红，残留边被精确 tick 匹配天然过滤，实际风险低）。F12/F13 分别覆盖不同 tick 与同 tick；F14覆盖碰撞 tick 的动作状态查询，既阻止看到后续 tick 的按下，也保留当前 tick 中仍按住、稍后才抬起的状态。`MUT-SFIX19`、`20`、`21` 分别击穿计数、动作查询与 Prefix 接线断言；`22`（Count 的 tick 匹配反号）与 `23`（TryGetNativeTickPresses 失效）击穿 F13 的 tick 计数与 Append/holdKeys 路径。未启动游戏或真实按键注入。
+
+- `ReadbackLifetimeCheck` 编译完整生产 `VideoFrameSource` 与 `FrameBufferOwnership`，仅替换 Unity/GPU 边界，按 Unity 文档模拟成功原生数据下一帧过期。RF01–09 验证背压式延迟消费、已有成功帧时不误顶替、乱序完成仍 FIFO、真失败仅使用已交付前帧、关闭后晚回调、8/16-bit及HDR半浮点字节数/行序、捕获时光标快照、复制异常与长度异常。旧实现 RF01/02/03/06/07 五项行为红，修复后九项全过。对应 `MUT-RFL1`–`MUT-RFL5` 退化。原缓冲 pin 检查随新租借时序增加「旧源退役后、复制尚未完成前的下一次在途租借」，并核对原始样本内容，继续用 `MUT-RRR1/2` 验证提前复用及丢失延迟回收。此夹具不运行编码器、GPU或实际帧循环，不能证明原成片微卡顿已全部消除，也不把旧顶替汇总等同于逐请求原始 GPU 错误。
+
+- `EffectEditorLifetimeCheck` 抽取生产 `EffectRemover` 的场景加载补丁、当前谱面选择、保存/导出/直写入口与按钮刷新方法，连同真实 `EffectDataSafety` 执行；假游戏 getter 保留 r150 的 `levelData => customLevel.levelData` 语义。EL01–04 覆盖 `Start` 前空编辑器、游戏单例已创建但尚未绑定、传入编辑器与全局单例不同时的对象/路径一致性，以及初始化后的覆盖保护、显式允许、另存与干净谱面。旧实现前三项行为失败，修复后四项通过；`MUT-EL1`–`MUT-EL5` 分别恢复不安全 getter、漏掉游戏单例回退、用错编辑器刷新、遗漏显式覆盖开关，以及直写入口的旧当前谱面读取。离线夹具没有启动 Unity，修后真实编辑器加载日志尚待实机复测。
+
+- `ShippingReplayCheck` 的 F14b–g 执行生产 `ManagedInput`、实际注入循环与清队列 Postfix：覆盖帧末松键前的 tick 级 Count/Append、后续 DOWN/UP 注入失败不泄漏、已消费持键基线、超过两秒仍未消费的碰撞、消费与原生清队列后的清理、跳转恢复持键但不伪造按下沿。独立执行现有 `Patch_MirrorEchoSuppressor.Prefix`，验证回放期物理键/镜像回声被隔离，Esc 与非回放输入放行；不为合并真人输入改变产品策略。原代码 F14b/c/d 共五项行为失败，修后通过。新增 `MUT-NT1`–`MUT-NT9` 均被相关行为断言检出；本轮另重跑 `MUT-SFIX19`–`MUT-SFIX23` 与调整锚点后的 `MUT-U116`，全部检出。15 项串行执行，每项后核对生产源码 SHA256 还原；没有跑全历史矩阵。离线边界不替代 Unity/SkyHook 实机验收。
+
+**总数以 `verify.ps1` 实跑为准**（2026-11-28 原生输入 tick 状态修复后离线套件实跑 713 条 `✓` 行、0 失败；CI 闸门退出码 1，唯一失败为本轮未提交改动；`-Ci` 跳过部署一致性与本机上游工作区检查）。
 这个数字会随轮次变；引用前先跑一遍。**它是「✓ 行数」而不是判据数**，
 `UiLogicShapeCheck` 的 195 条判据只印 1 行，所以加判据这个数字不变。
 

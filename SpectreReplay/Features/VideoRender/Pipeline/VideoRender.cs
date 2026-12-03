@@ -59,6 +59,7 @@ internal static class VideoRender
         internal string Detail = "";
         internal string Output = "";
         internal string Error = "";
+        internal string Encoder = "";
         internal Outcome Result = Outcome.None;
         internal int FramesDone;
         internal int FramesTotal;
@@ -67,6 +68,7 @@ internal static class VideoRender
             : 0f;
         // 捕获阶段预计剩余秒数；<0 = 暂不可估（捕获未开始/已进入收尾）
         internal double EtaSeconds = -1;
+        internal double CaptureSeconds, DrainSeconds, MuxSeconds;
     }
 
     internal static Phase CurrentPhase { get; set; } = Phase.Idle;
@@ -170,7 +172,7 @@ internal static class VideoRender
     internal static bool TryStartRender(RenderRange range)
     {
         // 忙碌请求不能改变正在运行作业的重试预算，也不能谎报本次启动成功。
-        if (Job != null) return false;
+        if (Job != null || CpuRetryPending || RenderRecovery.Busy) return false;
         // 玩家手动开始 = 新一轮；允许下一次后端失败再自动回退 CPU 一次。
         CpuRetryUsed = false;
         CpuRetryPending = false;
@@ -180,9 +182,30 @@ internal static class VideoRender
         return Job != null;
     }
 
+    internal static bool TryStartQueued(RenderRange range, RenderEncodingSettings settings)
+    {
+        if (Job != null || CpuRetryPending || RenderRecovery.Busy) return false;
+        CpuRetryUsed = false;
+        CpuRetryPending = false;
+        CpuRetryReason = null;
+        CpuRetrySettings = settings;
+        try { StartRenderInternal(range); return Job != null; }
+        finally { CpuRetrySettings = null; }
+    }
+
+    internal static string Diagnostics()
+        => "capture=" + Current.CaptureSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            + "s drain=" + Current.DrainSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            + "s mux=" + Current.MuxSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            + "s frames=" + Current.FramesDone + "/" + Current.FramesTotal
+            + " result=" + Current.Result + " encoder=" + (Job?.ActualEncoder ?? Current.Encoder)
+            + " error=" + Current.Error;
+
+    internal static bool Installed;
+
     private static void StartRenderInternal(RenderRange range)
     {
-        if (Job != null)
+        if (!Installed || Job != null || RenderRecovery.Busy)
             return;
         if (!Settings.RenderOn)
         {
@@ -202,19 +225,21 @@ internal static class VideoRender
             TriggerMessage(LocalizationManager.GetLocalizedText("rendervideo.need_level"), type: NotifType.Warning);
             return;
         }
-        string encoderPath = VideoEncoder.LocateEncoder();
-        // **启动前能力校验（2026-11-02 审计）**：Locate 已对本地候选跑过
-        // -version（缓存命中零成本）；这里对最终选择（含 PATH 回落）统一再
-        // 门槛一次——坏 ffmpeg 在劫持相机之前就被拦下，报「缺少 ffmpeg」
-        // 而不是渲染中途离奇失败。
-        System.Diagnostics.Stopwatch clickSw = System.Diagnostics.Stopwatch.StartNew();
-        if (!VideoEncoder.VerifyEncoder(encoderPath))
+        // 点击开始也只读后台快照：冷缓存可见地拒绝本次启动，不能等预热线程的锁。
+        var clickProbeClock = System.Diagnostics.Stopwatch.StartNew();
+        VideoEncoder.WarmUp(masterOverride: CpuRetrySettings?.Master);
+        VideoEncoder.ProbeSnapshot probe = VideoEncoder.ReadProbeSnapshot();
+        Debug.Log("[SpectreReplay] render timing [click-verified] probe+"
+            + clickProbeClock.ElapsedMilliseconds + "ms state=" + probe.State);
+        if (probe.State != VideoEncoder.ProbeState.Ready)
         {
-            TriggerMessage(LocalizationManager.GetLocalizedText("rendervideo.ffmpeg_missing"), extra: 2f, type: NotifType.Warning);
+            string message = probe.State == VideoEncoder.ProbeState.Pending
+                ? SpectreReplay.Ui.Loc.T("render.ffmpeg.probing")
+                : LocalizationManager.GetLocalizedText("rendervideo.ffmpeg_missing");
+            TriggerMessage(message, extra: 2f, type: NotifType.Warning);
             return;
         }
-        Debug.Log("[SpectreReplay] render timing [click-verified] "
-            + clickSw.ElapsedMilliseconds + "ms");
+        string encoderPath = probe.Path;
         ResetLeakedPins();
         ResetSnapshot();
         CurrentPhase = Phase.Restarting;
@@ -243,7 +268,7 @@ internal static class VideoRender
     /// <summary>在旧 job 已 CloseJob、Job 清空之后调用。整段重来，只自动一次。</summary>
     internal static void StartCpuRetry(RenderRange range, string reason)
     {
-        if (Job != null) return;
+        if (Job != null || !CpuRetryPending) return;
         CpuRetryPending = false;
         ForceCpuNextRun = true;
         try
@@ -258,10 +283,15 @@ internal static class VideoRender
         // 让重跑期间的阶段文字带上原因；job 后续会覆盖成正常阶段。
         if (Job != null)
             Current.Detail = reason;
+        else RenderControlJobs.RetryRejected();
     }
 
     internal static void CancelRender()
     {
+        VideoRenderQueue.Pause();
+        if (Job != null || CpuRetryPending) RenderControlJobs.CancelRetry(Job != null);
+        CpuRetryPending = false;
+        CpuRetrySettings = null;
         Job?.RequestCancel();
     }
 
@@ -321,9 +351,11 @@ internal static class VideoRender
         Current.Detail = "";
         Current.Output = "";
         Current.Error = "";
+        Current.Encoder = "";
         Current.Result = Outcome.None;
         Current.FramesDone = 0;
         Current.FramesTotal = 0;
         Current.EtaSeconds = -1;
+        Current.CaptureSeconds = Current.DrainSeconds = Current.MuxSeconds = 0;
     }
 }

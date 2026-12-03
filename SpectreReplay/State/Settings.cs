@@ -191,6 +191,10 @@ public static class Settings
     public static int RenderWidth = 1920;
     public static int RenderHeight = 1080;
     public static int RenderFps = 60;
+    // 0 follows output FPS, preserving existing configurations and render timing.
+    public static int RenderSimulationFps = 0;
+    public static bool RenderFixedSeed = false;
+    public static int RenderSeed = 1;
     public static int RenderEncoderMode = 0;   // 速度/画质：0 自动 1 最快 2 质量
     public static int RenderQualityMode = 1;   // 画质档：0 低 1 标准 2 高 3 极致
     // 硬件后端：0 自动 1 NVENC 2 QSV 3 AMF 4 强制 CPU。
@@ -220,6 +224,10 @@ public static class Settings
     // NVENC/VP9 不使用这个值（它们有自己的 preset 映射）。
     public static int RenderPreset = 0;
     public static int RenderOutputFormat = 0;  // 输出容器：0 mp4 1 mkv 2 webm 3 mov（见 VideoEncoder.OutContainer）
+    public static int RenderOutputProfile;
+    public static bool RenderBga;
+    public static int RenderGainDb;
+    public static bool RenderControlEnabled;
     public static int ConvertTarget = 0;       // 转换目标容器：0 mp4 1 mkv 2 webm 3 mov
     public static float RenderTailSeconds = 3f;
     public static bool RenderCursorOn = false;
@@ -318,13 +326,22 @@ public static class Settings
     internal static void check(string path = "")
     {
         SavePath = string.IsNullOrEmpty(SavePath) ? path : SavePath;
+        bool microphoneSettingsChanged = false;
         // 提示卡锚点跟配置同步（ConfigManager 只读进 Settings，绘制侧读 Toast.Pos）。
         Ui.Toast.Pos = NotificationPos;
         CurrLanguage = string.IsNullOrEmpty(CurrLanguage) ? LocalizationManager.GetLangCode(RDString.language) : CurrLanguage;
-        if (string.IsNullOrEmpty(MicrophoneDeviceName))
-            MicrophoneDeviceName = Microphone.devices.Length != 0 ? Microphone.devices[0] : "None";
-        if (Microphone.devices.Length == 0)
+        // 每次 check 只取一份设备快照：None / 旧设备名都会切到当前可用设备；
+        // 完全无设备时保留明确的 None 并关掉录音项，避免热路径每半秒重试。
+        string previousMicrophone = MicrophoneDeviceName;
+        bool previousRecordSetting = KeybdSoundRecordActive;
+        string[] microphones = Microphone.devices;
+        string selectedMicrophone = AudioRecorder.ResolveConfiguredDevice(
+            MicrophoneDeviceName, microphones, persist: false);
+        MicrophoneDeviceName = selectedMicrophone ?? "None";
+        if (selectedMicrophone == null)
             KeybdSoundRecordActive = false;
+        microphoneSettingsChanged = !string.Equals(previousMicrophone, MicrophoneDeviceName, StringComparison.Ordinal)
+            || previousRecordSetting != KeybdSoundRecordActive;
         if (string.IsNullOrEmpty(KeyCodeConvert))
         {
             key_code_convert_list = new List<KeyValuePair<ushort, ushort>>();
@@ -355,6 +372,8 @@ public static class Settings
         RenderStopKey = NormalizeHotkey(RenderStopKey, 292, "RenderStopKey", disallowNone: false);
         // 编码参数：手改配置可能写进越界值。x264/x265 的 CRF/CQP 域是 0..51，
         // 码率上限按 160 Mbps 收（4K 高帧率也够用），预设只接受已知的 10 档。
+        RenderOutputProfile = Mathf.Clamp(RenderOutputProfile, 0, 1);
+        RenderGainDb = Mathf.Clamp(RenderGainDb, -60, 12);
         RenderVideoCodec = Mathf.Clamp(RenderVideoCodec, 0, 2);
         RenderEncoderMode = Mathf.Clamp(RenderEncoderMode, 0, 2);
         RenderHardware = Mathf.Clamp(RenderHardware, 0, 4);
@@ -379,6 +398,8 @@ public static class Settings
         // 整个盖成恒等映射。
         SpectreState.save_button = (KeyCode)SaveButton;
         SpectreState.cancel_save_button = (KeyCode)CancelSaveButton;
+        if (microphoneSettingsChanged)
+            CommitSafe();
     }
 
     /// <summary>热键归一化：必须是已定义的 KeyCode；非法时回退默认并留日志。</summary>

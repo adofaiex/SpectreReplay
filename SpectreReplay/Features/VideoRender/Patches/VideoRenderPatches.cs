@@ -3,6 +3,8 @@ global using SpectreReplay.PatchShared;
 using HarmonyLib;
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using UnityEngine;
 
 namespace SpectreReplay.Features.VideoRender;
@@ -36,6 +38,52 @@ internal static class Patch_VideoPinGet
     {
         if (VideoRender.TryReadPinnedPosition(out double pinned))
             __result = pinned;
+    }
+}
+
+// Update 的 previous 读取不能也拿当前 pin，否则 deltaSongPos 永远是 P-P。
+// 只替换参与 delta 减法的那一次读取；嵌套输入、节拍、星球仍读当前 pin。
+internal static class Patch_VideoPreviousSongPosition
+{
+    private static readonly AccessTools.FieldRef<scrConductor, double> RawPosition =
+        AccessTools.FieldRefAccess<scrConductor, double>("_songposition_minusi");
+
+    internal static double ReadPrevious(scrConductor conductor)
+        => VideoRender.TryReadPinnedPosition(out _) ? RawPosition(conductor) : conductor.songposition_minusi;
+
+    [SpectrePatch(typeof(scrConductor), "Update", PatchType.Transpiler)]
+    internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = new List<CodeInstruction>(instructions);
+        MethodInfo getter = AccessTools.PropertyGetter(typeof(scrConductor), nameof(scrConductor.songposition_minusi));
+        MethodInfo setter = AccessTools.PropertySetter(typeof(scrConductor), nameof(scrConductor.songposition_minusi));
+        FieldInfo delta = AccessTools.Field(typeof(scrConductor), nameof(scrConductor.deltaSongPos));
+        int previous = -1, matches = 0;
+        for (int current = 0; current + 3 < code.Count; current++)
+        {
+            if (!code[current].Calls(getter) || !code[current + 1].IsLdloc()
+                || code[current + 2].opcode != OpCodes.Sub
+                || !code[current + 3].StoresField(delta)) continue;
+            int local = code[current + 1].LocalIndex();
+            bool assigned = false;
+            for (int i = current - 1; i >= 0; i--)
+            {
+                if (code[i].Calls(setter)) assigned = true;
+                if (!code[i].IsStloc() || code[i].LocalIndex() != local) continue;
+                if (assigned && i > 0 && code[i - 1].Calls(getter))
+                {
+                    previous = i - 1;
+                    matches++;
+                }
+                break;
+            }
+        }
+        if (matches != 1)
+            throw new InvalidOperationException("scrConductor.Update previous song position: expected one delta source, found " + matches);
+        // 原地改 call，保留跳转标签与异常块；setter 仍把当前 P 写回 backing field。
+        code[previous].opcode = OpCodes.Call;
+        code[previous].operand = AccessTools.Method(typeof(Patch_VideoPreviousSongPosition), nameof(ReadPrevious));
+        return code;
     }
 }
 
@@ -183,6 +231,8 @@ internal static class UnscaledDeltaPin
     private static double baseUnscaled;    // Time.unscaledTime 安装时基值
     private static double baseRealtime;    // Time.realtimeSinceStartup 安装时基值
     private static double virtualElapsed;  // 安装后累计的虚拟时间
+    private static float backpressureTimeScale;
+    private static bool backpressurePaused;
     private static double baseDsp;         // AudioSettings.dspTime 安装时基值
 
     // dspTime 的 detour 独立于 unscaled 列表管理：它在捕获就绪时才装（等待回放/
@@ -201,6 +251,7 @@ internal static class UnscaledDeltaPin
 
     internal static void Install(int fps)
     {
+        EndBackpressureWait();
         if (detours.Count > 0)
         {
             Uninstall();
@@ -264,9 +315,30 @@ internal static class UnscaledDeltaPin
         }
     }
 
-    // 渲染循环每帧调用一次，推进虚拟时钟（与增量钉扎值严格一致）
+    // 编码器/GPU 反压时仍要让出主线程，但这不是一个输出帧：暂停 scaled
+    // Time.time，并将钉扎增量置零，避免未捕获的 Unity Update 偷偷推进模拟。
+    internal static void BeginBackpressureWait()
+    {
+        if (backpressurePaused) return;
+        backpressureTimeScale = Time.timeScale;
+        backpressurePaused = true;
+        Time.timeScale = 0f;
+    }
+
+    internal static void EndBackpressureWait()
+    {
+        if (!backpressurePaused) return;
+        Time.timeScale = backpressureTimeScale;
+        backpressurePaused = false;
+    }
+
+    // 渲染循环每个输出帧调用一次，推进虚拟时钟（与增量钉扎值严格一致）。
+    // 反压等待不是捕获帧，不得补时。
     internal static void TickFrame()
-        => virtualElapsed += 1.0 / armedFps;
+    {
+        if (!backpressurePaused)
+            virtualElapsed += 1.0 / armedFps;
+    }
 
     // 供 RenderClock 时间源 Transpiler 复用：unscaled 绝对时间只有一个权威实现。
     // 否则"Transpiler 用 dsp 锚点"与"原生 detour 用 unscaled 基值"会形成两套虚拟时钟，
@@ -274,7 +346,7 @@ internal static class UnscaledDeltaPin
     internal static bool Installed => detours.Count > 0;
     internal static double CurrentUnscaledD => baseUnscaled + virtualElapsed;
     internal static float CurrentUnscaledF => (float)(baseUnscaled + virtualElapsed);
-    internal static float CurrentDelta => 1f / armedFps;
+    internal static float CurrentDelta => backpressurePaused ? 0f : 1f / armedFps;
 
     // 捕获就绪时调用一次：把 AudioSettings.dspTime getter 钉到虚拟时钟。
     // 必须晚于"等待回放"阶段（倒计时走真实时钟），早于任何捕获帧的游戏更新。
@@ -352,6 +424,7 @@ internal static class UnscaledDeltaPin
 
     internal static void Uninstall()
     {
+        EndBackpressureWait();
         // dsp detour 撤销失败时保留引用：PinnedDsp 在会话外会走 trampoline 回
         // 原值（探针在则游戏时钟不受影响），下一次 InstallDsp 会先重试撤销。
         if (dspDetour != null)
@@ -431,7 +504,7 @@ internal static class UnscaledDeltaPin
             && ps[3].ParameterType == typeof(bool);
     }
 
-    private static float PinnedDelta() => 1f / armedFps;
+    private static float PinnedDelta() => backpressurePaused ? 0f : 1f / armedFps;
     private static float PinnedUnscaled() => (float)(baseUnscaled + virtualElapsed);
     private static double PinnedUnscaledD() => baseUnscaled + virtualElapsed;
     private static float PinnedRealtime() => (float)(baseRealtime + virtualElapsed);

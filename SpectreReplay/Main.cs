@@ -23,8 +23,14 @@ namespace SpectreReplay
             try
             {
                 mod = modEntry;
-                ConfigManager.LoadConfigs(Path.Combine(modEntry.Path, "Configs.json"));
-                Settings.check(modEntry.Path);
+                // 必须早于载入/归一化：Settings.check 可能先把默认配置写出来。
+                Features.Cloud.CloudReplay.CaptureStartupConfigState(Path.Combine(modEntry.Path, "Configs.json"));
+                try
+                {
+                    ConfigManager.LoadConfigs(Path.Combine(modEntry.Path, "Configs.json"));
+                    Settings.check(modEntry.Path);
+                }
+                finally { Features.Cloud.CloudReplay.CompleteStartupConfigInitialization(); }
                 WavLoader.reset();
                 Ui.Timeline.TimelineOverlay.Ensure();
 
@@ -35,6 +41,8 @@ namespace SpectreReplay
                 modEntry.OnSaveGUI = Ui.OnGui.OnSave;
                 // 退出时补上拖动滑条期间被推迟的落盘（见 Pages.Commit）。
                 // 少了这一步，拖完滑条直接退游戏会丢掉这次改动。
+                Application.wantsToQuit -= ReplaySaveShutdown.WantsToQuit;
+                Application.wantsToQuit += ReplaySaveShutdown.WantsToQuit;
                 Application.quitting -= OnQuitting;
                 Application.quitting += OnQuitting;
                 modEntry.OnToggle = OnToggle;
@@ -50,6 +58,7 @@ namespace SpectreReplay
         /// <summary>进程退出前的最后一道落盘。只做能做的：写配置文件。</summary>
         private static void OnQuitting()
         {
+            Features.VideoRender.VideoRender.Installed = false;
             try
             {
                 // **云同步必须先失能再落盘，顺序不能反。** 退出时序里游戏自己的
@@ -60,6 +69,7 @@ namespace SpectreReplay
                 // 拦不住，整个进程跟着崩。失能后 OnConfigSaved 见 Ready=false
                 // 静默早退，本地照写；退出瞬间的写入本来也赶不上 Steam 客户端
                 // 的批量上传，下次会话第一次写盘会全量补传。
+                Features.VideoRender.RenderControl.Uninstall();
                 Features.Cloud.CloudReplay.PrepareForExit();
                 Ui.OnGui.FlushConfig();
             }
@@ -76,6 +86,9 @@ namespace SpectreReplay
         /// </summary>
         private static bool Teardown()
         {
+            bool renderWasInstalled = Features.VideoRender.VideoRender.Installed;
+            Features.VideoRender.VideoRender.Installed = false;
+            Features.Cloud.CloudReplay.CancelStartupRestore();
             // 关模组等于设置页没了：把拖动期间攒下的改动先写掉
             try { Ui.OnGui.FlushConfig(); }
             catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时落盘失败：" + ex.Message); }
@@ -99,7 +112,13 @@ namespace SpectreReplay
 
             // 原地编辑会阻止快照回滚。必须先把残留谱面的保存保护交接给独立 owner，
             // 交接失败时保留普通补丁并拒绝禁用，不能只靠禁用按钮挡 Ctrl+S。
-            if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable()) return false;
+            if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())
+            {
+                // UMM 拒绝禁用时补丁与控制服务仍在；恢复入口，但收尾回调期间仍须关门。
+                Features.VideoRender.VideoRender.Installed = renderWasInstalled;
+                return false;
+            }
+            Features.VideoRender.RenderControl.Uninstall();
             Ui.ModernSettingsWindow.Destroy();
             SpectreState.SetGetKeyAsyncEnabled(false);
             SpectrePatchHub.UnpatchAll();
@@ -207,12 +226,16 @@ namespace SpectreReplay
                 // 内部自带开关判断与 try/catch，关模组后再开也只会再扫一次缺失。
                 Features.Cloud.CloudReplay.RestoreOnStartup();
                 // 只在装配成功时挂上热键监听；禁用会销毁窗口，下次启用必须重建。
+                Features.VideoRender.VideoRender.Installed = true;
+                Features.VideoRender.RenderControl.Install();
                 Ui.ModernSettingsWindow.Ensure();
                 return true;
             }
             catch (Exception ex)
             {
                 UnityEngine.Debug.LogError("[SpectreReplay] 装配失败：" + ex);
+                // 装配失败不是 UMM 拒绝禁用，不能让收尾的拒绝路径重新放行渲染。
+                Features.VideoRender.VideoRender.Installed = false;
                 // 启用失败可能发生在补丁/线程/UI 已部分安装之后。必须主动收尾，
                 // 否则 UMM 若不再发 OnToggle(false)，游戏里会残留半套补丁。
                 try { Teardown(); }

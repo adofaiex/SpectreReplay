@@ -33,7 +33,7 @@ internal static class EffectRemoverSnapshotCheck
             "② 用游戏同款 GDMiniJSON 还原 LevelData");
         Check(fx.Contains("internal static void RestoreOriginalLevelData()", StringComparison.Ordinal),
             "② 有显式还原入口");
-        Check(main.Contains("if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable()) return false;", StringComparison.Ordinal)
+        Check(RenderRepairCheck.RejectsUnsafeDisable(main)
             && fx.Contains("RestoreOriginalLevelData();", StringComparison.Ordinal),
             "③ 关闭模组前还原或交接保存保护");
         Check(pages.Contains("EffectRemover.RestoreOriginalLevelData();", StringComparison.Ordinal),
