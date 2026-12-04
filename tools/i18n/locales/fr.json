@@ -1,6 +1,9 @@
 {
   "lang": "fr",
   "entries": {
+    "compat.title": "Correctifs de compatibilité",
+    "compat.decorationplaceholders": "Corriger les images de remplacement au redémarrage",
+    "compat.decorationplaceholders.tip": "Masque les arbres par défaut dans l’éditeur, hors de l’éditeur et lors du redémarrage après une mort. Les images réelles restent inchangées et les fichiers image manquants ne sont pas restaurés.",
     "render.output.profile": "Profil de sortie",
     "render.output.standard": "Vidéo standard",
     "render.output.master": "Master de montage",

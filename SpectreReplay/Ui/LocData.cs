@@ -1,4 +1,4 @@
-﻿// 界面文案数据：14 种语言 × 604 个键。
+﻿// 界面文案数据：14 种语言 × 607 个键。
 //
 // **本文件由 tools/i18n/gen-locdata.ps1 生成，不要手改。** 改文案请改 `tools/i18n/source.json`
 // 或 `tools/i18n/locales/<lang>.json` 后重新生成——手改会在下次生成时被覆盖，
@@ -20,6 +20,9 @@ namespace SpectreReplay.Ui
             {
                 ["zh"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "兼容性修复",
+                    ["compat.decorationplaceholders"] = "修复重开后的装饰占位图",
+                    ["compat.decorationplaceholders.tip"] = "编辑器试玩、独立游玩和死亡重开后隐藏默认圣诞树。不影响真实贴图；不会恢复缺失的图片文件。",
                     ["render.output.profile"] = "输出用途",
                     ["render.output.standard"] = "普通成片",
                     ["render.output.master"] = "剪辑母版",
@@ -627,6 +630,9 @@ namespace SpectreReplay.Ui
                 },
                 ["zh-t"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "相容性修復",
+                    ["compat.decorationplaceholders"] = "修復重開後的裝飾佔位圖",
+                    ["compat.decorationplaceholders.tip"] = "編輯器試玩、獨立遊玩和死亡重開後隱藏預設聖誕樹。不影響真實貼圖；不會還原缺失的圖片檔案。",
                     ["render.output.profile"] = "輸出用途",
                     ["render.output.standard"] = "一般成片",
                     ["render.output.master"] = "剪輯母版",
@@ -1234,6 +1240,9 @@ namespace SpectreReplay.Ui
                 },
                 ["en"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Compatibility fixes",
+                    ["compat.decorationplaceholders"] = "Fix decoration placeholders after restart",
+                    ["compat.decorationplaceholders.tip"] = "Hides default trees in editor Play, standalone play and death restarts. Real images are unchanged; missing image files are not restored.",
                     ["render.output.profile"] = "Output profile",
                     ["render.output.standard"] = "Standard video",
                     ["render.output.master"] = "Editing master",
@@ -1841,6 +1850,9 @@ namespace SpectreReplay.Ui
                 },
                 ["ja"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "互換性の修正",
+                    ["compat.decorationplaceholders"] = "再開後の装飾プレースホルダーを修正",
+                    ["compat.decorationplaceholders.tip"] = "エディターでの試遊、通常プレイ、死亡後の再開時に、既定のツリーを非表示にします。実際の画像は変更せず、欠落した画像ファイルも復元しません。",
                     ["render.output.profile"] = "出力用途",
                     ["render.output.standard"] = "通常動画",
                     ["render.output.master"] = "編集用マスター",
@@ -2448,6 +2460,9 @@ namespace SpectreReplay.Ui
                 },
                 ["ko"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "호환성 수정",
+                    ["compat.decorationplaceholders"] = "재시작 후 장식 자리표시자 수정",
+                    ["compat.decorationplaceholders.tip"] = "편집기 플레이, 일반 플레이 및 사망 후 재시작 시 기본 트리를 숨깁니다. 실제 이미지는 변경하지 않으며 누락된 이미지 파일을 복원하지 않습니다.",
                     ["render.output.profile"] = "출력 용도",
                     ["render.output.standard"] = "일반 영상",
                     ["render.output.master"] = "편집 마스터",
@@ -3055,6 +3070,9 @@ namespace SpectreReplay.Ui
                 },
                 ["es"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Correcciones de compatibilidad",
+                    ["compat.decorationplaceholders"] = "Corregir marcadores de decoración al reiniciar",
+                    ["compat.decorationplaceholders.tip"] = "Oculta los árboles predeterminados al jugar en el editor, fuera del editor y al reiniciar tras morir. No altera las imágenes reales ni restaura archivos de imagen faltantes.",
                     ["render.output.profile"] = "Perfil de salida",
                     ["render.output.standard"] = "Vídeo estándar",
                     ["render.output.master"] = "Máster de edición",
@@ -3662,6 +3680,9 @@ namespace SpectreReplay.Ui
                 },
                 ["pt"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Correções de compatibilidade",
+                    ["compat.decorationplaceholders"] = "Corrigir marcadores de decoração ao reiniciar",
+                    ["compat.decorationplaceholders.tip"] = "Oculta as árvores padrão ao jogar no editor, fora do editor e ao reiniciar após morrer. Não altera as imagens reais nem restaura arquivos de imagem ausentes.",
                     ["render.output.profile"] = "Perfil de saída",
                     ["render.output.standard"] = "Vídeo padrão",
                     ["render.output.master"] = "Master para edição",
@@ -4269,6 +4290,9 @@ namespace SpectreReplay.Ui
                 },
                 ["fr"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Correctifs de compatibilité",
+                    ["compat.decorationplaceholders"] = "Corriger les images de remplacement au redémarrage",
+                    ["compat.decorationplaceholders.tip"] = "Masque les arbres par défaut dans l’éditeur, hors de l’éditeur et lors du redémarrage après une mort. Les images réelles restent inchangées et les fichiers image manquants ne sont pas restaurés.",
                     ["render.output.profile"] = "Profil de sortie",
                     ["render.output.standard"] = "Vidéo standard",
                     ["render.output.master"] = "Master de montage",
@@ -4876,6 +4900,9 @@ namespace SpectreReplay.Ui
                 },
                 ["de"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Kompatibilitätskorrekturen",
+                    ["compat.decorationplaceholders"] = "Dekorationsplatzhalter nach Neustart korrigieren",
+                    ["compat.decorationplaceholders.tip"] = "Blendet die Standardbäume beim Spielen im Editor, außerhalb des Editors und beim Neustart nach dem Tod aus. Echte Bilder bleiben unverändert; fehlende Bilddateien werden nicht wiederhergestellt.",
                     ["render.output.profile"] = "Ausgabeprofil",
                     ["render.output.standard"] = "Standardvideo",
                     ["render.output.master"] = "Schnittmaster",
@@ -5483,6 +5510,9 @@ namespace SpectreReplay.Ui
                 },
                 ["pl"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Poprawki zgodności",
+                    ["compat.decorationplaceholders"] = "Napraw symbole zastępcze dekoracji po restarcie",
+                    ["compat.decorationplaceholders.tip"] = "Ukrywa domyślne drzewka podczas gry w edytorze, poza edytorem i po restarcie po śmierci. Nie zmienia właściwych obrazów ani nie przywraca brakujących plików obrazów.",
                     ["render.output.profile"] = "Profil wyjściowy",
                     ["render.output.standard"] = "Standardowy film",
                     ["render.output.master"] = "Master do montażu",
@@ -6090,6 +6120,9 @@ namespace SpectreReplay.Ui
                 },
                 ["cs"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Opravy kompatibility",
+                    ["compat.decorationplaceholders"] = "Opravit zástupné obrázky dekorací po restartu",
+                    ["compat.decorationplaceholders.tip"] = "Skryje výchozí stromky při hraní v editoru, mimo editor a po restartu po smrti. Skutečné obrázky nemění a chybějící soubory obrázků neobnovuje.",
                     ["render.output.profile"] = "Výstupní profil",
                     ["render.output.standard"] = "Standardní video",
                     ["render.output.master"] = "Master pro střih",
@@ -6697,6 +6730,9 @@ namespace SpectreReplay.Ui
                 },
                 ["ro"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Corecții de compatibilitate",
+                    ["compat.decorationplaceholders"] = "Corectează imaginile substitutive după repornire",
+                    ["compat.decorationplaceholders.tip"] = "Ascunde arborii impliciți la jocul în editor, în afara editorului și la repornirea după moarte. Nu modifică imaginile reale și nu restaurează fișierele imagine lipsă.",
                     ["render.output.profile"] = "Profil de ieșire",
                     ["render.output.standard"] = "Video standard",
                     ["render.output.master"] = "Master pentru montaj",
@@ -7304,6 +7340,9 @@ namespace SpectreReplay.Ui
                 },
                 ["ru"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Исправления совместимости",
+                    ["compat.decorationplaceholders"] = "Исправить заглушки декораций после перезапуска",
+                    ["compat.decorationplaceholders.tip"] = "Скрывает стандартные деревья при игре в редакторе, вне редактора и перезапуске после смерти. Настоящие изображения не меняются; отсутствующие файлы изображений не восстанавливаются.",
                     ["render.output.profile"] = "Профиль вывода",
                     ["render.output.standard"] = "Обычное видео",
                     ["render.output.master"] = "Мастер для монтажа",
@@ -7911,6 +7950,9 @@ namespace SpectreReplay.Ui
                 },
                 ["vi"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["compat.title"] = "Sửa lỗi tương thích",
+                    ["compat.decorationplaceholders"] = "Sửa ảnh giữ chỗ trang trí sau khi chơi lại",
+                    ["compat.decorationplaceholders.tip"] = "Ẩn cây mặc định khi chơi trong trình chỉnh sửa, ngoài trình chỉnh sửa và chơi lại sau khi chết. Không thay đổi ảnh thật hoặc khôi phục tệp ảnh bị thiếu.",
                     ["render.output.profile"] = "Kiểu đầu ra",
                     ["render.output.standard"] = "Video tiêu chuẩn",
                     ["render.output.master"] = "Bản master dựng phim",

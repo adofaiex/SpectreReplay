@@ -1,4 +1,7 @@
 [
+ { "key": "compat.title", "zh": "兼容性修复", "en": "Compatibility fixes" },
+ { "key": "compat.decorationplaceholders", "zh": "修复重开后的装饰占位图", "en": "Fix decoration placeholders after restart" },
+ { "key": "compat.decorationplaceholders.tip", "zh": "编辑器试玩、独立游玩和死亡重开后隐藏默认圣诞树。不影响真实贴图；不会恢复缺失的图片文件。", "en": "Hides default trees in editor Play, standalone play and death restarts. Real images are unchanged; missing image files are not restored." },
  { "key": "render.output.profile", "zh": "输出用途", "en": "Output profile" },
  { "key": "render.output.standard", "zh": "普通成片", "en": "Standard video" },
  { "key": "render.output.master", "zh": "剪辑母版", "en": "Editing master" },

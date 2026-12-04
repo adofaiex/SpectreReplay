@@ -1,6 +1,9 @@
 {
   "lang": "cs",
   "entries": {
+    "compat.title": "Opravy kompatibility",
+    "compat.decorationplaceholders": "Opravit zástupné obrázky dekorací po restartu",
+    "compat.decorationplaceholders.tip": "Skryje výchozí stromky při hraní v editoru, mimo editor a po restartu po smrti. Skutečné obrázky nemění a chybějící soubory obrázků neobnovuje.",
     "render.output.profile": "Výstupní profil",
     "render.output.standard": "Standardní video",
     "render.output.master": "Master pro střih",

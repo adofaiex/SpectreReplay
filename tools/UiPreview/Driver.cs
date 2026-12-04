@@ -165,6 +165,7 @@ namespace UiPreview
             total += RenderRepairCheck.Run();
             total += ReadbackLifetimeCheck.Run();
             total += EffectEditorLifetimeCheck.Run();
+            total += DecorationPlaceholderCheck.Run();
             total += AudioRepairCheck.Run();
             total += ShippingCoreCheck.Run();
             total += ShippingCloudCheck.Run();
@@ -207,6 +208,8 @@ namespace UiPreview
 
         internal static int Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--decoration-placeholders")
+                return DecorationPlaceholderCheck.Run();
             if (args.Length > 0 && args[0] == "--render-followup") return RunRenderFollowup("all");
             if (args.Length == 2 && args[0] == "--render-group")
             {

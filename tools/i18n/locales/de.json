@@ -1,6 +1,9 @@
 {
   "lang": "de",
   "entries": {
+    "compat.title": "Kompatibilitätskorrekturen",
+    "compat.decorationplaceholders": "Dekorationsplatzhalter nach Neustart korrigieren",
+    "compat.decorationplaceholders.tip": "Blendet die Standardbäume beim Spielen im Editor, außerhalb des Editors und beim Neustart nach dem Tod aus. Echte Bilder bleiben unverändert; fehlende Bilddateien werden nicht wiederhergestellt.",
     "render.output.profile": "Ausgabeprofil",
     "render.output.standard": "Standardvideo",
     "render.output.master": "Schnittmaster",

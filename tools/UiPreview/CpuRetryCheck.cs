@@ -337,7 +337,7 @@ namespace SpectreReplay.API {
 }
 namespace SpectreReplay {
     internal static class Settings {
-        public static bool RenderOn = true, ReplayOn, ManualSave, CancelSave, GetDataFromAsyncInput, EffectRemoverOn, AlwaysShowMaxUsedKeys, CrossEraAccuracy;
+        public static bool RenderOn = true, ReplayOn, ManualSave, CancelSave, GetDataFromAsyncInput, EffectRemoverOn, AlwaysShowMaxUsedKeys, CrossEraAccuracy, FixEditorDecorationPlaceholders;
         public static List<int> AllowedKeyboardSpecialKeys = new(), AllowedAsyncSpecialKeys = new();
         public static void check(string path) { }
     }
@@ -453,7 +453,7 @@ namespace SpectreReplay.Ui {
 namespace SpectreReplay.Ui.Timeline { internal static class TimelineOverlay { internal static void Ensure() { } internal static void Destroy() { } } }
 namespace SpectreReplay.PatchShared {
     internal static class GameVersion { internal const int Release = 150; }
-    internal static class FeatureKeys { internal const string Replay = "r", ReplayManualSave = "m", ReplayCancelSave = "c", ReplayAsyncInput = "a", EffectRemover = "e", SpecialKeys = "s", AlwaysShowMaxUsedKeys = "k", CrossEraAccuracy = "x"; }
+    internal static class FeatureKeys { internal const string Replay = "r", ReplayManualSave = "m", ReplayCancelSave = "c", ReplayAsyncInput = "a", EffectRemover = "e", SpecialKeys = "s", AlwaysShowMaxUsedKeys = "k", CrossEraAccuracy = "x", DecorationPlaceholders = "d"; }
     internal static class SpectrePatchHub {
         internal static string LogTag;
         internal static int ApplyFailureCount;

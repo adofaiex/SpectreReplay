@@ -142,6 +142,9 @@ public static class Settings
     // 数字而加的）。持久化见 ConfigManager，开关行在回放页。
     public static bool CrossEraAccuracy = true;
 
+    // 编辑器/独立游玩及死亡重开后隐藏默认装饰占位图；保留旧配置键，独立于回放与去特效。
+    public static bool FixEditorDecorationPlaceholders = true;
+
     // ── Special keys filter ─────────────────────────────
     public static HashSet<string> AllowedKeyboardSpecialKeys = new();
     public static HashSet<string> AllowedAsyncSpecialKeys = new();

@@ -74,6 +74,7 @@ public static class ConfigManager
 
         public bool AlwaysShowMaxUsedKeys { get; set; }
         public bool CrossEraAccuracy { get; set; }
+        public bool FixEditorDecorationPlaceholders { get; set; }
         public bool TimelineOn { get; set; }
         public float TimelinePosX { get; set; }
         public float TimelinePosY { get; set; }
@@ -234,6 +235,7 @@ public static class ConfigManager
 
                 AlwaysShowMaxUsedKeys = Settings.AlwaysShowMaxUsedKeys,
                 CrossEraAccuracy = Settings.CrossEraAccuracy,
+                FixEditorDecorationPlaceholders = Settings.FixEditorDecorationPlaceholders,
                 TimelineOn = Settings.TimelineOn,
                 TimelinePosX = Settings.TimelinePosX,
                 TimelinePosY = Settings.TimelinePosY,
@@ -666,6 +668,7 @@ public static class ConfigManager
                     Settings.EffectRemoverSetCameraZoom = sets.Value<bool?>("EffectRemoverSetCameraZoom") ?? Settings.EffectRemoverSetCameraZoom;
                     Settings.AlwaysShowMaxUsedKeys = sets.Value<bool?>("AlwaysShowMaxUsedKeys") ?? Settings.AlwaysShowMaxUsedKeys;
                     Settings.CrossEraAccuracy = sets.Value<bool?>("CrossEraAccuracy") ?? Settings.CrossEraAccuracy;
+                    Settings.FixEditorDecorationPlaceholders = sets.Value<bool?>("FixEditorDecorationPlaceholders") ?? Settings.FixEditorDecorationPlaceholders;
                     Settings.TimelineOn = sets.Value<bool?>("TimelineOn") ?? Settings.TimelineOn;
                     Settings.TimelinePosX = sets.Value<float?>("TimelinePosX") ?? Settings.TimelinePosX;
                     Settings.TimelinePosY = sets.Value<float?>("TimelinePosY") ?? Settings.TimelinePosY;

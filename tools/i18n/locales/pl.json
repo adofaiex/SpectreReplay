@@ -1,6 +1,9 @@
 {
   "lang": "pl",
   "entries": {
+    "compat.title": "Poprawki zgodności",
+    "compat.decorationplaceholders": "Napraw symbole zastępcze dekoracji po restarcie",
+    "compat.decorationplaceholders.tip": "Ukrywa domyślne drzewka podczas gry w edytorze, poza edytorem i po restarcie po śmierci. Nie zmienia właściwych obrazów ani nie przywraca brakujących plików obrazów.",
     "render.output.profile": "Profil wyjściowy",
     "render.output.standard": "Standardowy film",
     "render.output.master": "Master do montażu",

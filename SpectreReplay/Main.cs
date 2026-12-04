@@ -208,6 +208,8 @@ namespace SpectreReplay
                     () => Settings.AlwaysShowMaxUsedKeys);
                 SpectrePatchHub.SetFeatureToggle(FeatureKeys.CrossEraAccuracy,
                     () => Settings.CrossEraAccuracy);
+                SpectrePatchHub.SetFeatureToggle(FeatureKeys.DecorationPlaceholders,
+                    () => Settings.FixEditorDecorationPlaceholders);
                 SpectrePatchHub.Refresh();
 
                 SpectreState.SetGetKeyAsyncEnabled(Settings.ReplayOn && Settings.GetDataFromAsyncInput);

@@ -1,6 +1,9 @@
 {
   "lang": "zh-t",
   "entries": {
+    "compat.title": "相容性修復",
+    "compat.decorationplaceholders": "修復重開後的裝飾佔位圖",
+    "compat.decorationplaceholders.tip": "編輯器試玩、獨立遊玩和死亡重開後隱藏預設聖誕樹。不影響真實貼圖；不會還原缺失的圖片檔案。",
     "render.output.profile": "輸出用途",
     "render.output.standard": "一般成片",
     "render.output.master": "剪輯母版",

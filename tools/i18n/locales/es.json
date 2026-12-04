@@ -1,6 +1,9 @@
 {
   "lang": "es",
   "entries": {
+    "compat.title": "Correcciones de compatibilidad",
+    "compat.decorationplaceholders": "Corregir marcadores de decoración al reiniciar",
+    "compat.decorationplaceholders.tip": "Oculta los árboles predeterminados al jugar en el editor, fuera del editor y al reiniciar tras morir. No altera las imágenes reales ni restaura archivos de imagen faltantes.",
     "render.output.profile": "Perfil de salida",
     "render.output.standard": "Vídeo estándar",
     "render.output.master": "Máster de edición",

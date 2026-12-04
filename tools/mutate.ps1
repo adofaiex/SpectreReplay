@@ -253,7 +253,7 @@ if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
     }
 }
 
-# Only this follow-up maps to targeted offline groups; all other mutations keep the default gate.
+# Follow-up and decoration mutations require their targeted behavior assertions.
 $followupExpected = @{
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -269,9 +269,16 @@ $followupExpected = @{
     'MUT-FRO01' = 'RO13'; 'MUT-FRO02' = 'RO13'; 'MUT-FRO03' = 'RO12'; 'MUT-FRO04' = 'RO12'
     'MUT-FRO05' = 'RO08'
     'MUT-EF2' = 'R25'; 'MUT-RV19' = 'R19'; 'MUT-OF12' = 'OF12'
+    'MUT-DPH1' = 'DPH01|DPH02'; 'MUT-DPH2' = 'DPH04'; 'MUT-DPH3' = 'DPH05'
+    'MUT-DPH4' = 'DPH03'; 'MUT-DPH5' = 'DPH06'
+    'MUT-DPH6' = 'DPH07'; 'MUT-DPH7' = 'DPH08'; 'MUT-DPH8' = 'DPH09|DPH10'
+    'MUT-DPH9' = 'DPH09|DPH11'; 'MUT-DPH10' = 'DPH11'; 'MUT-DPH11' = 'DPH12'
+    'MUT-DPH12' = 'DPH09'
+    'MUT-DPH13' = 'DPH13|DPH14'; 'MUT-DPH14' = 'DPH15'; 'MUT-DPH15' = 'DPH16'
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
+        '^MUT-DPH' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
         '^MUT-FPR' { 'presets'; break }
@@ -287,6 +294,81 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    'MUT-DPH1' {
+        # DPH01/DPH02: remove the hide after successful playback, including the death restart.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '        scrDecorationManager.instance.ShowEmptyDecorations(false);' '        scrDecorationManager.instance.ShowEmptyDecorations(true);'
+    }
+    'MUT-DPH2' {
+        # DPH04: rejected playback must not hide the editing placeholders.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '        if (!__result || !(ADOBase.isLevelEditor || ADOBase.isScnGame)) return;' '        if (!(ADOBase.isLevelEditor || ADOBase.isScnGame)) return;'
+    }
+    'MUT-DPH3' {
+        # DPH05: the compatibility fix must not affect unrelated scenes.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '        if (!__result || !(ADOBase.isLevelEditor || ADOBase.isScnGame)) return;' '        if (!__result) return;'
+    }
+    'MUT-DPH4' {
+        # DPH03: clearing every image would destroy real sprites and the error placeholder too.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '        scrDecorationManager.instance.ShowEmptyDecorations(false);' '        foreach (scrDecoration decoration in scrDecorationManager.instance.allDecorations) { if (decoration is scrVisualDecoration visual) visual.spriteRenderer.sprite = null; }'
+    }
+    'MUT-DPH5' {
+        # DPH06: a prefix would hide before the final native decoration reset overwrites it.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '[SpectrePatch(typeof(scnGame), "Play", PatchType.Postfix, Feature = FeatureKeys.DecorationPlaceholders)]' '[SpectrePatch(typeof(scnGame), "Play", PatchType.Prefix, Feature = FeatureKeys.DecorationPlaceholders)]'
+    }
+    'MUT-DPH6' {
+        # DPH07: preserve the previously enabled behavior for new/old configurations.
+        Backup 'State/Settings.cs'
+        ReplaceExact 'State/Settings.cs' 'public static bool FixEditorDecorationPlaceholders = true;' 'public static bool FixEditorDecorationPlaceholders = false;'
+    }
+    'MUT-DPH7' {
+        # DPH08: the compatibility fix must not depend on the replay master switch.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '() => Settings.FixEditorDecorationPlaceholders);' '() => Settings.ReplayOn && Settings.FixEditorDecorationPlaceholders);'
+    }
+    'MUT-DPH8' {
+        # DPH09/DPH10: changing the field alone does not save or refresh the patch hub.
+        Backup 'Pages/AboutPage.cs'
+        ReplaceExact 'Pages/AboutPage.cs' 'v => { Settings.FixEditorDecorationPlaceholders = v; Commit(); });' 'v => { Settings.FixEditorDecorationPlaceholders = v; });'
+    }
+    'MUT-DPH9' {
+        # DPH09/DPH11: off must remain off after persistence.
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'FixEditorDecorationPlaceholders = Settings.FixEditorDecorationPlaceholders,' 'FixEditorDecorationPlaceholders = true,'
+    }
+    'MUT-DPH10' {
+        # DPH11: the load mapping must apply the stored value.
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'Settings.FixEditorDecorationPlaceholders = sets.Value<bool?>("FixEditorDecorationPlaceholders") ?? Settings.FixEditorDecorationPlaceholders;' 'Settings.FixEditorDecorationPlaceholders = Settings.FixEditorDecorationPlaceholders;'
+    }
+    'MUT-DPH11' {
+        # DPH12: a missing key must not override the existing default.
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'Settings.FixEditorDecorationPlaceholders = sets.Value<bool?>("FixEditorDecorationPlaceholders") ?? Settings.FixEditorDecorationPlaceholders;' 'Settings.FixEditorDecorationPlaceholders = sets.Value<bool?>("FixEditorDecorationPlaceholders") ?? false;'
+    }
+    'MUT-DPH12' {
+        # DPH09: restore the old always-on behavior to prove the off switch is enforced.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '() => Settings.FixEditorDecorationPlaceholders);' '() => true);'
+    }
+    'MUT-DPH13' {
+        # DPH13/DPH14: restore the editor-only guard, excluding standalone first Play/restart.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '        if (!__result || !(ADOBase.isLevelEditor || ADOBase.isScnGame)) return;' '        if (!__result || !ADOBase.isLevelEditor) return;'
+    }
+    'MUT-DPH14' {
+        # DPH15: accidentally apply the rejected-Play check only to the editor.
+        Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
+        ReplaceExact 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs' '        if (!__result || !(ADOBase.isLevelEditor || ADOBase.isScnGame)) return;' '        if ((!__result && ADOBase.isLevelEditor) || !(ADOBase.isLevelEditor || ADOBase.isScnGame)) return;'
+    }
+    'MUT-DPH15' {
+        # DPH16: standalone playback must not bypass the saved compatibility switch.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '() => Settings.FixEditorDecorationPlaceholders);' '() => ADOBase.isScnGame || Settings.FixEditorDecorationPlaceholders);'
+    }
     # 无操作对照：只把一行注释改个说法，语义完全不变。它用来证明这套
     # 流程本身不会"无论如何都红"——如果连它都红，说明闸门或变异器件坏了，
     # 那 P1~P4 的红也不能当作证据。
@@ -5626,7 +5708,8 @@ if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
     exit 2
 }
 $runArgs = @('--no-build', '-c', 'Release')
-if ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
+if ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
+elseif ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
 $out = & dotnet run @runArgs 2>&1
 $runExit = $LASTEXITCODE
 Pop-Location

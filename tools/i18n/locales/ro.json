@@ -1,6 +1,9 @@
 {
   "lang": "ro",
   "entries": {
+    "compat.title": "Corecții de compatibilitate",
+    "compat.decorationplaceholders": "Corectează imaginile substitutive după repornire",
+    "compat.decorationplaceholders.tip": "Ascunde arborii impliciți la jocul în editor, în afara editorului și la repornirea după moarte. Nu modifică imaginile reale și nu restaurează fișierele imagine lipsă.",
     "render.output.profile": "Profil de ieșire",
     "render.output.standard": "Video standard",
     "render.output.master": "Master pentru montaj",

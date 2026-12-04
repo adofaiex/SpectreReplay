@@ -28,4 +28,6 @@ internal static class FeatureKeys
     // Patch_CrossEraAccuracy 的 HasXPerfect 门 + 面板字段 -1 双重收敛）。
     // 与回放/录制相互独立，所以谓词只看它自己的设置。
     public const string CrossEraAccuracy = "CrossEraAccuracy";
+    // 编辑器和独立游玩的默认装饰占位图修复，独立控制补丁挂载。
+    public const string DecorationPlaceholders = "DecorationPlaceholders";
 }

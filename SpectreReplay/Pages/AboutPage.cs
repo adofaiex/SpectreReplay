@@ -67,6 +67,12 @@ namespace SpectreReplay.Pages
                     DrawDebugSection();
                 }
             });
+
+            Gui.Section("compat.title", Gui.Accent, () =>
+            {
+                OnGui.Row("compat.decorationplaceholders", Settings.FixEditorDecorationPlaceholders,
+                    v => { Settings.FixEditorDecorationPlaceholders = v; Commit(); });
+            });
         }
 
         /// <summary>

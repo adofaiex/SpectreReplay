@@ -1,6 +1,9 @@
 {
   "lang": "ja",
   "entries": {
+    "compat.title": "互換性の修正",
+    "compat.decorationplaceholders": "再開後の装飾プレースホルダーを修正",
+    "compat.decorationplaceholders.tip": "エディターでの試遊、通常プレイ、死亡後の再開時に、既定のツリーを非表示にします。実際の画像は変更せず、欠落した画像ファイルも復元しません。",
     "render.output.profile": "出力用途",
     "render.output.standard": "通常動画",
     "render.output.master": "編集用マスター",

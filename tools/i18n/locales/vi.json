@@ -1,6 +1,9 @@
 {
   "lang": "vi",
   "entries": {
+    "compat.title": "Sửa lỗi tương thích",
+    "compat.decorationplaceholders": "Sửa ảnh giữ chỗ trang trí sau khi chơi lại",
+    "compat.decorationplaceholders.tip": "Ẩn cây mặc định khi chơi trong trình chỉnh sửa, ngoài trình chỉnh sửa và chơi lại sau khi chết. Không thay đổi ảnh thật hoặc khôi phục tệp ảnh bị thiếu.",
     "render.output.profile": "Kiểu đầu ra",
     "render.output.standard": "Video tiêu chuẩn",
     "render.output.master": "Bản master dựng phim",

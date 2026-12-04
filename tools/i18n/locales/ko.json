@@ -1,6 +1,9 @@
 {
   "lang": "ko",
   "entries": {
+    "compat.title": "호환성 수정",
+    "compat.decorationplaceholders": "재시작 후 장식 자리표시자 수정",
+    "compat.decorationplaceholders.tip": "편집기 플레이, 일반 플레이 및 사망 후 재시작 시 기본 트리를 숨깁니다. 실제 이미지는 변경하지 않으며 누락된 이미지 파일을 복원하지 않습니다.",
     "render.output.profile": "출력 용도",
     "render.output.standard": "일반 영상",
     "render.output.master": "편집 마스터",
