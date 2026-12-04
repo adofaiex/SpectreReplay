@@ -43,7 +43,7 @@ internal static class Patch_RenderClockAsyncPosition
             conductor.dspTimeSong,
             conductor.song.pitch,
             conductor.addoffset,
-            0.0);
+            (double)scrConductor.calibration_i);
         return false;
     }
 }

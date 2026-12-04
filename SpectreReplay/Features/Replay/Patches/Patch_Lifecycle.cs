@@ -14,6 +14,21 @@ using static SpectreReplay.SpectreState;
 
 namespace SpectreReplay.Features.Replay;
 
+internal static class Patch_TimelineMusicSchedule
+{
+    [SpectrePatch(typeof(scrConductor), "StartMusic", PatchType.Prefix)]
+    private static void Prefix(scrConductor __instance, ref Action onSongScheduled)
+    {
+        Action original = onSongScheduled;
+        int seekGeneration = TimelineController.PendingSeekGeneration;
+        onSongScheduled = () =>
+        {
+            try { original?.Invoke(); }
+            finally { TimelineController.ApplyScheduledSeek(__instance, seekGeneration); }
+        };
+    }
+}
+
 // ——— scrUIController.WipeToBlack ——————————————————————————
 internal class Patch_WipeToBlack
 {

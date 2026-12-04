@@ -574,23 +574,30 @@ internal sealed class TimelineOverlay : MonoBehaviour
         UpdateRuler(state, w);
 
         // 标记
+        RefreshMarkers(state, w);
+    }
+
+    private void RefreshMarkers(ReplayTimelineState state, float w)
+    {
         _markerRects.Clear();
         var keys = state.Index.KeyTimes;
         int maxM = Mathf.Max(32, Mathf.FloorToInt(w));
         if (keys.Count <= maxM)
         {
-            for (int i = 0; i < keys.Count; i++)
+            for (int i = state.Index.FindSortedKeyIndexAtOrAfter(state.ViewStart);
+                i < keys.Count && keys[i] <= state.ViewEnd; i++)
                 AddMarker(state, keys[i], w, 0.20f, 0.80f);
         }
         else
         {
             int buckets = maxM;
-            var last = new int[buckets];
-            for (int i = 0; i < last.Length; i++) last[i] = -1;
-            for (int i = 0; i < keys.Count; i++)
+            for (int b = 0; b < buckets; b++)
             {
-                int b = Mathf.Clamp(Mathf.FloorToInt((float)state.TimeToRatio(keys[i]) * buckets), 0, buckets - 1);
-                if (last[b] < 0) { last[b] = i; AddMarker(state, keys[i], w, 0.15f, 0.68f); }
+                double start = state.ViewStart + state.ViewSpan * b / buckets;
+                double end = state.ViewStart + state.ViewSpan * (b + 1) / buckets;
+                int i = state.Index.FindSortedKeyIndexAtOrAfter(start);
+                if (i < keys.Count && (keys[i] < end || (b == buckets - 1 && keys[i] == end)))
+                    AddMarker(state, keys[i], w, 0.15f, 0.68f);
             }
         }
         _markers.SetMarkers(_markerRects, MarkerColor);

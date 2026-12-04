@@ -73,11 +73,11 @@ internal static class ShippingUiCheck
         }, new[] { "SU26 故障0/非0导航容器与正文偏移分别容纳34/66px，只绘制一份导航" });
         Execute(() =>
         {
-            var methods = new[] { "LoadReplayFile", "LoadReplayFromCloud", "NotifyReplayLoaded" }
+            var methods = new[] { "LoadReplayFile", "LoadReplayFileRoutine", "CompleteReplayFileLoad", "LoadReplayFromCloud", "LoadReplayCloudRoutine", "CompleteReplayCloudLoad", "NotifyReplayLoaded" }
                 .SelectMany(n => Class("Pages/PlaybackPage.cs", "Pages").Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == n));
             return RunFixture(PlaybackFixture.Replace("__METHODS__", string.Join("\n", methods), StringComparison.Ordinal));
         }, new[] { "SU24 本地/云端装载在总开关off时明确未启用（包括缺键音），不偷偷开启" });
-        Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString(), StringComparison.Ordinal)),
+        Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString() + "\n" + Method("Pages/CloudPanel.cs", "ReportRestore"), StringComparison.Ordinal)),
             new[] { "SU29 上传/恢复部分成功同时汇报成功数、失败数、错误，采用警告级别" });
         return failed;
     }
@@ -284,6 +284,7 @@ using System.IO;
 public static class Fixture
 {
     static string _pendingDelete, _loadedPath, _loadedCloudName; static bool PlayMode=true,is_playing;
+    static bool _loadingFile; static ReplayData data=new ReplayData();
     __METHODS__
     static void ApplyLoadedReplay(ReplayData data) { }
     static string CloudErrorText(string error) => error;
@@ -298,10 +299,18 @@ public static class Fixture
 }
 static class Settings { public static bool ReplayOn; }
 class ReplayData { }
-namespace Features.Replay { static class ReplayManager { public static bool LoadReplayAuto(out ReplayData data,string path) { data=new(); return true; } } }
-static class CloudReplay { public static bool Lost; public static bool LoadFromCloud(out ReplayData data,string path,out string error,out bool lost) { data=new();error="";lost=Lost;return true; } }
+namespace Features.Replay {
+    class ReplayReadOperation { public ReplayData Data=new ReplayData(); public string Error; public static System.Threading.Tasks.Task<ReplayReadOperation> Start(string path)=>System.Threading.Tasks.Task.FromResult(new ReplayReadOperation()); }
+    static class ReplayManager { public static bool LoadReplayAuto(out ReplayData data,string path, ReplayData decoded=null) { data=decoded??new(); return true; } }
+}
+static class MainThread { public static object StartCoroutine(System.Collections.IEnumerator routine) { while(routine.MoveNext()) {} return new object(); } }
+static class CloudReplay {
+    public static bool Lost;
+    public static System.Threading.Tasks.Task<Features.Replay.ReplayReadOperation> BeginRead(string path,out string error) { error=null; return Features.Replay.ReplayReadOperation.Start(path); }
+    public static bool LoadFromCloud(out ReplayData data,string path,out string error,out bool lost,ReplayData decoded=null) { data=decoded??new();error="";lost=Lost;return true; }
+}
 static class Status { public static string Keys=""; public static void Say(string key,string detail=null) { Keys+=key+";"; } public static void Warn(string key,string detail=null) { Keys+=key+";"; } }
-static class Debug { public static void LogWarning(string text) { } }
+static class Debug { public static void LogWarning(string text) { } public static void LogError(string text) {} }
 """;
 
     private const string CloudFixture = """
@@ -322,10 +331,20 @@ public static class Fixture
     }
 }
 struct Result { public int Restored,Uploaded,Failed; public string LastError; }
-static class CloudReplay { static Result R()=>new(){Restored=2,Uploaded=2,Failed=3,LastError="offline"}; public static Result RestoreMissing()=>R(); public static Result UploadAllLocal()=>R(); }
-static class MainThread { public static void Defer(Action action)=>action(); }
+static class CloudReplay {
+    public struct RestoreResult { public int Restored,Failed; public string LastError; }
+    public static Result UploadAllLocal()=>new(){Uploaded=2,Failed=3,LastError="offline"};
+    public static System.Collections.IEnumerator RestoreMissingRoutine(Action<RestoreResult> completed) {
+        yield return null;
+        completed(new RestoreResult{Restored=2,Failed=3,LastError="offline"});
+    }
+}
+static class MainThread {
+    public static void Defer(Action action)=>action();
+    public static object StartCoroutine(System.Collections.IEnumerator routine) { while(routine.MoveNext()) {} return new object(); }
+}
 static class Loc { public static string F(string key,params object[] args) => string.Join("/",args); }
 static class Status { public static string Detail; public static bool Warning; public static void Say(string key,string detail=null) { Detail=detail??"";Warning=false; } public static void Warn(string key,string detail=null) { Detail=detail??"";Warning=true; } }
-static class Debug { public static void LogWarning(string text) { } }
+static class Debug { public static void LogWarning(string text) { } public static void LogError(string text) { } }
 """;
 }

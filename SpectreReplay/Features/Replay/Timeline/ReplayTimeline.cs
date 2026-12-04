@@ -90,6 +90,10 @@ internal sealed class ReplayTimelineIndex
         return index < 0 ? 0 : index;
     }
 
+    // Sorted time index, not the original key-event index. View queries must not
+    // clamp to Duration: a viewport beyond the final key must stay empty.
+    internal int FindSortedKeyIndexAtOrAfter(double time) => LowerBound(_keyTimes, time);
+
     private static int LowerBound(double[] values, double target)
     {
         int low = 0;

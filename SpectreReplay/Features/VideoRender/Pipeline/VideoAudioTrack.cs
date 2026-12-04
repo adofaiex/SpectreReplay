@@ -109,6 +109,15 @@ internal sealed class VideoAudioTrack : IDisposable
     {
         if (Dead || !capturing) return;
         frameNo++;
+        int currentRate = AudioSettings.outputSampleRate;
+        int currentChannels = ChannelsOf(AudioSettings.speakerMode);
+        if (currentRate != SampleRate || currentChannels != Channels)
+        {
+            Dead = true;
+            DeathReason = $"audio format changed at frame {frameNo}: {SampleRate}Hz/{Channels}ch -> {currentRate}Hz/{currentChannels}ch";
+            Debug.LogWarning("[SpectreReplay] " + DeathReason);
+            return;
+        }
         int perChannel = AudioRenderer.GetSampleCountForCaptureFrame();
         int floats = Math.Max(0, perChannel) * Channels;
         if (floats == 0)

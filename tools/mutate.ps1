@@ -3199,6 +3199,116 @@ switch ($Which) {
         Backup 'Features\VideoRender\Pipeline\RenderMuxPolicy.cs'
         ReplaceExact 'Features\VideoRender\Pipeline\RenderMuxPolicy.cs' 'string audioFilter = gainDb == 0 ? "apad" : "volume=" + gainDb.ToString(CultureInfo.InvariantCulture) + "dB,apad";' 'string audioFilter = gainDb == 0 ? "" : "volume=" + gainDb.ToString(CultureInfo.InvariantCulture) + "dB";'
     }
+    'MUT-AH1' {
+        Backup 'Patch\Shared\SpectrePatchHub.cs'
+        ReplaceExact 'Patch\Shared\SpectrePatchHub.cs' 'if (!failed) spec.Applied = false;' 'spec.Applied = false;'
+    }
+    'MUT-AH15' {
+        Backup 'Patch\Shared\SpectrePatchHub.cs'
+        ReplaceExact 'Patch\Shared\SpectrePatchHub.cs' 'if (!failed) spec.Applied = false;' 'if (!failed) spec.Applied = true;'
+    }
+    'MUT-AH16' {
+        Backup 'Features\Replay\Timeline\TimelineController.cs'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'player.lastHit = floors[floor].entryTime;' 'player.lastHit = target;'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'player.planetarySystem.ScrubToFloorNumber(floor);' '// mutant: retain countdown geometry'
+    }
+    'MUT-AH2' {
+        Backup 'Ui\UiInputBlock.cs'
+        ReplaceExact 'Ui\UiInputBlock.cs' 'if (_root != null && _image != null) return;' 'if (_root != null) return;'
+        ReplaceExact 'Ui\UiInputBlock.cs' '                Destroy();' '                // mutant: retain broken root'
+    }
+    'MUT-AH3' {
+        Backup 'Features\Replay\Codec\BoundedFile.cs'
+        ReplaceExact 'Features\Replay\Codec\BoundedFile.cs' 'length > maxBytes' 'length > int.MaxValue'
+    }
+    'MUT-AH4' {
+        Backup 'Features\Replay\Codec\BoundedFile.cs'
+        ReplaceExact 'Features\Replay\Codec\BoundedFile.cs' 'if (count == 0) throw new EndOfStreamException("Input shrank during bounded read");' 'if (count == 0) break;'
+    }
+    'MUT-AH5' {
+        Backup 'Features\Replay\Codec\BoundedFile.cs'
+        ReplaceExact 'Features\Replay\Codec\BoundedFile.cs' 'if (stream.ReadByte() != -1)' 'if (false)'
+    }
+    'MUT-AH6' {
+        Backup 'Features\Replay\Codec\BoundedFile.cs'
+        ReplaceExact 'Features\Replay\Codec\BoundedFile.cs' 'return data;' 'return new byte[data.Length];'
+    }
+    'MUT-AH7' {
+        Backup 'Features\VideoRender\Pipeline\VideoAudioTrack.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\VideoAudioTrack.cs' 'currentRate != SampleRate || currentChannels != Channels' 'false'
+    }
+    'MUT-AH8' {
+        # Async render clock must include the game's calibration_i term.
+        Backup 'Features\VideoRender\Patches\VideoRenderClockPatches.cs'
+        ReplaceExact 'Features\VideoRender\Patches\VideoRenderClockPatches.cs' '(double)scrConductor.calibration_i)' '0.0)'
+    }
+    'MUT-AH9' {
+        # UI replay decode must not run PBKDF2/codec work on its caller thread.
+        Backup 'Features\Replay\Runtime\ReplayReadOperation.cs'
+        ReplaceExact 'Features\Replay\Runtime\ReplayReadOperation.cs' '=> Task.Run(operation);' '=> Task.FromResult(operation());'
+    }
+    'MUT-AH10' {
+        Backup 'Features\VideoRender\Patches\VideoRenderPatches.cs'
+        ReplaceExact 'Features\VideoRender\Patches\VideoRenderPatches.cs' 'if (scheduledCleanupGeneration == generation) return;' 'if (false) return;'
+    }
+    'MUT-AH11' {
+        Backup 'Features\VideoRender\Patches\VideoRenderPatches.cs'
+        ReplaceExact 'Features\VideoRender\Patches\VideoRenderPatches.cs' 'double nextAttempt = 0.5;' 'double nextAttempt = double.PositiveInfinity;'
+    }
+    'MUT-AH12' {
+        Backup 'Features\VideoRender\Patches\VideoRenderPatches.cs'
+        ReplaceExact 'Features\VideoRender\Patches\VideoRenderPatches.cs' 'while (watch.Elapsed.TotalSeconds < 30.0 && generation == cleanupGeneration)' 'while (watch.Elapsed.TotalSeconds < 30.0)'
+        ReplaceExact 'Features\VideoRender\Patches\VideoRenderPatches.cs' 'if (generation != cleanupGeneration) yield break;' 'if (false) yield break;'
+    }
+    'MUT-AH13' {
+        Backup 'Features\Replay\Timeline\TimelineController.cs'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'pendingSongPosition = target;' 'pendingSongPosition = 0;'
+    }
+    'MUT-AM1' {
+        Backup 'Ui\Timeline\TimelineOverlay.cs'
+        ReplaceExact 'Ui\Timeline\TimelineOverlay.cs' 'keys[i] < end ||' 'keys[i] <= end ||'
+    }
+    'MUT-AH14' {
+        Backup 'Features\Replay\Timeline\TimelineController.cs'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'if (!ReferenceEquals(requested, SpectreState.data)) return;' 'if (false) return;'
+    }
+    'MUT-AM2' {
+        Backup 'Features\Replay\Timeline\ReplayTimeline.cs'
+        ReplaceExact 'Features\Replay\Timeline\ReplayTimeline.cs' 'FindSortedKeyIndexAtOrAfter(double time) => LowerBound(_keyTimes, time);' 'FindSortedKeyIndexAtOrAfter(double time) => LowerBound(_keyTimes, Clamp(time));'
+    }
+    'MUT-AM3' {
+        Backup 'Ui\Timeline\TimelineOverlay.cs'
+        ReplaceExact 'Ui\Timeline\TimelineOverlay.cs' 'int buckets = maxM;' 'int buckets = maxM; GC.KeepAlive(new int[buckets]);'
+    }
+    'MUT-AC1' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (!isWav)' 'if (false)'
+    }
+    'MUT-AC2' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (result.Data == null) { error = "decode_failed"; return false; }' 'if (false) { error = "decode_failed"; return false; }'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (validation.GetAwaiter().GetResult().Data == null)' 'if (false)'
+    }
+    'MUT-AC3' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' "while (!validation.IsCompleted) yield return null;`n                        if (canContinue != null && !canContinue()) yield break;" "while (!validation.IsCompleted) yield return null;`n                        if (false) yield break;"
+    }
+    'MUT-AC4' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' "if (File.Exists(path)) continue;`n                    try" "if (false) continue;`n                    try"
+    }
+    'MUT-AC5' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (bytes.Length > maxBytes)' 'if (false)'
+    }
+    'MUT-AC6' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (File.Exists(operation.LocalPath)) operation.BodyExisted = true;' 'if (false) operation.BodyExisted = true;'
+    }
+    'MUT-AC7' {
+        Backup 'Features\Cloud\CloudReplay.cs'
+        ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (wrote || wavFetched)' 'if (wrote)'
+    }
     'MUT-API1' {
         # 回放按键 API 回归：Note 不再发 ReplayKeyChanged。事件是外部键位显示
         # 订阅方唯一的推信号，删一行就断，而判定链毫无异常——典型的

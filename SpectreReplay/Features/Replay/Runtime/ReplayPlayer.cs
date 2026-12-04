@@ -280,14 +280,13 @@ internal static class ReplayPlayer
 
         FastForward(targetFloor);
 
-        int keyIndex = data.KeyEvents.Count;
-        for (int i = 0; i < data.KeyEvents.Count; i++)
+        int keyIndex = 0;
+        int upper = data.KeyEvents.Count;
+        while (keyIndex < upper)
         {
-            if (data.KeyEvents[i].SongPosition >= target)
-            {
-                keyIndex = i;
-                break;
-            }
+            int middle = keyIndex + (upper - keyIndex) / 2;
+            if (data.KeyEvents[middle].SongPosition < target) keyIndex = middle + 1;
+            else upper = middle;
         }
         KeyEventIndex = keyIndex;
 

@@ -88,6 +88,14 @@ namespace SpectreReplay.Pages
             }
         }
 
+        private static System.Threading.Tasks.Task<ReplayReadOperation> _pendingInfo;
+        private static string _pendingInfoPath;
+        private static DateTime _pendingInfoStamp;
+        private static System.Threading.Tasks.Task<ReplayReadOperation> _pendingCloudInfo;
+        private static string _pendingCloudInfoKey;
+        private static DateTime _pendingCloudInfoStamp;
+        private static int _pendingCloudInfoSize;
+
         private static ReplayFileInfo Info(string path)
         {
             // 文件可能被外部改过（换机同步、手改），所以带上修改时间做缓存键。
@@ -107,10 +115,29 @@ namespace SpectreReplay.Pages
             {
                 return _cache;
             }
-            _cache = ReplayFileInfo.FromFile(path);
+            if (_pendingInfo != null)
+            {
+                if (!_pendingInfo.IsCompleted) return null;
+                var result = _pendingInfo.GetAwaiter().GetResult();
+                _pendingInfo = null;
+                if (_pendingInfoPath == path && _pendingInfoStamp == stamp)
+                {
+                    _cache = result.Data != null
+                        ? ReplayFileInfo.FromFile(path, result.Data)
+                        : new ReplayFileInfo { Error = "decode_failed", FilePath = path };
+                    if (result.Error != null) Debug.LogWarning("[SpectreReplay] replay info decode failed: " + result.Error);
+                    _cachePath = path;
+                    _cacheStamp = stamp;
+                    return _cache;
+                }
+            }
+            _pendingInfoPath = path;
+            _pendingInfoStamp = stamp;
+            _pendingInfo = ReplayReadOperation.Start(path);
             _cachePath = path;
             _cacheStamp = stamp;
-            return _cache;
+            _cache = null;
+            return null;
         }
 
         /// <summary>把这一段画出来。调用方负责判定「这一行确实是展开的那份」。</summary>
@@ -138,7 +165,8 @@ namespace SpectreReplay.Pages
         /// 写了文件，云回放看得越多本地目录越脏，还会让「回填缺失」误判成「本地已有」。</para>
         ///
         /// <para>尺寸与时间由列表条目带进来（云端列表只有这两个字段），解码结果走
-        /// <see cref="CloudReplay.PeekReplay"/>：它只读不装载，不会顶掉正在播的那份。</para>
+        /// <see cref="CloudReplay.BeginRead"/>：Steam 读取留在主线程，解码在 worker；不装载，
+        /// 不会顶掉正在播的那份。</para>
         /// </summary>
         internal static void DrawCloud(string remoteName, int sizeBytes, uint timestampUnix)
         {
@@ -200,18 +228,47 @@ namespace SpectreReplay.Pages
                 return _cache;
             }
 
-            bool ok = CloudReplay.PeekReplay(out ReplayData data, remoteName, out string error);
+            if (_pendingCloudInfo != null)
+            {
+                if (!_pendingCloudInfo.IsCompleted) return null;
+                var completed = _pendingCloudInfo.GetAwaiter().GetResult();
+                bool matches = string.Equals(_pendingCloudInfoKey, key, StringComparison.OrdinalIgnoreCase)
+                    && _pendingCloudInfoStamp == stamp
+                    && _pendingCloudInfoSize == sizeBytes;
+                _pendingCloudInfo = null;
+                if (matches)
+                {
+                    return CacheCloudInfo(key, remoteName, sizeBytes, stamp, completed);
+                }
+            }
+
+            var operation = CloudReplay.BeginRead(remoteName, out string error);
+            if (operation == null)
+            {
+                var failed = new ReplayReadOperation();
+                return CacheCloudInfo(key, remoteName, sizeBytes, stamp, failed,
+                    forcedError: "io_error");
+            }
+            _pendingCloudInfo = operation;
+            _pendingCloudInfoKey = key;
+            _pendingCloudInfoStamp = stamp;
+            _pendingCloudInfoSize = sizeBytes;
+            return null;
+        }
+
+        private static ReplayFileInfo CacheCloudInfo(string key, string remoteName, int sizeBytes,
+            DateTime stamp, ReplayReadOperation result, string forcedError = null)
+        {
+            bool ok = result?.Data != null;
             // 详情面板的错误行只认 playback.info.err.* 那三档。云端这份读不出来时，
             // 「拿到了字节但解不开」与「根本没读到字节」对玩家是同一件事：这一份看不了。
             // 为此再添两个只有云端会遇到的文案键不值得——说出来也是同一句「读不出来」。
             string code = ok
                 ? null
-                : (string.Equals(error, "decode_failed", StringComparison.Ordinal)
-                    ? "decode_failed"
-                    : "io_error");
+                : (forcedError ?? (result?.Error != null ? "decode_failed" : "io_error"));
 
             var info = ReplayFileInfo.FromData(
-                ok ? data : null,
+                ok ? result.Data : null,
                 "",                                     // 云端这份没有本地路径
                 Path.GetFileNameWithoutExtension(remoteName),
                 sizeBytes,

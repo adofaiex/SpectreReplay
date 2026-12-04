@@ -394,22 +394,61 @@ namespace SpectreReplay.Pages
         private static void LoadReplayFromCloud(string remoteName)
         {
             _pendingDelete = "";
+            if (_loadingFile) return;
             try
             {
-                if (!CloudReplay.LoadFromCloud(out ReplayData loaded, remoteName,
-                        out string err, out bool keybdSoundLost))
+                var operation = CloudReplay.BeginRead(remoteName, out string err);
+                if (operation == null)
                 {
                     Debug.LogWarning("[SpectreReplay] 云端回放装载失败（" + err + "）：" + remoteName);
                     Status.Warn("playback.cloud.failed", CloudErrorText(err));
                     return;
                 }
+                _loadingFile = true;
+                if (MainThread.StartCoroutine(LoadReplayCloudRoutine(remoteName, operation)) == null)
+                {
+                    _loadingFile = false;
+                    Debug.LogError("[SpectreReplay] cloud replay load could not start: main-thread pump unavailable");
+                    Status.Warn("playback.cloud.failed", "not_available");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[SpectreReplay] 云端回放装载失败：" + ex);
+                Status.Warn("playback.cloud.failed", ex.GetType().Name);
+            }
+        }
 
+        private static System.Collections.IEnumerator LoadReplayCloudRoutine(string remoteName,
+            System.Threading.Tasks.Task<Features.Replay.ReplayReadOperation> operation)
+        {
+            ReplayData previous = data;
+            try
+            {
+                while (!operation.IsCompleted) yield return null;
+                if (!ReferenceEquals(previous, data)) yield break;
+                CompleteReplayCloudLoad(remoteName, operation.GetAwaiter().GetResult());
+            }
+            finally { _loadingFile = false; }
+        }
+
+        private static void CompleteReplayCloudLoad(string remoteName, Features.Replay.ReplayReadOperation result)
+        {
+            try
+            {
+                string err = null;
+                if (result.Data == null || !CloudReplay.LoadFromCloud(out ReplayData loaded, remoteName,
+                        out err, out bool keybdSoundLost, decoded: result.Data))
+                {
+                    string error = result.Error ?? err;
+                    Debug.LogWarning("[SpectreReplay] 云端回放装载失败（" + error + "）：" + remoteName);
+                    Status.Warn("playback.cloud.failed", CloudErrorText(error));
+                    return;
+                }
                 ApplyLoadedReplay(loaded);
-                _loadedPath = "";              // 云端这份没有本地路径
+                _loadedPath = "";
                 _loadedCloudName = remoteName;
-
-                string name = Path.GetFileNameWithoutExtension(remoteName);
-                NotifyReplayLoaded(name, keybdSoundLost);
+                NotifyReplayLoaded(Path.GetFileNameWithoutExtension(remoteName), keybdSoundLost);
             }
             catch (Exception ex)
             {
@@ -508,21 +547,47 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                if (!CloudReplay.DownloadOne(remoteName, out string err, out bool alreadyLocal))
+                if (_loadingFile) return;
+                if (!CloudReplay.BeginDownloadOne(remoteName, out var operation,
+                        out string err, out bool alreadyLocal))
                 {
                     Debug.LogWarning("[SpectreReplay] 云端单份下载失败（" + err + "）：" + remoteName);
                     Status.Warn("playback.cloud.failed", CloudErrorText(err));
                     return;
                 }
-                string name = Path.GetFileNameWithoutExtension(remoteName);
-                if (alreadyLocal) Status.Say("playback.cloud.download.exists", name);
-                else Status.Say("playback.cloud.downloaded", name);
+                _loadingFile = true;
+                if (MainThread.StartCoroutine(DownloadCloudReplayRoutine(remoteName, operation, alreadyLocal)) == null)
+                {
+                    _loadingFile = false;
+                    Debug.LogError("[SpectreReplay] cloud replay download could not start: main-thread pump unavailable");
+                    Status.Warn("playback.cloud.failed", "not_available");
+                }
             }
             catch (Exception ex)
             {
                 Debug.LogWarning("[SpectreReplay] 云端单份下载失败：" + ex);
                 Status.Warn("playback.cloud.failed", ex.GetType().Name);
             }
+        }
+
+        private static System.Collections.IEnumerator DownloadCloudReplayRoutine(string remoteName,
+            Features.Cloud.CloudReplay.DownloadOperation operation, bool alreadyLocal)
+        {
+            try
+            {
+                var validation = operation?.Validation;
+                while (validation != null && !validation.IsCompleted) yield return null;
+                if (!CloudReplay.CompleteDownloadOne(operation, out string err, out bool exists))
+                {
+                    Debug.LogWarning("[SpectreReplay] 云端单份下载失败（" + err + "）：" + remoteName);
+                    Status.Warn("playback.cloud.failed", CloudErrorText(err));
+                    yield break;
+                }
+                string name = Path.GetFileNameWithoutExtension(remoteName);
+                if (alreadyLocal || exists) Status.Say("playback.cloud.download.exists", name);
+                else Status.Say("playback.cloud.downloaded", name);
+            }
+            finally { _loadingFile = false; }
         }
 
         /// <summary>
@@ -570,14 +635,41 @@ namespace SpectreReplay.Pages
                 Status.Warn("playback.cloud.failed", ex.GetType().Name);
             }
         }
+        private static bool _loadingFile;
+
         private static void LoadReplayFile(string path)
         {
+            if (_loadingFile) return;
+            _loadingFile = true;
+            if (MainThread.StartCoroutine(LoadReplayFileRoutine(path)) == null)
+            {
+                _loadingFile = false;
+                Debug.LogError("[SpectreReplay] replay load could not start: main-thread pump unavailable");
+            }
+        }
+
+        private static System.Collections.IEnumerator LoadReplayFileRoutine(string path)
+        {
             _pendingDelete = "";
+            ReplayData previous = data;
             try
             {
-                if (!Features.Replay.ReplayManager.LoadReplayAuto(
-                        out ReplayData loaded, path))
+                var operation = Features.Replay.ReplayReadOperation.Start(path);
+                while (!operation.IsCompleted) yield return null;
+                CompleteReplayFileLoad(path, operation.GetAwaiter().GetResult(), previous);
+            }
+            finally { _loadingFile = false; }
+        }
+
+        private static void CompleteReplayFileLoad(string path, Features.Replay.ReplayReadOperation result, ReplayData previous)
+        {
+            try
+            {
+                if (!ReferenceEquals(previous, data)) return;
+                if (result.Data == null || !Features.Replay.ReplayManager.LoadReplayAuto(
+                        out ReplayData loaded, path, decoded: result.Data))
                 {
+                    Debug.LogWarning("[SpectreReplay] replay decode failed: " + result.Error);
                     Status.Warn("playback.idle_err", Path.GetFileNameWithoutExtension(path));
                     return;
                 }

@@ -11,6 +11,10 @@ namespace SpectreReplay.Features.Replay;
 internal static class TimelineController
 {
     internal static readonly ReplayTimelineState State = new ReplayTimelineState();
+    private static ReplayData pendingReplay;
+    private static double pendingSongPosition;
+    private static int seekRequestGeneration;
+    internal static int PendingSeekGeneration => seekRequestGeneration;
 
     internal static bool InputCaptured { get; private set; }
 
@@ -32,14 +36,7 @@ internal static class TimelineController
         {
             var floors = ADOBase.lm?.listFloors;
             if (floors == null || floors.Count == 0) return -1;
-            double cursor = State.Cursor;
-            int floor = 0;
-            for (int i = 0; i < floors.Count; i++)
-            {
-                if (floors[i].entryTime <= cursor) floor = i;
-                else break;
-            }
-            return floor;
+            return State.Index.FindFloorIndexAtOrBefore(State.Cursor);
         }
     }
 
@@ -50,14 +47,7 @@ internal static class TimelineController
         {
             var floors = ADOBase.lm?.listFloors;
             if (floors == null || floors.Count == 0) return -1;
-            double start = State.Selection.Start;
-            int floor = 0;
-            for (int i = 0; i < floors.Count; i++)
-            {
-                if (floors[i].entryTime <= start) floor = i;
-                else break;
-            }
-            return floor;
+            return State.Index.FindFloorIndexAtOrBefore(State.Selection.Start);
         }
     }
 
@@ -68,14 +58,7 @@ internal static class TimelineController
         {
             var floors = ADOBase.lm?.listFloors;
             if (floors == null || floors.Count == 0) return -1;
-            double end = State.Selection.End;
-            int floor = 0;
-            for (int i = 0; i < floors.Count; i++)
-            {
-                if (floors[i].entryTime <= end) floor = i;
-                else break;
-            }
-            return floor;
+            return State.Index.FindFloorIndexAtOrBefore(State.Selection.End);
         }
     }
 
@@ -89,6 +72,8 @@ internal static class TimelineController
 
     internal static void Load(ReplayData source, IReadOnlyList<double> floorTimes)
     {
+        seekRequestGeneration++;
+        pendingReplay = null;
         if (source == null)
         {
             State.Clear();
@@ -99,11 +84,14 @@ internal static class TimelineController
 
     internal static void Clear()
     {
+        seekRequestGeneration++;
+        pendingReplay = null;
         State.Clear();
     }
 
     internal static void Tick(double songPosition)
     {
+        if (pendingReplay != null) return;
         State.SetCursor(songPosition);
         // 循环：选区激活且游标越过终点 → seek 回起点
         if (SelectionActive && SpectreState.is_playing)
@@ -146,6 +134,8 @@ internal static class TimelineController
     {
         if (State.Source == null)
             return false;
+        int generation = ++seekRequestGeneration;
+        pendingReplay = null;
         double target = State.Index.Clamp(songPosition);
         if (SelectionActive)
             target = ClampToSelection(target);
@@ -155,19 +145,20 @@ internal static class TimelineController
         if (floors == null || floors.Count == 0)
             return false;
 
-        int targetFloor = 0;
-        for (int i = 0; i < floors.Count; i++)
-        {
-            if (floors[i].entryTime <= target)
-                targetFloor = i;
-            else
-                break;
-        }
+        int targetFloor = State.Index.FindFloorIndexAtOrBefore(target);
+        pendingReplay = State.Source;
+        pendingSongPosition = target;
+        GCS.checkpointNum = targetFloor;
 
         if (!SpectreState.is_playing)
         {
-            ReplayPlayer.SeekToTime(target);
-            return true;
+            bool sought = ReplayPlayer.SeekToTime(target);
+            if (!sought)
+            {
+                pendingReplay = null;
+                Debug.LogWarning("[SpectreReplay] Timeline seek could not align replay cursors while stopped");
+            }
+            return sought;
         }
 
         // 通过延迟到下一帧执行，避免在 UI Update 内直接触发场景重载。
@@ -178,37 +169,83 @@ internal static class TimelineController
         int floor = targetFloor;
         MainThread.Defer(() =>
         {
+            if (generation != seekRequestGeneration) return;
+            if (!ReferenceEquals(State.Source, pendingReplay)) return;
             try
             {
                 var fl = ADOBase.lm?.listFloors;
-                if (fl == null || fl.Count == 0) return;
+                if (fl == null || fl.Count == 0)
+                {
+                    pendingReplay = null;
+                    Debug.LogWarning("[SpectreReplay] Timeline seek canceled: level floors unavailable");
+                    return;
+                }
                 int clamped = Mathf.Clamp(floor, 0, fl.Count - 1);
                 GCS.checkpointNum = clamped;
 
                 string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
                 if (sceneName == "scnEditor")
                 {
-                    if (ADOBase.editor != null && ADOBase.editor.floors != null
-                        && ADOBase.editor.floors.Count > 1)
-                    {
-                        ADOBase.editor.SelectFloor(ADOBase.editor.floors[clamped], cameraJump: false);
-                        ADOBase.editor.Play();
-                    }
+                    if (ADOBase.editor == null || ADOBase.editor.floors == null
+                        || ADOBase.editor.floors.Count <= clamped)
+                        throw new InvalidOperationException("editor floor list unavailable");
+                    ADOBase.editor.SelectFloor(ADOBase.editor.floors[clamped], cameraJump: false);
+                    ADOBase.editor.Play();
                 }
                 else
                 {
                     // scnGame / 其他场景：用游戏自己的 Restart（走 checkpoint 机制）
-                    if (scrController.instance != null)
-                        scrController.instance.Restart();
+                    if (scrController.instance == null)
+                        throw new InvalidOperationException("scrController unavailable");
+                    scrController.instance.Restart();
                 }
             }
             catch (System.Exception ex)
             {
+                if (generation == seekRequestGeneration) pendingReplay = null;
                 Debug.LogWarning("[SpectreReplay] Timeline seek restart failed: " + ex.Message);
             }
         });
         return true;
     }
+
+    // StartMusic rewrites dspTimeSong in a coroutine. Do not consume this in
+    // Start_Rewind: the final music scheduling would overwrite the exact time.
+    internal static void ApplyScheduledSeek(scrConductor conductor, int generation)
+    {
+        if (generation != seekRequestGeneration) return;
+        if (pendingReplay == null || !SpectreState.is_playing || conductor == null) return;
+        ReplayData requested = pendingReplay;
+        double target = pendingSongPosition;
+        pendingReplay = null;
+        if (!ReferenceEquals(requested, SpectreState.data)) return;
+        try
+        {
+            conductor.ScrubMusicToTime(target);
+            // ScrubMusicToTime sets lastHit to target, but checkpoint Scrub left
+            // the planets wound back for its countdown. Restore both anchors:
+            // changing only the music clock leaves replay judgment on that tile.
+            int floor = GCS.checkpointNum;
+            var floors = ADOBase.lm?.listFloors;
+            if (floors == null || floor < 0 || floor >= floors.Count)
+                throw new InvalidOperationException("replay seek floor unavailable after music scheduling");
+            foreach (scrPlayer player in ADOBase.playerManager)
+            {
+                player.lastHit = floors[floor].entryTime;
+                player.planetarySystem.ScrubToFloorNumber(floor);
+            }
+            if (!ReplayPlayer.SeekToTime(target))
+                throw new InvalidOperationException("replay seek cursors unavailable after music scheduling");
+            State.SetCursor(target);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError("[SpectreReplay] Timeline scheduled seek failed: " + ex);
+        }
+    }
+
+    internal static void ApplyScheduledSeek(scrConductor conductor)
+        => ApplyScheduledSeek(conductor, seekRequestGeneration);
 
     /// <summary>把时间钳制到选区范围内。</summary>
     private static double ClampToSelection(double time)

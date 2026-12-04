@@ -56,6 +56,8 @@
     <!-- 指针轨迹按时间取样：纯 System，离线闸门直接验插值/夹取/倒计时负区间 -->
     <Compile Include="..\..\SpectreReplay\Features\Replay\Runtime\CursorTrackSampler.cs" Link="Real\CursorTrackSampler.cs" />
     <Compile Include="..\..\SpectreReplay\Features\Replay\Codec\ReplayCompression.cs" Link="Real\ReplayCompression.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\Replay\Codec\BoundedFile.cs" Link="Real\BoundedFile.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\Replay\Runtime\ReplayReadOperation.cs" Link="Real\ReplayReadOperation.cs" />
     <Compile Include="..\..\SpectreReplay\Features\Replay\Codec\ReplayEncoder.cs" Link="Real\ReplayEncoder.cs" />
     <Compile Include="..\..\SpectreReplay\Features\Replay\Codec\StableHash.cs" Link="Real\StableHash.cs" />
     <Compile Include="..\..\SpectreReplay\Features\Replay\Codec\ReplayDecoder.cs" Link="Real\ReplayDecoder.cs" />

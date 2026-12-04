@@ -343,24 +343,12 @@ namespace SpectreReplay.Pages
                     {
                         if (restore)
                         {
-                            var r = CloudReplay.RestoreMissing();
-                            if (r.Restored > 0 && r.Failed > 0)
+                            if (MainThread.StartCoroutine(CloudReplay.RestoreMissingRoutine(ReportRestore)) == null)
                             {
-                                Status.Warn("playback.cloud.partial", Loc.F("playback.cloud.partial.detail",
-                                    r.Restored, r.Failed, CloudErrorText(r.LastError)));
+                                Debug.LogError("[SpectreReplay] cloud restore could not start: main-thread pump unavailable");
+                                Status.Warn("playback.cloud.failed", "not_available");
                             }
-                            else if (r.Restored > 0)
-                            {
-                                Status.Say("playback.cloud.restored", r.Restored.ToString());
-                            }
-                            else if (r.Failed > 0)
-                            {
-                                Status.Warn("playback.cloud.failed", CloudErrorText(r.LastError));
-                            }
-                            else
-                            {
-                                Status.Say("playback.cloud.none");
-                            }
+                            return;
                         }
                         else
                         {
@@ -394,6 +382,27 @@ namespace SpectreReplay.Pages
             catch (Exception ex)
             {
                 Debug.LogWarning("[SpectreReplay] 无法排队云端操作：" + ex.Message);
+            }
+        }
+
+        private static void ReportRestore(CloudReplay.RestoreResult r)
+        {
+            if (r.Restored > 0 && r.Failed > 0)
+            {
+                Status.Warn("playback.cloud.partial", Loc.F("playback.cloud.partial.detail",
+                    r.Restored, r.Failed, CloudErrorText(r.LastError)));
+            }
+            else if (r.Restored > 0)
+            {
+                Status.Say("playback.cloud.restored", r.Restored.ToString());
+            }
+            else if (r.Failed > 0)
+            {
+                Status.Warn("playback.cloud.failed", CloudErrorText(r.LastError));
+            }
+            else
+            {
+                Status.Say("playback.cloud.none");
             }
         }
     }

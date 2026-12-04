@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
@@ -28,6 +28,7 @@ namespace SpectreReplay.Ui
         private static Image _image;
         private static Rect _last;
         private static bool _placed;
+        private static bool _failureLogged;
 
         /// <summary>设置窗口矩形（IMGUI 坐标：左上为 0）。width/height ≤ 0 = 撤除。</summary>
         internal static void Place(Rect guiRect)
@@ -51,8 +52,15 @@ namespace SpectreReplay.Ui
                 var rt = (RectTransform)_root.transform;
                 rt.anchoredPosition = pos;
                 rt.sizeDelta = size;
+                _failureLogged = false;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (!_failureLogged)
+                    Debug.LogError("[SpectreReplay] input blocker failed; will retry: " + ex);
+                _failureLogged = true;
+                Destroy();
+            }
         }
 
         internal static void Clear()
@@ -66,15 +74,17 @@ namespace SpectreReplay.Ui
             if (_root != null)
             {
                 Object.Destroy(_root);
-                _root = null;
-                _image = null;
             }
+            _root = null;
+            _image = null;
             _placed = false;
         }
 
         private static void EnsureRoot()
         {
-            if (_root != null) return;
+            if (_root != null && _image != null) return;
+            Destroy();
+            // Place 清理失败的半成品；只有整个初始化完成后才可复用。
             _root = new GameObject("SpectreReplay.InputBlock");
             Object.DontDestroyOnLoad(_root);
             var canvas = _root.AddComponent<Canvas>();

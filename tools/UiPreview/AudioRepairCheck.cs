@@ -340,7 +340,8 @@ public static class ADOBase { public static scrConductor conductor; }
                 .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
                 .Select(p => MetadataReference.CreateFromFile(p));
             var compilation = CSharpCompilation.Create("MemoryAudioRepair_" + Guid.NewGuid().ToString("N"),
-                new[] { CSharpSyntaxTree.ParseText(fixture), CSharpSyntaxTree.ParseText(wavTransform) },
+                new[] { CSharpSyntaxTree.ParseText(fixture), CSharpSyntaxTree.ParseText(wavTransform),
+                    CSharpSyntaxTree.ParseText(Read(root, @"Features\Replay\Codec\BoundedFile.cs")) },
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using var image = new MemoryStream();
             var emitted = compilation.Emit(image);

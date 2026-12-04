@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using SpectreReplay.Features.Replay;
 
 namespace UiPreview
@@ -491,6 +492,39 @@ namespace UiPreview
                     HitTick = i == 1 ? 1234567L : null
                 });
             return r;
+        }
+
+        internal static int ReplayReadRunsOffCallerThread()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "SpectreReplay-worker-" + Guid.NewGuid().ToString("N") + ".sprp");
+            try
+            {
+                byte[] plain = ReplayEncoder.Encode(Sample(2, 3, 17));
+                byte[] encrypted = ReplayCrypto.Encrypt(plain);
+                int callerThread = Thread.CurrentThread.ManagedThreadId;
+
+                var memory = ReplayReadOperation.Start(encrypted, "worker.sprp").GetAwaiter().GetResult();
+                File.WriteAllBytes(path, encrypted);
+                var file = ReplayReadOperation.Start(path).GetAwaiter().GetResult();
+                bool pass = memory.Error == null && memory.Data != null
+                    && memory.Data.KeyEvents.Count == 3 && memory.Data.HitSnapshots.Count == 2
+                    && file.Error == null && file.Data != null
+                    && file.Data.KeyEvents.Count == 3 && file.Data.HitSnapshots.Count == 2
+                    && memory.WorkerThreadId != callerThread && file.WorkerThreadId != callerThread;
+                Console.WriteLine(pass
+                    ? "    ✓ 回放内存/文件解码都在工作线程完成并保留数据"
+                    : "    ✗ 回放解码工作线程失败：" + (memory.Error ?? file.Error ?? "caller thread or data mismatch"));
+                return pass ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("    ✗ 回放工作线程解码异常：" + ex.Message);
+                return 1;
+            }
+            finally
+            {
+                try { if (File.Exists(path)) File.Delete(path); } catch { }
+            }
         }
     }
 }

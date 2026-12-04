@@ -544,7 +544,7 @@ public sealed class Subject
         var fields = pinType.Members.OfType<FieldDeclarationSyntax>()
             .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText is "armedFps"
                 or "virtualElapsed" or "backpressureTimeScale" or "backpressurePaused"
-                or "detours" or "dspDetour" or "realDspProbe"))
+                or "detours" or "dspDetour" or "realDspProbe" or "cleanupGeneration" or "scheduledCleanupGeneration"))
             .Select(f => f.ToString());
         var jobType = CSharpSyntaxTree.ParseText(Real("Features/VideoRender/Pipeline/VideoRenderJob.cs"))
             .GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
@@ -595,6 +595,8 @@ namespace SpectreReplay.Features.VideoRender
         {{PinMethod("TickFrame")}}
         {{PinMethod("PinnedDelta")}}
         {{PinMethod("Uninstall")}}
+        {{PinMethod("ScheduleCleanup")}}
+        {{PinMethod("RetryCleanup")}}
         {{deltaProperty}}
         public static float Delta => PinnedDelta();
         public static bool Paused => backpressurePaused;
@@ -649,6 +651,7 @@ namespace UnityEngine
         public static void LogError(object o) { }
     }
 }
+public static class MainThread { public static object StartCoroutine(IEnumerator routine) => null; }
 public static class RenderRepairFixture_BackpressurePause
 {
     private static void Check(List<string> r, bool ok, string name) => r.Add((ok ? "✓ " : "✗ ") + name);

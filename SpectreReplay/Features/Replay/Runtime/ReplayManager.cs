@@ -96,7 +96,7 @@ internal static class ReplayManager
             byte[] wav;
             try
             {
-                wav = File.ReadAllBytes(wavPath);
+                wav = BoundedFile.Read(wavPath, BoundedFile.MaxWaveBytes);
             }
             catch (Exception ex)
             {
@@ -269,11 +269,12 @@ internal static class ReplayManager
         TimelineController.Clear();
     }
 
-    internal static bool LoadReplay(out ReplayData replayData, string filePath, bool no_encryption = false)
+    internal static bool LoadReplay(out ReplayData replayData, string filePath, bool no_encryption = false,
+        ReplayData decoded = null)
     {
         replayData = new ReplayData();
-        ReplayData loaded;
-        if (!ReadReplayData(out loaded, filePath, no_encryption))
+        ReplayData loaded = decoded;
+        if (loaded == null && !ReadReplayData(out loaded, filePath, no_encryption))
             return false;
 
         // 只有完整解码成功后才切换会话；失败读取必须保留旧回放/录制与其音频。
@@ -308,7 +309,7 @@ internal static class ReplayManager
         byte[] raw;
         try
         {
-            raw = File.ReadAllBytes(filePath);
+            raw = BoundedFile.Read(filePath, BoundedFile.MaxReplayBytes);
         }
         catch (Exception ex)
         {
@@ -335,6 +336,11 @@ internal static class ReplayManager
             && displayName.EndsWith(ReplayConstants.ExtensionNoEncrypt, StringComparison.OrdinalIgnoreCase))
         {
             no_encryption = true;
+        }
+        if (raw != null && raw.Length > BoundedFile.MaxReplayBytes)
+        {
+            Debug.LogError("[SpectreReplay] replay exceeds byte limit: " + raw.Length);
+            return false;
         }
         if (raw == null || raw.Length < 8)
         {
@@ -378,8 +384,9 @@ internal static class ReplayManager
     /// <summary>
     /// 与 <see cref="LoadReplay"/> 同义。保留此名是因为界面层与离屏套件按它调用。
     /// </summary>
-    internal static bool LoadReplayAuto(out ReplayData replayData, string filePath, bool no_encryption = false)
-        => LoadReplay(out replayData, filePath, no_encryption);
+    internal static bool LoadReplayAuto(out ReplayData replayData, string filePath, bool no_encryption = false,
+        ReplayData decoded = null)
+        => LoadReplay(out replayData, filePath, no_encryption, decoded);
 
     /// <summary>
     /// 从内存字节装载回放（云端直接回放、下载后立即回放）。
@@ -392,11 +399,14 @@ internal static class ReplayManager
     /// 旧键盘音，与「读一个没有旁路 wav 的本地文件」结果一致。</para>
     /// </summary>
     internal static bool LoadReplayFromMemory(out ReplayData replayData, byte[] raw,
-        string displayName, byte[] wavData = null, bool no_encryption = false)
+        string displayName, byte[] wavData = null, bool no_encryption = false,
+        ReplayData decoded = null)
     {
         replayData = new ReplayData();
         ReplayData loaded;
-        if (!ReadReplayData(out loaded, raw, displayName, no_encryption))
+        if (decoded != null)
+            loaded = decoded;
+        else if (!ReadReplayData(out loaded, raw, displayName, no_encryption))
             return false;
 
         // 与文件装载相同：解码验证成功前不触碰旧会话；成功后才停录放并替换音频。
@@ -493,7 +503,7 @@ internal static class ReplayManager
             try
             {
                 // 播放、缓存和后续导出使用同一份经过校验的字节，不再从新 SavePath 猜来源。
-                byte[] wav = File.ReadAllBytes(wavPath);
+                byte[] wav = BoundedFile.Read(wavPath, BoundedFile.MaxWaveBytes);
                 TryLoadKeybdSoundFromMemory(data, wav);
                 if (SpectreState.HasKeybdSound)
                     data.KeybdSoundSourcePath = Path.GetFullPath(wavPath);
@@ -616,7 +626,7 @@ internal static class ReplayManager
             }
             try
             {
-                wav = File.ReadAllBytes(src);
+                wav = BoundedFile.Read(src, BoundedFile.MaxWaveBytes);
             }
             catch (Exception ex)
             {
@@ -690,4 +700,3 @@ internal static class ReplayManager
         }
     }
 }
-

@@ -172,6 +172,9 @@ namespace UiPreview
             total += ShippingReplayCheck.Run();
             total += ShippingRenderCheck.Run();
             total += ShippingUiCheck.Run();
+            total += AuditHardeningCheck.Run();
+            total += AuditLifecycleCheck.Run();
+            total += AuditAsyncCloudCheck.Run();
             total += RenderFeatureCheck.Run();
             total += RenderOutputCheck.Run();
             total += RenderPresetCheck.Run();
@@ -197,6 +200,9 @@ namespace UiPreview
             if (group == "all" || group == "presets") fail += RenderPresetCheck.Run();
             if (group == "all" || group == "compat")
             {
+                fail += AuditHardeningCheck.Run();
+                fail += AuditLifecycleCheck.Run();
+                fail += AuditAsyncCloudCheck.Run();
                 fail += ReviewRegressionCheck.Run();
                 fail += EffectRemoverSnapshotCheck.Run().Failed;
                 fail += WriteSafetyCheck.Run().Failed;

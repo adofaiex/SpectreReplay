@@ -242,6 +242,8 @@ internal static class UnscaledDeltaPin
     // 真实 dspTime 探针（原 getter 的 trampoline）：钉扎期混音静默诊断要区分
     // "dsp 没推进"与"有 dsp 没混音"，读被钉的 getter 只会读到自己的回声。
     private static Func<double> realDspProbe;
+    private static int cleanupGeneration;
+    private static int scheduledCleanupGeneration = -1;
 
     // 钉扎期使用的帧率快照。**不能直接读 Time.captureFramerate 做除数。**
     // 收尾时 RestoreGlobalState 会把它还原成安装前的值（通常是 0），而
@@ -251,6 +253,7 @@ internal static class UnscaledDeltaPin
 
     internal static void Install(int fps)
     {
+        cleanupGeneration++;
         EndBackpressureWait();
         if (detours.Count > 0)
         {
@@ -478,6 +481,46 @@ internal static class UnscaledDeltaPin
         detours.Clear();
         foreach (IDisposable d in failed)
             detours.Add(d);          // 留着，下次 Install/Uninstall 再试
+        if (detours.Count != 0 || dspDetour != null)
+            ScheduleCleanup();
+    }
+
+    private static void ScheduleCleanup()
+    {
+        int generation = cleanupGeneration;
+        if (scheduledCleanupGeneration == generation) return;
+        scheduledCleanupGeneration = generation;
+        if (MainThread.StartCoroutine(RetryCleanup(generation)) == null)
+        {
+            scheduledCleanupGeneration = -1;
+            Debug.LogError("[SpectreReplay] time pin cleanup could not be scheduled: main-thread pump unavailable");
+        }
+    }
+
+    private static System.Collections.IEnumerator RetryCleanup(int generation)
+    {
+        // Unity time getters may still be pinned. Never use them for recovery.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        double nextAttempt = 0.5;
+        while (watch.Elapsed.TotalSeconds < 30.0 && generation == cleanupGeneration)
+        {
+            yield return null;
+            if (generation != cleanupGeneration) yield break;
+            if (watch.Elapsed.TotalSeconds < nextAttempt) continue;
+            nextAttempt = watch.Elapsed.TotalSeconds + 0.5;
+            Uninstall();
+            if (detours.Count == 0 && dspDetour == null)
+            {
+                scheduledCleanupGeneration = -1;
+                Debug.Log("[SpectreReplay] residual time pins recovered");
+                yield break;
+            }
+        }
+        if (generation == cleanupGeneration)
+        {
+            scheduledCleanupGeneration = -1;
+            Debug.LogError("[SpectreReplay] time pin cleanup timed out after 30s; references retained for retry");
+        }
     }
 
     private static void TryMake(string propertyName, string pinMethodName, bool critical)

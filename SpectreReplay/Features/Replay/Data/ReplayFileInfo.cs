@@ -88,7 +88,7 @@ internal sealed class ReplayFileInfo
     /// <para>异常一律在内部吃掉并转成 <see cref="Error"/>：这是给界面点的按钮用的，
     /// 抛出去会让整个设置面板消失。</para>
     /// </summary>
-    internal static ReplayFileInfo FromFile(string path)
+    internal static ReplayFileInfo FromFile(string path, ReplayData decoded = null)
     {
         var info = new ReplayFileInfo
         {
@@ -116,10 +116,10 @@ internal sealed class ReplayFileInfo
             return info;
         }
 
-        ReplayData data;
+        ReplayData data = decoded;
         try
         {
-            if (!ReplayManager.ReadReplayData(out data, path))
+            if (data == null && !ReplayManager.ReadReplayData(out data, path))
             {
                 info.Error = "decode_failed";
                 return info;

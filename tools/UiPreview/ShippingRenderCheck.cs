@@ -603,19 +603,19 @@ namespace UnityEngine
     public struct AudioConfiguration { public int dspBufferSize, numRealVoices, numVirtualVoices, sampleRate; public AudioSpeakerMode speakerMode; }
     public static class AudioSettings
     {
-        public static int outputSampleRate => 48000;
-        public static AudioSpeakerMode speakerMode => AudioSpeakerMode.Stereo;
+        public static int outputSampleRate = 48000;
+        public static AudioSpeakerMode speakerMode = AudioSpeakerMode.Stereo;
         public static double dspTime => 1;
         public static AudioConfiguration GetConfiguration() => new();
     }
     public static class AudioRenderer
     {
-        public static int Starts, Stops, Owner;
+        public static int Starts, Stops, Owner, Renders, SampleCount = 2;
         private static void MainOnly() { if (System.Threading.Thread.CurrentThread.ManagedThreadId != Owner) throw new Exception("Unity audio on worker"); }
         public static bool Start() { MainOnly(); Starts++; return true; }
         public static bool Stop() { MainOnly(); Stops++; return true; }
-        public static int GetSampleCountForCaptureFrame() { MainOnly(); return 2; }
-        public static bool Render(Unity.Collections.NativeArray<float> data) { MainOnly(); return true; }
+        public static int GetSampleCountForCaptureFrame() { MainOnly(); return SampleCount; }
+        public static bool Render(Unity.Collections.NativeArray<float> data) { MainOnly(); Renders++; return true; }
     }
     public static class Debug
     {
@@ -686,6 +686,35 @@ public static class Fixture
                 && BitConverter.ToUInt32(file, 40) == 16, "Seal/Dispose idempotent: exactly one Stop and valid retained WAV");
         }
         finally { audio.Dispose(); File.Delete(path); }
+        foreach (bool changeRate in new[] { true, false })
+        {
+            UnityEngine.AudioSettings.outputSampleRate = 48000;
+            UnityEngine.AudioSettings.speakerMode = UnityEngine.AudioSpeakerMode.Stereo;
+            path = Path.Combine(dir, "format-" + Guid.NewGuid().ToString("N") + ".wav");
+            using var changed = new VideoAudioTrack(path, 60);
+            try
+            {
+                changed.CaptureFrame();
+                int renders = UnityEngine.AudioRenderer.Renders;
+                double seconds = changed.Seconds;
+                if (changeRate) UnityEngine.AudioSettings.outputSampleRate = 44100;
+                else UnityEngine.AudioSettings.speakerMode = UnityEngine.AudioSpeakerMode.Mono;
+                UnityEngine.AudioRenderer.SampleCount = 0;
+                changed.CaptureFrame();
+                Check(changed.Dead && changed.DeathReason.Contains("48000")
+                    && changed.DeathReason.Contains(changeRate ? "44100" : "1ch")
+                    && UnityEngine.AudioRenderer.Renders == renders && changed.Seconds == seconds,
+                    changeRate ? "sample-rate drift fails before rendering even on a zero-sample frame"
+                        : "channel drift fails before rendering and preserves captured sample duration");
+            }
+            finally
+            {
+                changed.Dispose(); File.Delete(path);
+                UnityEngine.AudioSettings.outputSampleRate = 48000;
+                UnityEngine.AudioSettings.speakerMode = UnityEngine.AudioSpeakerMode.Stereo;
+                UnityEngine.AudioRenderer.SampleCount = 2;
+            }
+        }
         return r.ToArray();
     }
 }

@@ -546,7 +546,7 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
             "Features/Replay/Data/keyEvent.cs","Features/Replay/Data/HitSnapshot.cs","Features/Replay/Data/CursorSample.cs",
             "Features/Replay/Codec/ReplayCompression.cs","Features/Replay/Codec/ReplayEncoder.cs",
             "Features/Replay/Codec/ReplayDecoder.cs","Features/Replay/Codec/ReplayCrypto.cs",
-            "Features/Replay/Codec/KeybdAudioCodec.cs","State/AtomicFile.cs",
+            "Features/Replay/Codec/KeybdAudioCodec.cs","Features/Replay/Codec/BoundedFile.cs","State/AtomicFile.cs",
             "Features/Replay/Runtime/ReplaySaveOperation.cs", "State/ReplaySaveShutdown.cs"};
         string[] sources = pure.Select(Read).Concat(new[]{data,stop}).ToArray();
         Test("F12/F14/F21/F28",code,sources);

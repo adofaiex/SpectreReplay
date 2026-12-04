@@ -1283,17 +1283,22 @@ internal static class SpectrePatchHub
 
     private static void Unapply(Spec spec)
     {
-        try
-        {
-            if (spec.Owner != null && spec.Targets != null)
-                foreach (MethodBase target in spec.Targets)
+        bool failed = false;
+        if (spec.Owner != null && spec.Targets != null)
+            foreach (MethodBase target in spec.Targets)
+            {
+                try
+                {
                     spec.Owner.Unpatch(target, HarmonyPatchType.All, spec.Id);
-        }
-        catch (Exception ex)
-        {
-            AsyncLog.Warning("[" + LogTag + "] 卸载失败 " + spec.Id + ": " + ex.Message);
-        }
-        spec.Applied = false;
+                }
+                catch (Exception ex)
+                {
+                    failed = true;
+                    AsyncLog.Warning("[" + LogTag + "] 卸载失败 " + spec.Id + ": " + ex.Message);
+                }
+            }
+        // 保留残留 owner 的状态，禁止 Refresh 把同一补丁再挂一次；下一次卸载可重试。
+        if (!failed) spec.Applied = false;
     }
 
     // —— 异常兜底（共享 finalizer）———————————————————————

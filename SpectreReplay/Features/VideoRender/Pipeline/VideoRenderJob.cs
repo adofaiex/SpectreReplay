@@ -1023,7 +1023,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
             // 音频游标（真实捕获进度）单独记账：它是 drift 巡检的**唯一权威指标**。
             // 时钟（clockSeconds）无论来自确定性时钟还是音频游标，都不能兼作诊断基准
             // ——否则 drift 退化成"时钟减自己"的恒等式，永远 0ms，失锁将无法被发现。
-            double audioSeconds = mixdown.Seconds;
+            double rawAudioSeconds = mixdown.Seconds;
+            double audioSeconds = rawAudioSeconds;
             if (audioSeconds <= 0.0)
                 audioSeconds = frameIndex / (double)fps;
             else if (audioSeconds < clockSeconds - 0.25)
@@ -1046,8 +1047,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     ? (AudioSettings.dspTime - conductor.dspTimeSong - (double)scrConductor.calibration_i)
                     * conductor.song.pitch - conductor.addoffset
                     : double.NaN;
-                Debug.Log($"[SpectreReplay] renderClock f={frameIndex} audio={clockSeconds:0.0000}s ideal={ideal:0.0000}s "
-                        + $"drift={(clockSeconds - ideal) * 1000.0:0.0}ms sr={mixdown.SampleRate} "
+                Debug.Log($"[SpectreReplay] renderClock f={frameIndex} audio={rawAudioSeconds:0.0000}s used={clockSeconds:0.0000}s ideal={ideal:0.0000}s "
+                        + $"drift={(rawAudioSeconds - ideal) * 1000.0:0.0}ms sr={mixdown.SampleRate} ch={mixdown.Channels} "
                         + (live
                             ? $"pitch={conductor.song.pitch:0.00} pin={VideoRender.PinnedSongPosition:0.000} dspPos={unpinned:0.000}"
                             : $"pitch=- pin={VideoRender.PinnedSongPosition:0.000} dspPos=n/a (conductor gone)"));

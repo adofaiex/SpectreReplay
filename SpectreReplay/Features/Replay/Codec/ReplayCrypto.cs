@@ -111,19 +111,20 @@ internal static class ReplayCrypto
         return output;
     }
 
-    internal static byte[] Decrypt(byte[] cipherText)
+    internal static byte[] Decrypt(byte[] cipherText, Action<string> log = null)
     {
+        log ??= message => Debug.Log(message);
         if (cipherText == null)
         {
-            Debug.Log("Decrypt Error: null input");
+            log("Decrypt Error: null input");
             return null;
         }
         if (!IsNewContainer(cipherText))
         {
-            Debug.Log("Decrypt Error: 不是本模组的回放容器（文件头不匹配）");
+            log("Decrypt Error: replay container magic mismatch");
             return null;
         }
-        return DecryptV2(cipherText);
+        return DecryptV2(cipherText, log);
     }
 
     /// <summary>
@@ -146,7 +147,7 @@ internal static class ReplayCrypto
     ///
     /// **v2 的迭代次数写死 6 万**，因为它的头部没存这个值——这是 v3 存在的理由。
     /// </summary>
-    private static byte[] DecryptV2(byte[] data)
+    private static byte[] DecryptV2(byte[] data, Action<string> log)
     {
         try
         {
@@ -155,7 +156,7 @@ internal static class ReplayCrypto
             byte version = data[p++];
             if (version != VersionV2 && version != VersionV3)
             {
-                Debug.Log("Decrypt Error: 未知容器版本 " + version);
+                log("Decrypt Error: unknown container version " + version);
                 return null;
             }
             int iterations = IterationsV2;
@@ -163,7 +164,7 @@ internal static class ReplayCrypto
             {
                 if (data.Length < HeaderLenV3)
                 {
-                    Debug.Log("Decrypt Error: v3 容器头不完整");
+                    log("Decrypt Error: truncated v3 header");
                     return null;
                 }
                 iterations = ReadInt32(data, p); p += 4;
@@ -171,7 +172,7 @@ internal static class ReplayCrypto
                 {
                     // **这里必须拒绝而不是"夹到区间内"**：把头里的值改小再解，
                     // 解出来的明文与 MAC 无关，但会让攻击者以极低成本反复试探。
-                    Debug.Log("Decrypt Error: 容器头的迭代次数超出合法区间: " + iterations);
+                    log("Decrypt Error: KDF iteration count outside allowed range: " + iterations);
                     return null;
                 }
             }
@@ -186,7 +187,7 @@ internal static class ReplayCrypto
             int bodyLen = data.Length - p;
             if (bodyLen <= 0)
             {
-                Debug.Log("Decrypt Error: 新格式文件没有正文");
+                log("Decrypt Error: empty container body");
                 return null;
             }
             byte[] body = new byte[bodyLen];
@@ -200,7 +201,7 @@ internal static class ReplayCrypto
             byte[] expected = ComputeMac(macKey, version, iterations, salt, iv, body);
             if (!ConstantTimeEquals(expected, mac))
             {
-                Debug.Log("Decrypt Error: 完整性校验失败（文件被修改过，或不是本模组产出的回放）");
+                log("Decrypt Error: container integrity check failed");
                 return null;
             }
 
@@ -214,7 +215,7 @@ internal static class ReplayCrypto
         }
         catch (Exception ex)
         {
-            Debug.Log("Decrypt Error: " + ex.Message);
+            log("Decrypt Error: " + ex.Message);
             return null;
         }
     }
@@ -245,8 +246,9 @@ internal static class ReplayCrypto
     {
         using var hmac = new HMACSHA256(macKey);
         int iterLen = version >= VersionV3 ? 4 : 0;
-        int total = Magic.Length + 1 + iterLen + SaltLen + IVLen + body.Length;
-        byte[] buf = new byte[total];
+        // The body can be large; authenticate the small header and the body
+        // incrementally instead of allocating another full-body copy.
+        byte[] buf = new byte[Magic.Length + 1 + iterLen + SaltLen + IVLen];
         int p = 0;
         Buffer.BlockCopy(Magic, 0, buf, p, Magic.Length); p += Magic.Length;
         buf[p++] = version;
@@ -256,8 +258,10 @@ internal static class ReplayCrypto
         }
         Buffer.BlockCopy(salt, 0, buf, p, SaltLen); p += SaltLen;
         Buffer.BlockCopy(iv, 0, buf, p, IVLen); p += IVLen;
-        Buffer.BlockCopy(body, 0, buf, p, body.Length);
-        return hmac.ComputeHash(buf);
+        hmac.TransformBlock(buf, 0, buf.Length, buf, 0);
+        hmac.TransformBlock(body, 0, body.Length, null, 0);
+        hmac.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+        return hmac.Hash;
     }
 
     /// <summary>

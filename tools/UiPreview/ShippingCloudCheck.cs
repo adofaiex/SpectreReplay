@@ -23,7 +23,7 @@ internal static class ShippingCloudCheck
             var cloud = ReadType("Features/Cloud/CloudReplay.cs", "CloudReplay");
             string[] names = { "OnReplaySaved", "OnConfigSaved", "RestoreConfigManual", "RestoreConfigIfMissing",
                 "ApplyRestoredConfig", "RestoreOnStartup", "ScheduleStartupRestore", "BeginConfigRestoreWindow",
-                "RestoreWhenReady", "DoRestoreOnce", "BytesEqual", "DownloadTo", "ConfigUploadAllowedNow",
+                "RestoreWhenReady", "DoRestoreOnce", "DoRestoreOnceAsync", "BytesEqual", "DownloadTo", "ConfigUploadAllowedNow",
                 "CaptureStartupConfigState", "CompleteStartupConfigInitialization", "CancelStartupRestore",
                 "StartupRestoreAllowed" };
             string methods = string.Join("\n", cloud.Members.OfType<MethodDeclarationSyntax>()
@@ -216,6 +216,10 @@ static class CloudReplay {
     static bool UploadConfigBytes(string path, byte[] b) => ConfigUploadAllowedNow();
     internal struct RestoreResult { internal int Restored, Failed; internal string LastError; }
     static RestoreResult RestoreMissing() { SteamCloud.Downloads++; return new RestoreResult(); }
+    static IEnumerator RestoreMissingRoutine(Action<RestoreResult> completed, Func<bool> canContinue = null) {
+        if (canContinue == null || canContinue()) completed(RestoreMissing());
+        yield break;
+    }
     __METHODS__
     __PROXIES__
     static readonly List<string> Results = new List<string>();
