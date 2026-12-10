@@ -31,6 +31,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private scrController cpuRetryStartController;
     private readonly Stack<IEnumerator> cpuRetryRestartWaits = new();
     private RenderEncodingSettings options;
+    internal bool CapturesWholeScreen => options?.Surface == (int)VideoSurface.WholeScreen;
     private ReplayData sourceReplay;
     private bool finalizingReplay;
     internal string ActualEncoder => encoder?.ActualEncoder;
@@ -47,6 +48,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private string rawVideoPath;
     private string wavPath;
     private byte[] blackout;
+    private readonly RenderBackpressureTiming backpressureTiming = new RenderBackpressureTiming();
     private int delivered;
     private int deliveredOutputFrames;
     private int pendingRepeats;
@@ -629,7 +631,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             NotifyFailed(SpectreReplay.Ui.Loc.T(key));
             yield break;
         }
-        blackout = new byte[frames.Width * frames.Height * frames.BytesPerPixel];
+        blackout = new byte[frames.Budget.FrameBytes];
         if (frames.Width != preW || frames.Height != preH || frames.NeedsRowFlip != preFlip)
         {
             // 等待期改了分辨率/捕获来源：预启动参数作废，就地重建。正常路径
@@ -670,9 +672,11 @@ internal sealed class VideoRenderJob : MonoBehaviour
             }
             LogTiming("encoder-begin", setupSw.ElapsedMilliseconds + "ms (rebuilt)");
         }
-        // 缓冲池对齐满载深度（队列容量 + 在途回读），消除编码满载期的 LOH 重复分配
+        // 空闲池与在途/编码队列共享预算，不把每段各自的上限相加后再扩大池。
         setupSw.Restart();
-        frames.SetSparePoolLimit(encoder.QueueCapacity + frames.MaxInFlight);
+        frames.Budget.EnsureCompatible(encoder.Budget);
+        frames.SetSparePoolLimit(frames.Budget.SpareCapacity);
+        Debug.Log("[SpectreReplay] render pipeline: " + frames.Budget);
         LogTiming("pool", setupSw.ElapsedMilliseconds + "ms");
 
         // ── 确定性渲染时钟（ADOFAIRenderer 同款机制，不再有兼容/兜底路径）──
@@ -755,7 +759,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             // 回读在途满时先排空再继续（反压）
             while (frames.InFlight >= frames.MaxInFlight && !cancelRequested)
             {
-                while (!Flush()) yield return WaitForBackpressure();
+                while (!Flush()) yield return WaitForBackpressure(true);
                 if (frames.InFlight < frames.MaxInFlight)
                     break;
                 yield return WaitForBackpressure();
@@ -765,6 +769,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             // 反压期间跳过的 Update 不对应输出帧。在上一帧末恢复，确保下一帧
             // 从 Unity 原生时间步计算起就正常推进，而不是在 Update 后半途解冻。
             UnscaledDeltaPin.EndBackpressureWait();
+            backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
             yield return new WaitForEndOfFrame();
 
             // 像素已按这一时刻完成；下面推进的是下一模拟帧，不能用于本帧光标。
@@ -1054,7 +1059,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
                             : $"pitch=- pin={VideoRender.PinnedSongPosition:0.000} dspPos=n/a (conductor gone)"));
             }
 
-            while (!Flush()) yield return WaitForBackpressure();
+            while (!Flush()) yield return WaitForBackpressure(true);
+            backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
 
             // 回放事件耗尽时回放引擎会自动停止，以此判定进入结尾
             bool playing = SpectreState.is_playing;
@@ -1104,14 +1110,14 @@ internal sealed class VideoRenderJob : MonoBehaviour
         mixdown.Seal();
 
         // 排空残余在途回读
-        var drainClock = System.Diagnostics.Stopwatch.StartNew();
-        while (frames.InFlight > 0 && drainClock.Elapsed.TotalSeconds < 5.0 && !cancelRequested)
+        while (frames.InFlight > 0 && !cancelRequested)
         {
-            while (!Flush()) yield return WaitForBackpressure();
+            while (!Flush()) yield return WaitForBackpressure(true);
             if (frames.InFlight > 0)
                 yield return WaitForBackpressure();
         }
 
+        backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
         if (cancelRequested) { NotifyCanceled(); yield break; }
 
         if (!RenderOutputPolicy.DrainComplete(frames.InFlight, delivered, capturedFrames))
@@ -1640,6 +1646,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
             }
             if (!encoder.TrySubmit(pendingPixels, pendingPixels.Length, pendingRepeats, pendingRecycle, () => cancelRequested))
                 return false;
+            // A successful handoff ends this stall before processing another FIFO entry.
+            backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
             // 成功入队才转移所有权；失败/取消由 TearDown 归还尚未交付的这一帧。
             pendingPixels = null;
             pendingRecycle = null;
@@ -1659,8 +1667,20 @@ internal sealed class VideoRenderJob : MonoBehaviour
         }
     }
 
-    private WaitForEndOfFrame WaitForBackpressure()
+    internal string PipelineDiagnostics()
+        => (frames?.Budget?.ToString() ?? "buffers=not-started")
+            + "; flight_peak=" + (frames?.PeakInFlight ?? 0)
+            + "; readback_fifo_pending=" + (frames?.InFlight ?? 0)
+            + "; readback={" + frames?.ReadbackTiming + "}; copy={" + frames?.CopyTiming + "}"
+            + "; queue_peak_observed=" + (encoder?.ObservedQueuePeak ?? 0)
+            + "; pipe_write={" + encoder?.PipeWriteTiming + "}; " + backpressureTiming;
+
+    private WaitForEndOfFrame WaitForBackpressure(bool encoderQueue = false)
     {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!encoderQueue && backpressureTiming.ReadbackTimedOut(now))
+            throw new TimeoutException("GPU readback stalled for 5 seconds while waiting for the FIFO head");
+        backpressureTiming.Begin(encoderQueue, now);
         // 只在帧末轮询：yield null 会在 Update 后恢复，再捕获同帧就会漏掉一步模拟。
         // 普通方法在 Drive 的异常边界内执行，且跨连续轮询保持暂停；下一捕获帧
         // 安排前或 RestoreGlobalState 卸载时钟时统一恢复，不交给嵌套协程收尾。
@@ -2298,6 +2318,11 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 out bool preStartStillActive))
             return;
         tornDown = true;
+        backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
+        // 取消/异常时泵仍可能卡在 Write；不为诊断 Join，也不把未完成操作漏计的快照称为最终统计。
+        VideoRender.Current.PipelineSummary = PipelineDiagnostics()
+            + "; scope=teardown_snapshot; incomplete_operations=excluded";
+        Debug.Log("[SpectreReplay] render pipeline snapshot: " + VideoRender.Current.PipelineSummary);
         // **先把游戏交还回去再看收尾。** 正常路径下协程走到这里时已经释放过（幂等），
         // 但 OnDestroy 兜底路径是从半途掐断的——此时游戏可能正带着冻结的钉扎时钟跑，
         // 早一帧释放就少一帧"星球不动"。

@@ -100,10 +100,9 @@ public static class Settings
         => Mathf.Clamp(NotificationSeconds + extra, 0.5f, 30f);
 
     /// <summary>
-    /// 独立设置窗口的开关键（默认 Insert）。**不写死别的键**：玩家可能用 Insert
-    /// 绑定游玩按键或与其他模组冲突，所以它必须像保存键/中止渲染键一样可改。
+    /// 独立设置窗口的开关键（默认 F8）。可在「录制 → 快捷键」中重新绑定。
     /// </summary>
-    public static int WindowButton = 277;
+    public static int WindowButton = 289;
 
     // 独立设置窗口的屏幕位置（-1 = 尚未手动拖动，使用居中默认值）。
     // 用设置文件而不是 PlayerPrefs，保证卸载/换机器时仍可恢复。
@@ -369,7 +368,7 @@ public static class Settings
         // 热键：手改配置可能写进任意整数。直接 (KeyCode)int 会得到一个未定义键，
         // 表现为「按了没反应」且日志里没有线索。逐个校验，非法值回退默认并告警。
         // 面板键不允许 None：None 会让玩家再也打不开设置页。
-        WindowButton = NormalizeHotkey(WindowButton, 277, "WindowButton", disallowNone: true);
+        WindowButton = NormalizeHotkey(WindowButton, 289, "WindowButton", disallowNone: true);
         SaveButton = NormalizeHotkey(SaveButton, 290, "SaveButton", disallowNone: false);
         CancelSaveButton = NormalizeHotkey(CancelSaveButton, 291, "CancelSaveButton", disallowNone: false);
         RenderStopKey = NormalizeHotkey(RenderStopKey, 292, "RenderStopKey", disallowNone: false);
@@ -416,15 +415,19 @@ public static class Settings
         return fallback;
     }
 
-    /// <summary>把当前设置立即落盘并刷新补丁开关（通用提交入口）。</summary>
+    // 已迁移但尚未写回的配置，或上一次未保存成功的编辑。
+    internal static bool ConfigSavePending;
+
+    /// <summary>保存当前设置；若本次写盘失败，下次关窗时再试。</summary>
     internal static void CommitSafe()
     {
         try
         {
-            ConfigManager.SaveConfigs(System.IO.Path.Combine(Main.mod.Path, "Configs.json"));
+            ConfigSavePending = !ConfigManager.SaveConfigs(System.IO.Path.Combine(Main.mod.Path, "Configs.json"));
         }
         catch (System.Exception ex)
         {
+            ConfigSavePending = true;
             UnityEngine.Debug.LogWarning("[SpectreReplay] 设置保存失败：" + ex.Message);
         }
     }

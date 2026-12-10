@@ -39,6 +39,7 @@
        "复制漏了"毫无关联。 -->
   <ItemGroup>
     <None Include="info.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Ui/MenuIcons/*.png" LogicalName="SpectreReplay.MenuIcons.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemDefinitionGroup>
@@ -153,6 +154,10 @@
     </Reference>
     <Reference Include="UnityEngine.ScreenCaptureModule">
       <HintPath>$(AdofaiLibsRoot)\UnityEngine.ScreenCaptureModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextCoreTextEngineModule">
+      <HintPath>$(AdofaiLibsRoot)\UnityEngine.TextCoreTextEngineModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.TextRenderingModule">

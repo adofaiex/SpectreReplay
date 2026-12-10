@@ -1,57 +1,59 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using SpectreReplay.Features.VideoRender;
 using UnityEngine;
+using UnityEngine.TextCore.Text;
 
 namespace SpectreReplay.Ui
 {
-    /// <summary>
-    /// 游戏画面上的独立 IMGUI 设置窗口。
-    ///
-    /// 自己建 `GameObject + MonoBehaviour + OnGUI`，不寄宿在 UMM 的窗口里。
-    /// UMM 面板仍保留作为兼容入口，但独立窗口负责现代外观、开合动画、页签栏
-    /// 与输入隔离。页面本体仍调用 <see cref="OnGui.DrawPanel"/>，避免复制
-    /// 设置字段和业务状态机。
-    /// </summary>
+    /// <summary>游戏内全屏设置。业务页、文本草稿与 UMM 入口共用同一份状态。</summary>
     internal sealed class ModernSettingsWindow : MonoBehaviour
     {
         private static ModernSettingsWindow _instance;
-        private static bool _open;
-        private static bool _closing;
-
-        private const float WindowW = 960f;
-        private const float WindowH = 590f;
-        private const float HeaderH = 62f;
-        private const float FooterH = 42f;
-        private const float TabH = 36f;
-        private const float MinScale = 0.78f;
-        private const float MaxScale = 1.15f;
-
-        private const float OpenDuration = 0.22f;
-        private const float CloseDuration = 0.18f;
-        // 正文区比外层玻璃更沉，但保留较多底层画面；0.52 不再压成死黑。
-        private const float BodyBgAlpha = 0.52f;
-
-        private float _show;
-        private float _pageT = 1f;
-        private Vector2 _bodyScroll;
-        private bool _dragging;
-        private Vector2 _dragOffset;
-        private int _lastTab;
-        private int _lastSub;
-        private float _subPageT = 1f;
-        private Rect _windowRect;
-        private float _tabRailX = -1f;
-        private float _tabRailW = -1f;
-        /// <summary>整屏模糊后的源纹理（开窗时抓一次，之后复用）。</summary>
-        private RenderTexture _glassFull;
-        /// <summary>按当前窗口矩形从 <see cref="_glassFull"/> 裁出的玻璃贴图。</summary>
-        private RenderTexture _glass;
-        /// <summary><see cref="_glass"/> 对应的窗口像素区域（变了才重裁）。</summary>
-        private Rect _glassCrop;
-        private int _glassState;
-
+        private static bool _open, _closing;
         internal static bool IsOpen => _open;
         internal static bool IsClosing => _closing;
+
+        private static Color Ink => Gui.Theme(AppearanceColor.Text);
+        private static Color Quiet => Gui.Theme(AppearanceColor.Description);
+        private static Color Accent => Gui.SettingsAccent;
+        private static readonly Color HoverFill = new Color(1f, 1f, 1f, 0.08f);
+        private static Color Scrim => Gui.Theme(AppearanceColor.Backdrop);
+        private static Color Panel => Gui.Theme(AppearanceColor.Panel);
+        private const float Gap = 8f;
+        private const float SubRow = 40f;
+        private const float MenuSlide = 8f;
+        private const float MenuDuration = 0.22f;
+        private float _show, _pageT, _detailFrom;
+        private bool _followDetailRow;
+
+        private float DetailReveal => Mathf.SmoothStep(_detailFrom, 1f, _pageT);
+        private Vector2 _bodyScroll;
+        private bool _awaitingCapture;
+        private bool _presented;
+        private double _lastFadeTime;
+        private bool _returnToUmm;
+        private bool _closeForRender;
+        private bool _escapeHeld;
+        private RenderTexture _glass;
+        private GUISkin _textSkin, _hostSkin;
+        private Font _textFont;
+        private SystemLanguage? _textLanguage;
+        private bool _warmGlyphs;
+        private Rect _windowRect;
+        private Rect _panelRect;
+        private GUIStyle _heading, _nav, _selected, _caption, _subtab, _subtabHover;
+        private GUIStyle _treeLabel;
+        private readonly Dictionary<string, Texture2D> _menuIcons = new Dictionary<string, Texture2D>();
+        private readonly Dictionary<int, int> _lastSubTabs = new Dictionary<int, int>();
+        private readonly HashSet<SettingsMenuNode> _expanded = new HashSet<SettingsMenuNode>();
+        private readonly Dictionary<SettingsMenuNode, float> _expandProgress = new Dictionary<SettingsMenuNode, float>();
+        private readonly List<SettingsMenuNode.Row> _menuRows = new List<SettingsMenuNode.Row>();
+        private readonly List<float> _rowHeights = new List<float>();
+        private Vector2 _navScroll;
+        private bool _autoScrollSelection;
+        private int _navPage = -1, _navLeaf = -1;
 
         internal static void Ensure()
         {
@@ -61,160 +63,58 @@ namespace SpectreReplay.Ui
             {
                 DontDestroyOnLoad(go);
                 _instance = go.AddComponent<ModernSettingsWindow>();
-                if (_instance == null) throw new InvalidOperationException("ModernSettingsWindow component was not created");
             }
-            catch
-            {
-                Destroy(go);
-                throw;
-            }
+            catch { Destroy(go); throw; }
         }
 
-        internal static void Toggle()
+        internal static void Toggle() => _instance?.SetOpen(!_open || _closing);
+        internal static void Close() => _instance?.SetOpen(false);
+        internal static void CloseForRender()
         {
-            if (_instance == null) return;
-            _instance.SetOpen(!_open || _closing);
+            // Same-frame Repaint must skip the window before a whole-screen frame can sample it.
+            if (_instance != null && (_open || _closing)) _instance._closeForRender = true;
         }
 
-        /// <summary>UMM 面板打开时，把可见界面交给独立窗口。</summary>
         internal static void OpenFromUmm()
         {
-            if (_instance == null) return;
+            var manager = UnityModManagerNet.UnityModManager.UI.Instance;
+            if (_instance == null || manager == null || !manager.Opened) return;
             _instance.SetOpen(true);
-        }
-
-        internal static void Close()
-        {
-            _instance?.SetOpen(false);
         }
 
         internal static void Destroy()
         {
             if (_instance == null) return;
-            // Destroy 要等到帧末；先停掉旧宿主，避免同一帧重开时它仍收到回调。
             var go = _instance.gameObject;
             go.SetActive(false);
             Destroy(go);
             ResetWindowState();
         }
 
+        private void OnDisable()
+        {
+            foreach (var icon in _menuIcons.Values)
+                if (icon != null) Destroy(icon);
+            _menuIcons.Clear();
+            Gui.ReleaseScrollSkin();
+            if (_textSkin != null) Destroy(_textSkin);
+            _textSkin = _hostSkin = null;
+            _textFont = null;
+            _textLanguage = null;
+        }
+
         private static void ResetWindowState()
         {
             _instance = null;
-            _open = false;
-            _closing = false;
+            _open = _closing = false;
             OnGui.CancelPendingInteraction();
             Gui.ViewportOverride = null;
             UiInputBlock.Clear();
             UiInputBlock.Destroy();
         }
 
-        private void Awake()
-        {
-            _lastTab = OnGui.CurrentTab;
-            _lastSub = OnGui.CurrentSubTab;
-        }
-
-        private void Update()
-        {
-            if (_instance != this) return;
-            if (Input.GetKeyDown((KeyCode)Settings.WindowButton))
-            {
-                SetOpen(!_open || _closing);
-            }
-            if (!_open && !_closing)
-            {
-                // 完全关闭后每帧确认挡板撤除；挡板残留 = 鼠标点击全被吃掉。
-                UiInputBlock.Clear();
-                return;
-            }
-            if (_closing)
-            {
-                // 关闭请求已发出后，挡板必须持续撤除，不能等动画结束。
-                UiInputBlock.Clear();
-            }
-            if (Input.GetKeyDown(KeyCode.Escape) && !OnGui.HandleEscape())
-            {
-                SetOpen(false);
-            }
-
-            // 开合动画 + FinishClose 必须在 Update 里推进（每帧恰好一次）。
-            // 之前放在 OnGUI：一帧跑多趟（Layout/Repaint/事件趟），热键关窗时
-            // 可能根本走不到 FinishClose，透明输入挡板就不会被撤掉——用户按
-            // 热键关窗后鼠标失效就是这个。挪出来后无论 OnGUI 是否被调用，
-            // 关闭流程都会在固定帧数内走完。
-            float dt = Time.unscaledDeltaTime;
-            if (_closing)
-                _show = Mathf.MoveTowards(_show, 0f, dt / CloseDuration);
-            else
-                _show = Mathf.MoveTowards(_show, 1f, dt / OpenDuration);
-            if (_show <= 0f && _closing)
-            {
-                FinishClose();
-                return;
-            }
-            // 关闭过程中挡板仍要跟着窗口（缩小的窗口只挡自己），
-            // 由 DrawWindow 里的 Place 更新；彻底关掉后由上面 Clear 兜底。
-        }
-
-        /// <summary>
-        /// 帧末把窗口对应的模糊区域从整屏纹理裁到玻璃贴图上。
-        ///
-        /// <para><b>为什么在 LateUpdate 而不是 OnGUI。</b>上一版在 OnGUI 的
-        /// Repaint 里直接 Blit，会把当前帧部分 UI 画进临时 RT（闪）；再上一版
-        /// 又改成 OnGUI 里直接用 UV 采样，但 IMGUI 的 uv.y 方向跟抓帧贴图的
-        /// v 方向组合起来极易出错（镜像）。这里把"算 UV + Blit"整个挪出
-        /// IMGUI：LateUpdate 里按**渲染像素**方向（同抓帧贴图，v=1 是屏幕
-        /// 顶部）裁一块，OnGUI 里用普通 <c>GUI.DrawTexture</c> 整张画——
-        /// 不再有任何 UV 换算，方向天然正确。</para>
-        ///
-        /// <para>只在窗口矩形变化时裁一次（GPU 拷贝），静止时零成本。
-        /// LateUpdate 在渲染前执行，本帧内不会有"半画的 UI"被写进临时 RT，
-        /// 因此也不会闪。</para>
-        /// </summary>
-        private void LateUpdate()
-        {
-            if (_instance != this || _glassFull == null
-                || (!_open && !_closing) || _glassState != 3)
-            {
-                return;
-            }
-            float scale = Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale);
-            var px = new Rect(
-                _windowRect.x * scale, _windowRect.y * scale,
-                _windowRect.width * scale, _windowRect.height * scale);
-            float w = Mathf.Clamp(px.width, 8f, Screen.width);
-            float h = Mathf.Clamp(px.height, 8f, Screen.height);
-            float x = Mathf.Clamp(px.x, 0f, Screen.width - w);
-            float y = Mathf.Clamp(px.y, 0f, Screen.height - h);
-            var crop = new Rect(x, y, w, h);
-            if (_glass != null && _glassCrop == crop) return;
-
-            // 抓帧纹理在 D3D 等平台上按 UV 顶起点方向存储。
-            // 因此窗口顶部（y 小）要采样源贴图底部起算后的高位 v：
-            // uvScale.y 取负，uvOff.y 取窗口顶边 1-y/H。
-            bool flip = SystemInfo.graphicsUVStartsAtTop;
-            var uvScale = new Vector2(
-                w / Screen.width,
-                h / Screen.height * (flip ? -1f : 1f));
-            var uvOff = new Vector2(
-                x / Screen.width,
-                flip ? 1f - y / Screen.height
-                     : 1f - (y + h) / Screen.height);
-
-            var next = RenderTexture.GetTemporary(
-                Mathf.Max(8, (int)(w / 8f)), Mathf.Max(8, (int)(h / 8f)),
-                0, RenderTextureFormat.ARGB32);
-            next.filterMode = FilterMode.Bilinear;
-            Graphics.Blit(_glassFull, next, uvScale, uvOff);
-            ReleaseRenderTexture(ref _glass);
-            _glass = next;
-            _glassCrop = crop;
-        }
-
         private void OnDestroy()
         {
-            // 延迟销毁的旧宿主只能释放自己的纹理，不能清掉新窗口的共享状态。
             if (_instance == this) ResetWindowState();
             ReleaseGlass();
         }
@@ -223,776 +123,734 @@ namespace SpectreReplay.Ui
         {
             if (open)
             {
-                if (_open && !_closing) return;
+                if (_open || VideoRender.CapturesWholeScreen) return;
+                var manager = UnityModManagerNet.UnityModManager.UI.Instance;
+                if (manager != null && manager.Opened)
+                {
+                    manager.ToggleWindow(false);
+                    _returnToUmm = true;
+                }
                 _open = true;
+                _escapeHeld = false;
+                if (!_closing) OnGui.RefreshForModernWindow();
                 _closing = false;
-                _show = 0f;
-                _pageT = 1f;
-                _subPageT = 1f;
-                _lastSub = OnGui.CurrentSubTab;
-                _glassState = 1;
-                OnGui.RefreshForModernWindow();
+                if (!_followDetailRow) _pageT = 1f;
+                BlockScreen();
+                // 快速重开时复用仍在退场的底图，避免把自己的设置页拍进背景。
+                if (_glass == null && !_awaitingCapture)
+                {
+                    _awaitingCapture = true;
+                    StartCoroutine(CaptureGlass());
+                }
             }
             else if (_open)
             {
-                // _open 表示“当前允许交互/铺输入挡板”，不是“动画是否结束”。
-                // 热键关窗必须在这一拍就翻假并撤挡板；否则关闭动画期间
-                // DrawWindow 仍会重新 Place，状态和实际鼠标行为会短暂分叉。
                 _open = false;
                 _closing = true;
-                OnGui.CommitText();
                 OnGui.CancelPendingInteraction();
                 UiInputBlock.Clear();
             }
+            else return;
+            _lastFadeTime = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private static void BlockScreen() => UiInputBlock.Place(new Rect(0f, 0f, Screen.width, Screen.height));
+
+        private void Update()
+        {
+            if (_instance != this) return;
+            if (_closeForRender || ((_open || _closing) && VideoRender.CapturesWholeScreen))
+            {
+                SetOpen(false);
+                _show = 0f;
+                _closeForRender = false;
+            }
+            else if (Input.GetKeyDown((KeyCode)Settings.WindowButton)) Toggle();
+            if (Input.GetKeyUp(KeyCode.Escape) || !Application.isFocused) _escapeHeld = false;
+            if (!_open && !_closing)
+            {
+                // UMM 在 Esc 松开时关菜单。等这次释放事件过去再恢复宿主。
+                if (_returnToUmm && !VideoRender.Active && !VideoRender.CpuRetryPending
+                    && !Input.GetKey(KeyCode.Escape) && !Input.GetKeyUp(KeyCode.Escape))
+                {
+                    _returnToUmm = false;
+                    var manager = UnityModManagerNet.UnityModManager.UI.Instance;
+                    if (manager != null && !manager.Opened) manager.ToggleWindow(true);
+                }
+                return;
+            }
+            AdvanceWindowFade(Time.realtimeSinceStartupAsDouble);
+            AdvanceNavigation();
+            if (_closing && _show == 0f) FinishClose();
         }
 
         private void FinishClose()
         {
-            _open = false;
             _closing = false;
-            _show = 0f;
-            _pageT = 1f;
-            _subPageT = 1f;
+            _presented = false;
             ReleaseGlass();
-            _glassState = 0;
-            // 关窗必须撤掉输入挡板，否则透明板还浮在屏幕上继续吃点击。
-            UiInputBlock.Clear();
-            Gui.ViewportOverride = null;
-            OnGui.CommitText();
-            OnGui.FlushConfig();
+            OnGui.FlushConfig(onlyPending: true);
+        }
+
+        private void AdvanceWindowFade(double now)
+        {
+            if (!_closing && (_awaitingCapture || _show >= 1f)) return;
+            float elapsed = (float)(now - _lastFadeTime);
+            _lastFadeTime = now;
+            _show = Mathf.MoveTowards(_show, _open ? 1f : 0f, elapsed / (_open ? 0.18f : 0.14f));
+        }
+
+        private GUISkin WindowSkin(GUISkin host)
+        {
+            if (!RDString.initialized || !RDString.isCJK) return host;
+            var language = RDString.language;
+            if (_textLanguage != language)
+            {
+                _textLanguage = language;
+                // 沿用游戏编辑器的本地化正文字体（见 RDString.LoadLevelEditorFonts），
+                // 只取普通字重的源字体，不修改游戏或其他模组的后备字体表。
+                string code = language == SystemLanguage.Chinese ? "ChineseSimplified" : language.ToString();
+                var asset = Resources.Load<TMPro.TMP_FontAsset>($"SourceHanSans/{code}/{code}-Normal");
+                _textFont = asset == null ? null : asset.sourceFontFile;
+                _warmGlyphs = _textFont != null;
+            }
+            if (_textFont == null || _textFont == host.font) return host;
+            if (_textSkin == null || _hostSkin != host)
+            {
+                if (_textSkin != null) Destroy(_textSkin);
+                _textSkin = Instantiate(host);
+                _textSkin.hideFlags = HideFlags.HideAndDontSave;
+                _hostSkin = host;
+            }
+            if (_textSkin.font != _textFont) _textSkin.font = _textFont;
+            return _textSkin;
         }
 
         private void OnGUI()
         {
-            if (!_open && !_closing) return;
-
-            float dt = Time.unscaledDeltaTime;
-            if (_glassState == 1)
-            {
-                if (Event.current.type == EventType.Repaint)
-                {
-                    _glassState = 2;
-                    StartCoroutine(CaptureGlass(true));
-                }
-                return;
-            }
-            if (_glassState == 2) return;
-
-            float pageTarget = _lastTab == OnGui.CurrentTab ? 1f : 0f;
-            _pageT = Mathf.MoveTowards(_pageT, pageTarget, dt / 0.18f);
-            if (_pageT <= 0f && _lastTab != OnGui.CurrentTab)
-            {
-                _lastTab = OnGui.CurrentTab;
-                _pageT = 0f;
-            }
-
-            // 二级页切换：与一级页同一套滑入语言（先收起 → 换内容 → 滑入）。
-            // 之前只调 SetSubTab 换内容，切换时新页"啪"一下直接替换旧页，
-            // 与一级页的 0.18s 滑入并排一比就生硬。
-            float subTarget = _lastSub == OnGui.CurrentSubTab ? 1f : 0f;
-            _subPageT = Mathf.MoveTowards(_subPageT, subTarget, dt / 0.16f);
-            if (_subPageT <= 0f && _lastSub != OnGui.CurrentSubTab)
-            {
-                _lastSub = OnGui.CurrentSubTab;
-                _subPageT = 0f;
-                // 换二级页时把滚动位回顶：旧页的滚动深度对新页没意义，
-                // 留着会出现"新页从中间开始看"的怪状态。
-                _bodyScroll = Vector2.zero;
-            }
-
-            float scale = Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale);
-            float sw = Screen.width / scale;
-            float sh = Screen.height / scale;
-            // 自定义尺寸（Settings.WindowWOverride/HOverride，>0 = 用户拖过
-            // 右下角把手）。仍受屏幕边界约束；回到默认 = 把把手拖到最小值以下
-            // 会夹到 MinW，或临时删 Configs.json 里的 window_w/h 两行。
-            float w = Settings.WindowWOverride > 0f ? Settings.WindowWOverride : WindowW;
-            float h = Settings.WindowHOverride > 0f ? Settings.WindowHOverride : WindowH;
-            w = Mathf.Clamp(Mathf.Min(w, sw - 46f), MinW, sw - 46f);
-            h = Mathf.Clamp(Mathf.Min(h, sh - 24f), MinH, sh - 24f);
-            float ease = EaseOut(_show);
-            float targetX = Settings.WindowX < 0f
-                ? (sw - w) * 0.5f : Mathf.Clamp(Settings.WindowX, 4f, sw - w - 4f);
-            float targetY = Settings.WindowY < 0f
-                ? (sh - h) * 0.5f : Mathf.Clamp(Settings.WindowY, 4f, sh - h - 4f);
-            // Windows 11 式开合：从下方升起、途中放大；关闭反向下沉缩小。
-            // 之前 0.94→1.0 只差 6%，看起来几乎没动。这里 0.72→1.0 放大
-            // 28%，同时从窗口高度的 22% 下方升起，方向和幅度都能看出来。
-            float animScale = 0.72f + 0.28f * ease;
-            float aw = Mathf.Max(560f, w * animScale);
-            float ah = Mathf.Max(420f, h * animScale);
-            _windowRect = new Rect(
-                targetX + (w - aw) * 0.5f,
-                // 起点在目标位置下方 22% 窗口高度处，升起时同时放大：
-                // 视觉上像从底部"长"出来，而不是原地闪一下。
-                targetY + (h - ah) * 0.5f + (1f - ease) * h * 0.22f,
-                aw, ah);
-
-            Matrix4x4 oldMatrix = GUI.matrix;
-            Color oldColor = GUI.color;
+            if (_closeForRender || VideoRender.CapturesWholeScreen) return;
+            if ((!_open && !_closing) || _awaitingCapture) return;
+            // 保留足够逻辑宽度给旧业务页中的键位表、路径和数值编辑框。
+            float scale = Mathf.Min(Mathf.Clamp(Screen.height / 900f, 0.75f, 1.8f), Screen.width / 620f, Screen.height / 520f);
+            if (scale <= 0f) return;
+            _windowRect = new Rect(0f, 0f, Screen.width / scale, Screen.height / scale);
+            float width = Mathf.Min(_windowRect.width, Mathf.Max(620f, _windowRect.width * AppearanceSettings.WidthPercent / 100f));
+            float height = Mathf.Min(_windowRect.height, Mathf.Max(480f, _windowRect.height * AppearanceSettings.HeightPercent / 100f));
+            _panelRect = new Rect((_windowRect.width - width) / 2f, (_windowRect.height - height) / 2f, width, height);
+            var matrix = GUI.matrix;
+            var color = GUI.color;
+            var skin = GUI.skin;
+            bool enabled = GUI.enabled;
+            float previousOpacity = Gui.WindowOpacity;
             try
             {
                 GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
-                GUI.color = new Color(1f, 1f, 1f, ease);
-
-                // 面板展开时才压暗背景。这里不吞整屏点击，窗口外仍然可操作。
+                float opacity = Mathf.SmoothStep(0f, 1f, _show);
+                Gui.WindowOpacity = opacity;
+                GUI.enabled = enabled && (_open || Event.current.type == EventType.Repaint);
                 if (Event.current.type == EventType.Repaint)
                 {
-                    GUI.color = new Color(0f, 0f, 0f, 0.22f * ease);
-                    GUI.DrawTexture(new Rect(0f, 0f, sw, sh), Texture2D.whiteTexture);
-                    GUI.color = new Color(1f, 1f, 1f, ease);
-                    // 窗口外圈柔和投影：左右各 34、上 22、下 48。没有这一层，
-                    // 窗口只有 1px 描边，远看像贴在屏幕上的一张贴纸。
-                    ModernShadowStyle().Draw(new Rect(
-                        _windowRect.x - 34f, _windowRect.y - 22f,
-                        _windowRect.width + 68f, _windowRect.height + 70f),
-                        false, false, false, false);
-
-                    // **玻璃层在窗口背景下面，不是上面。**
-                    // 正确顺序是：投影 → 裁剪模糊的游戏画面（100% 不透明）→
-                    // 半透明深色玻璃卡盖在上面。游戏画面完整透出来，再压一层
-                    // 薄雾。反过来（不透明底 + 24% 玻璃叠顶）只剩一块死黑，
-                    // 既没玻璃也没层次。
-                    DrawGlass();
+                    // 只呈现一个时间点。透明度用于面板和控件，背景中的运动物体不会出现两次。
+                    GUI.color = Color.white;
+                    if (_glass != null) GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill, false);
+                    Gui.Fill(_windowRect, Scrim);
                 }
-
-                GUI.Window(0x53524D, _windowRect, DrawWindow, GUIContent.none, ModernWindowStyle());
+                GUI.color = Gui.Tint;
+                GUI.matrix *= Matrix4x4.Translate(new Vector3(0f, (1f - opacity) * 18f, 0f));
+                var e = Event.current;
+                bool escapeDown = _open && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape;
+                var textSkin = WindowSkin(skin);
+                if (textSkin != skin) GUI.skin = textSkin;
+                GUI.Window(0x53524D, _panelRect, DrawFadingWindow, GUIContent.none, GUIStyle.none);
+                if (e.type == EventType.Repaint && !_presented) _presented = true;
+                if (escapeDown)
+                {
+                    FinishEscape(e.type == EventType.Used);
+                    if (e.type != EventType.Used) e.Use();
+                }
             }
             finally
             {
+                Gui.WindowOpacity = previousOpacity;
                 Gui.ViewportOverride = null;
-                GUI.color = oldColor;
-                GUI.matrix = oldMatrix;
+                if (GUI.skin != skin) GUI.skin = skin;
+                GUI.enabled = enabled;
+                GUI.color = color;
+                GUI.matrix = matrix;
             }
         }
 
-        private GUIStyle _style;
-        private GUIStyle _shadowStyle;
-        private GUIStyle _bodyBgStyle;
-
-        private GUIStyle ModernWindowStyle()
+        // 文本框和改键控件先处理同一个 IMGUI 事件。Update 另外轮询按下状态
+        // 会在控件已撤销编辑之后把同一次按键再次解释为关窗。
+        private void FinishEscape(bool consumed)
         {
-            if (_shadowStyle == null)
+            if (!_escapeHeld && !consumed && !OnGui.HandleEscape()) SetOpen(false);
+            _escapeHeld = true;
+        }
+
+        private static GUIStyle TextStyle(int size, Color color, FontStyle weight = FontStyle.Normal)
+        {
+            var style = new GUIStyle(GUI.skin.label) { fontSize = size, fontStyle = weight,
+                alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false };
+            style.normal.textColor = style.hover.textColor = style.focused.textColor = color;
+            return style;
+        }
+
+        // Unity 可单独重绘 GUI.Window。进入它的回调后重新设置透明度，
+        // 否则退场末帧仍会出现完全不透明的文字和按钮。
+        private void DrawFadingWindow(int id)
+        {
+            if (_closeForRender || VideoRender.CapturesWholeScreen) return;
+            if (!_open && Event.current.type != EventType.Layout && Event.current.type != EventType.Repaint) return;
+            float previous = Gui.WindowOpacity;
+            Color color = GUI.color;
+            bool warm = _warmGlyphs && _open && Event.current.type == EventType.Layout && GUI.skin.font == _textFont;
+            try
             {
-                _shadowStyle = new GUIStyle
+                Gui.WindowOpacity = Mathf.SmoothStep(0f, 1f, _show);
+                GUI.color = Gui.Tint;
+                if (warm)
                 {
-                    border = new RectOffset(48, 48, 48, 48),
-                    margin = new RectOffset(0, 0, 0, 0),
-                };
-                _shadowStyle.normal.background = RoundedTex.Shadow();
+                    _warmGlyphs = false;
+                    Loc.LayoutGlyphs = new HashSet<uint>();
+                }
+                DrawWindow(id);
+                if (warm) WarmVisibleGlyphs(Loc.LayoutGlyphs);
             }
-            if (_style != null) return _style;
-            _style = new GUIStyle(GUI.skin.window)
+            finally
             {
-                padding = new RectOffset(0, 0, 0, 0),
-                border = new RectOffset(13, 13, 13, 13),
-                margin = new RectOffset(0, 0, 0, 0),
-            };
-            // Glass card: one crisp 1px border reads better than a gradient edge.
-            var bg = RoundedTex.Card(
-                new Color(0.078f, 0.082f, 0.098f, 0.56f),
-                new Color(1f, 1f, 1f, 0.14f),
-                12, 1);
-            // GUI.Window 被点击后会切到 focused / onFocused；这两个状态不覆盖，
-            // 就会露出 Unity 原皮肤那套亮底。on* 一并处理，避免选中态残影。
-            _style.normal.background = bg;
-            _style.hover.background = bg;
-            _style.active.background = bg;
-            _style.focused.background = bg;
-            _style.onNormal.background = bg;
-            _style.onHover.background = bg;
-            _style.onActive.background = bg;
-            _style.onFocused.background = bg;
-            return _style;
+                if (warm) Loc.LayoutGlyphs = null;
+                GUI.color = color;
+                Gui.WindowOpacity = previous;
+            }
         }
 
-        private GUIStyle ModernShadowStyle()
+        private void WarmVisibleGlyphs(HashSet<uint> glyphs)
         {
-            if (_shadowStyle == null) ModernWindowStyle();
-            return _shadowStyle;
-        }
-
-        private GUIStyle BodyBgStyle()
-        {
-            if (_bodyBgStyle != null) return _bodyBgStyle;
-            _bodyBgStyle = new GUIStyle
+            if (glyphs.Count == 0) return;
+            try
             {
-                padding = new RectOffset(0, 0, 0, 0),
-                margin = new RectOffset(0, 0, 0, 0),
-                // 8px 边界让 32px 圆角贴图按 9-slice 拉伸，正文变宽时圆角不被拉扁。
-                border = new RectOffset(8, 8, 8, 8),
-            };
-            var tex = RoundedTex.Get(32, 32, 8,
-                new Color(0.035f, 0.038f, 0.048f, 1f));
-            _bodyBgStyle.normal.background = tex;
-            _bodyBgStyle.hover.background = tex;
-            _bodyBgStyle.active.background = tex;
-            _bodyBgStyle.focused.background = tex;
-            _bodyBgStyle.onNormal.background = tex;
-            _bodyBgStyle.onHover.background = tex;
-            _bodyBgStyle.onActive.background = tex;
-            _bodyBgStyle.onFocused.background = tex;
-            return _bodyBgStyle;
+                // 此时侧栏已测量过文字，Unity 已为该源字体创建 IMGUI 动态图集。
+                // 在正文批量排版前一次加入本页所需字形；不换字形、不碰其他字体。
+                foreach (var atlas in Resources.FindObjectsOfTypeAll<FontAsset>())
+                {
+                    if (atlas.atlasPopulationMode != AtlasPopulationMode.Dynamic || atlas.sourceFontFile != _textFont) continue;
+                    var characters = new uint[glyphs.Count];
+                    glyphs.CopyTo(characters);
+                    atlas.TryAddCharacters(characters);
+                    break;
+                }
+            }
+            catch (Exception ex)
+            {
+                // 预填充失败时仍按引擎正常的逐字回退路径排版。
+                Debug.LogWarning("[SpectreReplay] Settings font warm-up: " + ex.Message);
+            }
         }
 
         private void DrawWindow(int id)
         {
-            Rect area = new Rect(0f, 0f, _windowRect.width, _windowRect.height);
+            var area = new Rect(0, 0, _panelRect.width, _panelRect.height);
             Gui.ViewportOverride = area;
-
-            // **内部不再画任何底色。** 玻璃画面 + 半透明玻璃卡已经在 OnGUI
-            // 里、窗口之前按正确顺序铺好了（投影 → 模糊游戏画面 → 玻璃卡）。
-            // 这里再垫一层不透明底会把玻璃挡死，再叠 24% 玻璃则变成
-            // "黑底 + 一层薄雾"，两头都不像。
-            // 抓屏未就绪时（_glassState 1/2）根本不进这个函数，所以不需要兜底。
-            if (Event.current.type == EventType.Repaint)
-            {
-                // 顶边内侧 1px 白色高光——玻璃边缘的"厚度"。
-                Gui.Fill(new Rect(14f, 0f, area.width - 28f, 1f),
-                    new Color(1f, 1f, 1f, 0.12f));
-            }
-
-            HandleDrag(area);
-            HandleResize(area);
-            // 把窗口矩形交给 uGUI 透明挡板：窗口内的点击被 EventSystem 吃掉，
-            // 不再穿透到游戏 UI / 判定输入（IMGUI 自己完全不参与射线检测）。
-            bool blockWindowInput = !_closing;
-            if (blockWindowInput)
-            {
-                UiInputBlock.Place(new Rect(
-                    _windowRect.x * Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale),
-                    _windowRect.y * Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale),
-                    _windowRect.width * Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale),
-                    _windowRect.height * Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale)));
-            }
-            else
-            {
-                UiInputBlock.Clear();
-            }
-            DrawHeader(area);
-            DrawPageTabs(area);
-            DrawBody(area);
-            DrawFooter(area);
-
-            if (Event.current.type == EventType.MouseDown
-                && !area.Contains(Event.current.mousePosition))
-            {
-                SetOpen(false);
-            }
+            if (_open) BlockScreen();
+            _heading ??= TextStyle(38, Ink, FontStyle.Bold);
+            _nav ??= TextStyle(18, Quiet);
+            _selected ??= TextStyle(18, Ink, FontStyle.Bold);
+            _caption ??= TextStyle(14, Quiet);
+            _subtab ??= TextStyle(16, Quiet);
+            _subtabHover ??= TextStyle(16, Ink, FontStyle.Bold);
+            _heading.normal.textColor = _selected.normal.textColor = Ink;
+            _caption.normal.textColor = _nav.normal.textColor = Quiet;
+            SetSubTabTextColor(_subtab, Quiet);
+            SetSubTabTextColor(_subtabHover, Ink);
+            _nav.hover.textColor = _nav.focused.textColor = Ink;
+            _subtab.alignment = _subtabHover.alignment = TextAnchor.MiddleCenter;
+            float margin = Mathf.Clamp(area.width * 0.06f - 20f, 16f, 96f);
+            float left = Mathf.Clamp(area.width * 0.32f - 60f, 128f, 440f);
+            float top = Mathf.Clamp(area.height * 0.12f, 64f, 132f);
+            DrawNavigation(new Rect(margin, top, left - margin - Gap * 2, area.height - top));
+            var right = new Rect(left, top, area.width - left - margin, area.height - top - Gap * 4);
+            DrawBody(right);
         }
 
-        /// <summary>画裁好的玻璃底。裁剪在 <see cref="LateUpdate"/> 按像素方向
-        /// 完成，这里不再做任何 UV 换算。</summary>
-        private void DrawGlass()
+        private void DrawNavigation(Rect rail)
         {
-            if (_glass == null) return;
-            GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill,
-                false, 0f, new Color(1f, 1f, 1f, EaseOut(_show)), 0f, 12f);
-        }
-
-        private void HandleDrag(Rect area)
-        {
-            Event e = Event.current;
-            if (e == null) return;
-            Rect grip = new Rect(0f, 0f, area.width - 54f, HeaderH);
-            if (e.type == EventType.MouseDown && e.button == 0
-                && grip.Contains(e.mousePosition))
+            if (GUI.Button(new Rect(rail.x, rail.y - 56f, rail.width, 44f), "‹  " + Loc.T("ui.settings.back"), _nav)) Close();
+            GUI.Label(new Rect(rail.x, rail.y, rail.width, 60f), Loc.T("ui.settings.title"), _heading);
+            GUI.Label(new Rect(rail.x + 2f, rail.y + 56f, rail.width, 24f), "SpectreReplay", _caption);
+            _lastSubTabs[OnGui.CurrentTab] = OnGui.CurrentSubTab;
+            if (AppearanceSettings.SidebarGroups)
             {
-                _dragging = true;
-                _dragOffset = e.mousePosition;
-                GUIUtility.hotControl = GUIUtility.GetControlID(FocusType.Passive);
-                e.Use();
+                float start = rail.y + 96f;
+                DrawMenuTree(new Rect(rail.x, start, rail.width, rail.yMax - start - Gap * 2));
+                return;
             }
-            else if (_dragging && e.type == EventType.MouseDrag && e.button == 0)
-            {
-                // **必须在这里夹住，不能只靠 OnGUI 里的 Clamp。** WindowX < 0
-                // 是"未设置=居中"的哨兵，拖出左/上边界时若把负值写进去，
-                // 下一帧 targetX 就变成居中——窗口瞬间跳回屏幕中间。
-                // 拖动时按当前布局公式同款边界夹取，负值永远进不了配置。
-                float scale = Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale);
-                float sw = Screen.width / scale, sh = Screen.height / scale;
-                float w = Settings.WindowWOverride > 0f ? Settings.WindowWOverride : WindowW;
-                float h = Settings.WindowHOverride > 0f ? Settings.WindowHOverride : WindowH;
-                w = Mathf.Clamp(Mathf.Min(w, sw - 46f), MinW, sw - 46f);
-                h = Mathf.Clamp(Mathf.Min(h, sh - 24f), MinH, sh - 24f);
-                Settings.WindowX = Mathf.Clamp(
-                    _windowRect.x + (e.mousePosition.x - _dragOffset.x), 4f, sw - w - 4f);
-                Settings.WindowY = Mathf.Clamp(
-                    _windowRect.y + (e.mousePosition.y - _dragOffset.y), 4f, sh - h - 4f);
-                e.Use();
-            }
-            else if (_dragging && e.type == EventType.MouseUp && e.button == 0)
-            {
-                _dragging = false;
-                GUIUtility.hotControl = 0;
-                Settings.CommitSafe();
-                e.Use();
-            }
-        }
-
-        private bool _resizing;
-        private float _resizeStartW;
-        private float _resizeStartH;
-        private Vector2 _resizeStartMouse;
-        private const float MinW = 640f;
-        private const float MinH = 400f;
-
-        /// <summary>右下角调整把手：拖动改 Settings.WindowW/HOverride 并落盘。</summary>
-        private void HandleResize(Rect area)
-        {
-            Event e = Event.current;
-            if (e == null) return;
-            var grip = new Rect(area.xMax - 22f, area.yMax - 22f, 20f, 20f);
-            bool hot = grip.Contains(e.mousePosition);
-            if (e.type == EventType.MouseDown && e.button == 0 && hot)
-            {
-                _resizing = true;
-                // 记下拖拽起点。**尺寸必须由"起点 + 鼠标位移"算，不能拿
-                // _windowRect.xMax 和局部坐标相加**：area 是窗口内坐标、
-                // _windowRect 是屏幕坐标，两者混算会让窗口每帧跳到鼠标
-                // 所在的屏幕绝对位置——就是"调整时很诡异"的根因。
-                _resizeStartW = area.width;
-                _resizeStartH = area.height;
-                _resizeStartMouse = e.mousePosition;
-                GUIUtility.hotControl = GUIUtility.GetControlID(FocusType.Passive);
-                e.Use();
-            }
-            else if (_resizing && e.type == EventType.MouseDrag && e.button == 0)
-            {
-                float scale = Mathf.Clamp(Screen.height / 1080f * 1.1f, MinScale, MaxScale);
-                float sw = Screen.width / scale, sh = Screen.height / scale;
-                Settings.WindowWOverride = Mathf.Clamp(
-                    _resizeStartW + (e.mousePosition.x - _resizeStartMouse.x),
-                    MinW, sw - 46f);
-                Settings.WindowHOverride = Mathf.Clamp(
-                    _resizeStartH + (e.mousePosition.y - _resizeStartMouse.y),
-                    MinH, sh - 24f);
-                e.Use();
-            }
-            else if (_resizing && e.type == EventType.MouseUp && e.button == 0)
-            {
-                _resizing = false;
-                GUIUtility.hotControl = 0;
-                Settings.CommitSafe();
-                e.Use();
-            }
-            if (e.type == EventType.Repaint && (hot || _resizing))
-            {
-                // 提示把手存在：hover / 拖动时右下角三条斜线提亮。
-                Color c = new Color(1f, 1f, 1f, hot || _resizing ? 0.55f : 0.25f);
-                for (int i = 0; i < 3; i++)
-                {
-                    Gui.Fill(new Rect(
-                        area.xMax - 8f - i * 5f, area.yMax - 4f - i * 5f, 5f, 1.5f), c);
-                }
-            }
-        }
-
-        private void DrawHeader(Rect area)
-        {
-            Rect r = new Rect(0f, 0f, area.width, HeaderH);
-            Rect mark = new Rect(r.x + 16f, r.y + 20f, 19f, 19f);
-            GUI.Box(Gui.Snap(mark), GUIContent.none, BrandMarkStyle());
-            if (Event.current.type == EventType.Repaint)
-            {
-                Color oldMarkColor = GUI.color;
-                GUI.color = new Color(0.95f, 0.96f, 0.98f, 1f);
-                GUI.Label(new Rect(mark.x, mark.y - 1f, mark.width, mark.height),
-                    "▶", ModernMarkStyle());
-                GUI.color = oldMarkColor;
-            }
-            GUI.Label(new Rect(r.x + 50f, r.y + 17f, 160f, 25f),
-                "SpectreReplay", ModernTitleStyle());
-            GUI.Label(new Rect(r.x + 50f, r.y + 39f, 260f, 18f),
-                Loc.T(OnGui.TabLabel(OnGui.CurrentTab)), ModernSubtitleStyle());
-
-            if (GUI.Button(new Rect(r.xMax - 46f, r.y + 16f, 30f, 30f), "×",
-                    ModernCloseStyle()))
-            {
-                SetOpen(false);
-            }
-
-            Gui.Fill(new Rect(r.x, r.yMax - 1f, r.width, 1f),
-                new Color(1f, 1f, 1f, 0.08f));
-        }
-
-        /// <summary>
-        /// 顶栏页签：文字 + 选中下划线，不画整块按钮底。
-        /// 这与右侧栏不是两份导航——独立窗口只保留这一份，避免重复。
-        /// </summary>
-        private void DrawPageTabs(Rect area)
-        {
-            Rect strip = new Rect(0f, HeaderH, area.width, TabH);
-            // **这里不再铺整块底色。** 之前用 0.045,0.048,0.058,0.96 填满
-            // 整个页签区，等于在一整条近乎不透明的黑带上放文字——用户看到
-            // 的"底边是黑色的"就是这一条。页签应当直接浮在玻璃背景上，
-            // 只用一条 1px 分隔线收边（见函数末尾）。
-            float x = 22f;
-            Event e = Event.current;
-            float selX = 0f, selW = 0f;
+            _followDetailRow = false;
+            _navPage = -1;
+            float y = rail.y + Mathf.Clamp(rail.height * 0.24f, 104f, 172f);
             for (int i = 0; i < OnGui.TabCount; i++)
             {
-                string label = OnGui.TabLabel(i);
-                GUIStyle st = i == OnGui.CurrentTab ? ModernTabOnStyle() : ModernTabStyle();
-                float w = st.CalcSize(new GUIContent(label)).x + 22f;
-                Rect tab = new Rect(x, strip.y, w, strip.height);
-                bool hov = e != null && tab.Contains(e.mousePosition);
-                if (e != null && e.type == EventType.MouseDown && e.button == 0 && hov)
+                var tab = new Rect(rail.x, y + i * 48f, rail.width, 44f);
+                bool active = i == OnGui.CurrentTab;
+                if (tab.Contains(Event.current.mousePosition)) Gui.Fill(tab, HoverFill);
+                if (active) Gui.Fill(new Rect(tab.x + 4f, tab.center.y - 8f, 2f, 16f), Accent);
+                float size = MenuIconSize(tab.width);
+                DrawMenuIcon(OnGui.Menu[i].Key, tab.x + 20f, tab.center.y, size, active);
+                float textX = tab.x + 24f + size;
+                GUI.Label(new Rect(textX, tab.y, tab.xMax - textX, tab.height), OnGui.TabLabel(i), active ? _selected : _nav);
+                if (GUI.Button(tab, GUIContent.none, GUIStyle.none) && !active)
                 {
                     OnGui.CurrentTab = i;
-                    _pageT = 0f;
-                    // 一级页换了，二级页内容也跟着换——把二级滑入也拉到起点，
-                    // 让它跟一级一起从 0 开始（两级同时动，不是先一级再二级）。
-                    _subPageT = 0f;
-                    _lastSub = OnGui.CurrentSubTab;
-                    _bodyScroll = Vector2.zero;
-                    e.Use();
+                    OnGui.SetSubTab(_lastSubTabs.TryGetValue(i, out int lastSubTab) ? lastSubTab : 0);
+                    ResetPage();
                 }
-                GUI.Label(tab, label, i == OnGui.CurrentTab ? ModernTabOnStyle()
-                    : hov ? ModernTabHoverStyle() : ModernTabStyle());
-                if (i == OnGui.CurrentTab)
-                {
-                    selX = tab.x + 8f;
-                    selW = tab.width - 16f;
-                }
-                x += w;
             }
-            // 一级页签和二级页签共用同一套“下划线滑动”语言：
-            // 首次打开直接落位；切换后用指数缓动追到新选中项。
-            if (e != null && e.type == EventType.Repaint && selW > 0f)
+        }
+
+        private void DrawMenuTree(Rect view)
+        {
+            int page = OnGui.CurrentTab, leaf = OnGui.CurrentSubTab;
+            bool reveal = page != _navPage || leaf != _navLeaf;
+            // 从顶栏布局切回来时，右边已是这一页，只有菜单需要展开。
+            bool enteringDetails = reveal && (_navPage >= 0 || !_presented);
+            if (reveal)
             {
-                if (_tabRailW <= 0f || _tabRailX < 0f)
-                {
-                    _tabRailX = selX;
-                    _tabRailW = selW;
-                }
-                else
-                {
-                    float k = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
-                    _tabRailX = Mathf.Lerp(_tabRailX, selX, k);
-                    _tabRailW = Mathf.Lerp(_tabRailW, selW, k);
-                }
-                Gui.Fill(new Rect(_tabRailX, strip.yMax - 2f, _tabRailW, 2f),
-                    Gui.Accent);
+                if (_navPage != page)
+                    foreach (var root in OnGui.Menu) CollapseMenuBranch(root);
+                OnGui.Menu[page].ExpandPath(leaf, _expanded);
+                _autoScrollSelection = true;
+                _navPage = page;
+                _navLeaf = leaf;
             }
-            Gui.Fill(new Rect(strip.x, strip.yMax - 1f, strip.width, 1f),
-                new Color(1f, 1f, 1f, 0.07f));
+            _lastSubTabs[page] = leaf;
+
+            _menuRows.Clear();
+            for (int i = 0; i < OnGui.Menu.Length; i++)
+                OnGui.Menu[i].CollectAnimated(_menuRows, MenuProgress, i);
+            _treeLabel ??= new GUIStyle(_nav) { wordWrap = true };
+            float width = view.width - 18f;
+            float total = 0f;
+            float selectedTop = -1f, selectedHeight = 0f, selectedReveal = 0f;
+            _rowHeights.Clear();
+            foreach (var row in _menuRows)
+            {
+                _treeLabel.fontSize = TreeFontSize(row.Depth, width);
+                float naturalHeight = Mathf.Max(row.Depth == 0 ? 42f : 34f,
+                    _treeLabel.CalcHeight(new GUIContent(Loc.T(row.Node.Key)),
+                        width - TreeTextInset(width, row.Depth, !row.Node.IsLeaf) - 4f) + 8f);
+                float height = naturalHeight * row.Reveal;
+                if (row.Node.IsLeaf && row.Contains(page, leaf))
+                {
+                    selectedTop = total;
+                    selectedHeight = height;
+                    selectedReveal = row.Reveal;
+                }
+                _rowHeights.Add(height);
+                total += height;
+            }
+            SyncDetailRow(enteringDetails, selectedReveal);
+            RevealSelection(selectedTop, selectedHeight, view.height);
+            _navScroll.y = Mathf.Clamp(_navScroll.y, 0f, Mathf.Max(0f, total - view.height));
+            _navScroll = Gui.ModernScrollView(view, _navScroll, new Rect(0, 0, width, total), () =>
+            {
+                DrawMenuRows(page, leaf, width);
+            });
+            float maxScroll = Mathf.Max(0f, total - view.height);
+            Gui.ScrollEdgeFade(view, 28f, _navScroll.y > 0.5f, _navScroll.y < maxScroll - 0.5f);
+        }
+
+        private void DrawMenuRows(int page, int leaf, float width)
+        {
+            float y = 0f;
+            for (int i = 0; i < _menuRows.Count; i++)
+            {
+                var row = _menuRows[i];
+                var hit = new Rect(0, y, width, _rowHeights[i]);
+                y += hit.height;
+                if (hit.height < 1f) continue;
+                bool activeRoot = row.Depth == 0 && row.Page == page;
+                bool activeLeaf = row.Depth > 0 && row.Node.IsLeaf && row.Contains(page, leaf);
+                bool activePath = row.Depth > 0 && !row.Node.IsLeaf && row.Contains(page, leaf);
+                bool hot = row.Reveal > 0.8f && hit.Contains(Event.current.mousePosition);
+                float inset = TreeIndent(width, row.Depth);
+                Color marker = Accent;
+                marker.a *= row.Reveal;
+                if (activeRoot || activeLeaf || hot)
+                {
+                    float markerX = row.Depth == 0 ? (width < 120f ? 0f : inset) : inset + 3f;
+                    Gui.Fill(new Rect(markerX, hit.center.y - 8f, 2f, 16f), marker);
+                }
+                if (!row.Node.IsLeaf)
+                    DrawDisclosure(inset + (width < 120f ? 5f : 10f), hit.center.y, MenuProgress(row.Node), row.Reveal);
+                if (row.Depth == 0)
+                    DrawMenuIcon(row.Node.Key, inset + (width < 120f ? 14f : 16f), hit.center.y, TreeIconSize(width), false);
+                _treeLabel.fontSize = TreeFontSize(row.Depth, width);
+                _treeLabel.normal.textColor = activeRoot || activeLeaf || activePath || hot ? Ink : Quiet;
+                float textX = TreeTextInset(width, row.Depth, !row.Node.IsLeaf);
+                float textY = hit.y + (1f - row.Reveal) * MenuSlide;
+                Color previousColor = GUI.color;
+                GUI.color = new Color(previousColor.r, previousColor.g, previousColor.b,
+                    previousColor.a * row.Reveal);
+                GUI.Label(new Rect(textX, textY, width - textX - 4f, hit.height), Loc.T(row.Node.Key), _treeLabel);
+                GUI.color = previousColor;
+                bool previousEnabled = GUI.enabled;
+                GUI.enabled = previousEnabled && row.Reveal > 0.82f;
+                bool selected = GUI.Button(hit, GUIContent.none, GUIStyle.none);
+                GUI.enabled = previousEnabled;
+                if (selected) SelectMenuRow(row);
+            }
+        }
+
+        private static float TreeIndent(float width, int depth)
+            => width < 120f ? Mathf.Min(4f + depth * 6f, 16f)
+                : Mathf.Min(4f + Mathf.Min(depth, 1) * 12f + Mathf.Max(0, depth - 1) * 8f, width * 0.28f);
+
+        private static int TreeFontSize(int depth, float width)
+        {
+            if (width < 120f)
+            {
+                if (depth == 0) return 11;
+                return depth == 1 ? 11 : 10;
+            }
+            if (depth == 0) return 18;
+            return depth == 1 ? 15 : 13;
+        }
+
+        private static float MenuIconSize(float width) => width < 130f ? 16f : 22f;
+
+        private static float TreeIconSize(float width) => width < 120f ? 12f : MenuIconSize(width);
+
+        private static float TreeTextInset(float width, int depth, bool disclosure)
+        {
+            float indent = TreeIndent(width, depth);
+            if (depth == 0) return indent + (width < 120f ? TreeIconSize(width) + 14f : MenuIconSize(width) + 20f);
+            if (width < 120f) return indent + (disclosure ? 12f : 8f);
+            return indent + (disclosure ? 20f : 12f);
+        }
+
+        private void DrawMenuIcon(string key, float x, float centerY, float size, bool selected)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (!_menuIcons.TryGetValue(key, out var icon))
+            {
+                try
+                {
+                    using var stream = typeof(ModernSettingsWindow).Assembly.GetManifestResourceStream("SpectreReplay.MenuIcons." + key + ".png");
+                    if (stream == null) throw new System.IO.FileNotFoundException(key);
+                    using var reader = new System.IO.BinaryReader(stream);
+                    icon = new Texture2D(2, 2, TextureFormat.RGBA32, true)
+                    {
+                        name = key, hideFlags = HideFlags.HideAndDontSave,
+                        wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear
+                    };
+                    if (!ImageConversion.LoadImage(icon, reader.ReadBytes(checked((int)stream.Length)), true))
+                        throw new System.IO.InvalidDataException(key);
+                }
+                catch (Exception ex)
+                {
+                    if (icon != null) Destroy(icon);
+                    icon = null;
+                    Debug.LogWarning("[SpectreReplay] Menu icon " + key + ": " + ex.Message);
+                }
+                _menuIcons[key] = icon;
+            }
+            if (icon == null) return;
+            Color previous = GUI.color;
+            try
+            {
+                GUI.color = previous * (selected ? Accent : Quiet);
+                GUI.DrawTexture(Gui.Snap(new Rect(x, centerY - size / 2f, size, size)), icon, ScaleMode.ScaleToFit);
+            }
+            finally { GUI.color = previous; }
+        }
+
+        private static void DrawDisclosure(float x, float y, float progress, float reveal)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var color = Quiet;
+            color.a *= reveal;
+            float angle = Mathf.SmoothStep(0f, Mathf.PI * 0.5f, progress);
+            var forward = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            var wing = new Vector2(-forward.y, forward.x) * 4f;
+            var pivot = new Vector2(x, y);
+            Vector2 tip = pivot + forward * 2f;
+            Vector2 back = pivot - forward * 2f;
+            DrawMenuSegment(back - wing, tip, color);
+            DrawMenuSegment(tip, back + wing, color);
+        }
+
+        private static void DrawMenuSegment(Vector2 start, Vector2 end, Color color)
+        {
+            Vector2 direction = end - start;
+            var matrix = GUI.matrix;
+            try
+            {
+                GUIUtility.RotateAroundPivot(Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg, start);
+                Gui.Fill(new Rect(start.x - 0.5f, start.y - 0.75f, direction.magnitude + 1f, 1.5f), color);
+            }
+            finally { GUI.matrix = matrix; }
+        }
+
+        private void SelectMenuRow(SettingsMenuNode.Row row)
+        {
+            if (!row.Node.IsLeaf && _expanded.Contains(row.Node))
+            {
+                CollapseMenuBranch(row.Node);
+                if (row.Contains(OnGui.CurrentTab, OnGui.CurrentSubTab)) _followDetailRow = false;
+                return;
+            }
+
+            int previousPage = OnGui.CurrentTab, previousLeaf = OnGui.CurrentSubTab;
+            int selectedLeaf = row.FirstLeaf;
+            if (row.Contains(previousPage, previousLeaf)) selectedLeaf = previousLeaf;
+            else if (_lastSubTabs.TryGetValue(row.Page, out int rememberedLeaf)
+                && row.Contains(row.Page, rememberedLeaf)) selectedLeaf = rememberedLeaf;
+            OnGui.CurrentTab = row.Page;
+            OnGui.SetSubTab(selectedLeaf);
+            _lastSubTabs[row.Page] = selectedLeaf;
+            if (!row.Node.IsLeaf)
+            {
+                row.Node.ExpandPath(selectedLeaf - row.FirstLeaf, _expanded);
+                _autoScrollSelection = true;
+            }
+            if (previousPage != OnGui.CurrentTab || previousLeaf != OnGui.CurrentSubTab) ResetPage();
+        }
+
+        private float MenuProgress(SettingsMenuNode node)
+            => _expandProgress.TryGetValue(node, out float phase) ? phase : 0f;
+
+        private void AdvanceNavigation()
+        {
+            // 开窗抓帧的限步不适用于切页：慢帧也应追上经过的时间。
+            float elapsed = Time.unscaledDeltaTime;
+            float step = elapsed / MenuDuration;
+            foreach (var root in OnGui.Menu) AdvanceMenu(root, step);
+            AdvanceDetails(elapsed);
+        }
+
+        private void RevealSelection(float top, float height, float viewportHeight)
+        {
+            if (!_autoScrollSelection) return;
+            if (top >= 0f)
+            {
+                if (top < _navScroll.y) _navScroll.y = top;
+                else if (top + height > _navScroll.y + viewportHeight)
+                    _navScroll.y = top + height - viewportHeight;
+            }
+            // 最后一帧的高度也要参与滚动，长帧可能一次走完整段展开动画。
+            if (!OnMenuAnimationActive()) _autoScrollSelection = false;
+        }
+
+        private void AdvanceMenu(SettingsMenuNode node, float step)
+        {
+            if (node.IsLeaf) return;
+            float target = _expanded.Contains(node) ? 1f : 0f;
+            // 中途反向只改变下一帧的推进方向，当前帧的布局和透明度保持不动。
+            _expandProgress[node] = Mathf.MoveTowards(MenuProgress(node), target, step);
+            foreach (var child in node.Children) AdvanceMenu(child, step);
+        }
+
+        private bool OnMenuAnimationActive()
+        {
+            foreach (var root in OnGui.Menu)
+                if (OnMenuAnimationActive(root)) return true;
+            return false;
+        }
+
+        private bool OnMenuAnimationActive(SettingsMenuNode node)
+        {
+            if (node.IsLeaf) return false;
+            float target = _expanded.Contains(node) ? 1f : 0f;
+            if (MenuProgress(node) != target) return true;
+            foreach (var child in node.Children)
+                if (OnMenuAnimationActive(child)) return true;
+            return false;
+        }
+
+        private void CollapseMenuBranch(SettingsMenuNode node)
+        {
+            _expanded.Remove(node);
+            foreach (var child in node.Children) CollapseMenuBranch(child);
+        }
+
+        // 展开新路径时直接采样选中叶子的可见度，包含错峰延迟和所有祖先的展开进度。
+        // 中途收起同一分组时保留最后的可见度，从那里完成正文入场。
+        private void SyncDetailRow(bool enteringDetails, float rowReveal)
+        {
+            if (enteringDetails) _followDetailRow = rowReveal < 1f;
+            if (!_followDetailRow) return;
+            _detailFrom = rowReveal;
+            _followDetailRow = rowReveal < 1f;
+            _pageT = _followDetailRow ? 0f : 1f;
+        }
+
+        private void AdvanceDetails(float delta)
+        {
+            if (!_followDetailRow)
+                _pageT = Mathf.MoveTowards(_pageT, 1f, delta / 0.14f);
+        }
+
+        private void ResetPage()
+        {
+            _bodyScroll = Vector2.zero;
+            _followDetailRow = false;
+            _detailFrom = _pageT = 0f;
         }
 
         private void DrawBody(Rect area)
         {
-            // 二级页签条画在窗口层、不参与任何滑动/淡入动画（切子页时它
-            // 固定不动，只有下面的内容滑入）。条本身仍占一行高度，内容区
-            // 从它下面开始。
-            float subTop = HeaderH + TabH + 4f;
-            int failures = OnGui.PatchFailuresPublic;
-            float subHeight = Gui.SegmentTabsH + (failures > 0 ? 32f : 0f);
-            DrawSubTabs(new Rect(18f, subTop, area.width - 36f, subHeight), failures);
+            float top = DrawSubTabs(area);
+            const float footer = 52f;
+            Rect body = new Rect(area.x, top, area.width, area.yMax - top - footer - Gap);
+            Gui.Fill(body, Panel);
 
-            float top = subTop + subHeight + 8f;
-            float bottom = area.height - FooterH;
-            float pageEase = EaseOut(_pageT);
-            float subEase = EaseOut(_subPageT);
-            // 二级页滑入幅度比一级小一档（10px vs 6px）：内容变化更小，
-            // 幅度太大反而显得"整页都重画了一遍"。
-            Rect body = new Rect(
-                18f + (1f - pageEase) * 10f + (1f - subEase) * 6f, top,
-                area.width - 36f, bottom - top - 8f);
-            // 正文页自己铺一层圆角深色底，避免内容卡片以外的区域直接透出
-            // 外层红色模糊画面；alpha 随开合/切页动画淡入淡出。
-            if (Event.current.type == EventType.Repaint)
-            {
-                Color oldBodyColor = GUI.color;
-                GUI.color = new Color(1f, 1f, 1f,
-                    BodyBgAlpha * EaseOut(_show) * pageEase * subEase) * Gui.Tint;
-                GUI.Box(Gui.Snap(body), GUIContent.none, BodyBgStyle());
-                GUI.color = oldBodyColor;
-            }
-            GUI.BeginGroup(body);
+            float previousOpacity = Gui.WindowOpacity;
+            Color previousColor = GUI.color;
+            bool previousEnabled = GUI.enabled;
             try
             {
-                float oldA = GUI.color.a;
-                GUI.color = new Color(1f, 1f, 1f, oldA * pageEase * subEase);
-                GUILayout.BeginArea(new Rect(0f, 0f, body.width, body.height));
-                GUILayout.BeginHorizontal();
-                GUILayout.Space(8f);
-                GUILayout.BeginVertical(GUILayout.Width(body.width - 34f));
-                GUILayout.Space(10f);
-                _bodyScroll = Gui.ModernScrollView(_bodyScroll,
-                    () => OnGui.DrawPanel(false, fixedSubTabs: true));
-                GUILayout.Space(12f);
-                GUILayout.EndVertical();
-                GUILayout.EndHorizontal();
-                GUILayout.EndArea();
-                GUI.color = new Color(1f, 1f, 1f, oldA);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[SpectreReplay] 独立设置页绘制失败：" + ex.Message);
-            }
-            finally
-            {
-                GUI.EndGroup();
-            }
-        }
-
-        /// <summary>二级页签条：窗口层画，固定不动。交互复用 Gui.SegmentTabs。</summary>
-        private void DrawSubTabs(Rect area, int failures)
-        {
-            GUILayout.BeginArea(area);
-            try
-            {
-                DrawPatchWarningIfAny(failures);
-                int sub = Gui.SegmentTabs(
-                    OnGui.SubTabLabelsFor(OnGui.CurrentTab), OnGui.CurrentSubTab, "subtab");
-                // 点击帧：SegmentTabs 返回的 sub 与当前不同时，把二级动画拉回
-                // 0 并换页。**只在变化时调**——之前每帧都 SetSubTab(sub)，
-                // 与 OnGUI 里 _subPageT 的推进互相踩：点击帧内容开始收起，
-                // 但下一帧 SegmentTabs 的 current 又是旧高亮，视觉上
-                // "页签跳、内容抖"。
-                if (sub != OnGui.CurrentSubTab)
+                float offset = (1f - _pageT) * 6f;
+                if (AppearanceSettings.SidebarGroups)
                 {
-                    OnGui.SetSubTab(sub);
-                    _subPageT = 0f;
-                    _lastSub = sub;
-                    _bodyScroll = Vector2.zero;
+                    float reveal = DetailReveal;
+                    offset = (1f - reveal) * MenuSlide;
+                    Gui.WindowOpacity *= reveal;
+                    GUI.color = Gui.Tint;
+                    if (reveal <= 0f)
+                    {
+                        GUI.enabled = false;
+                        var e = Event.current;
+                        if (e.isMouse && area.Contains(e.mousePosition)) e.Use();
+                    }
+                    var heading = new Rect(area.x, top - Gap - SubRow + offset, area.width, SubRow);
+                    GUI.Label(heading, OnGui.CurrentSubTabLabel, _selected);
+                }
+
+                DrawPageContents(body, offset);
+                var bar = new Rect(area.x, area.yMax - footer, area.width, footer);
+                if (OnGui.CurrentTab == 2) Pages.Pages.DrawRenderFooter(bar);
+                else if (GUI.Button(bar, Loc.F("ui.modern.hint", OnGui.CurrentHotkey(Settings.WindowButton)), _caption))
+                {
+                    OnGui.CurrentTab = 0;
+                    OnGui.SetSubTab(1);
+                    ResetPage();
                 }
             }
             finally
             {
-                GUILayout.EndArea();
+                GUI.enabled = previousEnabled;
+                GUI.color = previousColor;
+                Gui.WindowOpacity = previousOpacity;
             }
         }
 
-        private void DrawPatchWarningIfAny(int failures)
+        private void DrawPageContents(Rect body, float offset)
         {
-            // PatchWarning 是稀有的（补丁挂载失败才出现），为了不把 OnGui 的
-            // 私有方法一个个翻成 internal，这里用同样式的本地副本。
-            // 正常情况下（PatchFailures=0）它什么都不画，不占布局。
-            if (failures <= 0) return;
-            GUILayout.Space(4f);
-            Rect r = GUILayoutUtility.GetRect(1f, 24f, GUILayout.ExpandWidth(true));
-            Gui.Fill(r, new Color(Gui.BadCol.r, Gui.BadCol.g, Gui.BadCol.b, 0.18f));
-            Gui.Frame(r, new Color(Gui.BadCol.r, Gui.BadCol.g, Gui.BadCol.b, 0.6f));
-            Gui.Text(new Rect(r.x + 10f, r.y, r.width - 16f, r.height),
-                Loc.T("ui.patchfailed") + "  (" + failures + ")",
-                Gui.BadCol, Gui.BoldStyle);
-            GUILayout.Space(4f);
-        }
-
-        private void DrawFooter(Rect area)
-        {
-            Rect r = new Rect(0f, area.height - FooterH, area.width, FooterH);
-            Gui.Fill(new Rect(r.x, r.y, r.width, 1f),
-                new Color(1f, 1f, 1f, 0.08f));
-            GUI.Label(new Rect(r.x + 18f, r.y + 10f, 280f, 22f),
-                "SpectreReplay " + (Main.mod != null ? Main.mod.Info.Version.ToString() : "?"),
-                ModernFooterStyle());
-            // 热键提示做成可点：点它直接跳到"录制 → 快捷键"二级页（改绑处）。
-            // 之前只是文案，玩家找不到"在哪改热键"，现在一条路径直达。
-            string hint = Loc.F("ui.modern.hint", OnGui.CurrentHotkey(Settings.WindowButton));
-            Rect hintRect = new Rect(r.xMax - 420f, r.y + 10f, 400f, 22f);
-            GUI.Label(hintRect, hint, ModernFooterStyle());
-            if (GUI.Button(hintRect, GUIContent.none, GUIStyle.none)
-                && Event.current.type == EventType.Used)
+            Gui.SettingsBodyHeight = body.height - Gap * 2;
+            GUILayout.BeginArea(new Rect(body.x + Gap, body.y + Gap + offset,
+                body.width - Gap * 2, body.height - Gap * 2));
+            try
             {
-                OnGui.CurrentTab = 0;
-                OnGui.SetSubTab(1);
-                _pageT = 0f;
-                _subPageT = 0f;
-                _lastTab = 0;
-                _lastSub = OnGui.CurrentSubTab;
-                _bodyScroll = Vector2.zero;
+                if (OnGui.CurrentTab == 1 && OnGui.CurrentSubTab == 1)
+                    DrawSettingsPage();
+                else
+                    _bodyScroll = Gui.ModernScrollView(_bodyScroll, DrawSettingsPage);
             }
+            finally { Gui.SettingsBodyHeight = 0f; GUILayout.EndArea(); }
+
+            static void DrawSettingsPage() => OnGui.DrawPanel(false, fixedSubTabs: true);
         }
 
-        private GUIStyle _titleStyle;
-        private GUIStyle _subtitleStyle;
-        private GUIStyle _tabStyle;
-        private GUIStyle _tabOnStyle;
-        private GUIStyle _tabHoverStyle;
-        private GUIStyle _closeStyle;
-        private GUIStyle _footerStyle;
-        private GUIStyle _markStyle;
-        private GUIStyle _markTextStyle;
-
-        private GUIStyle ModernTitleStyle()
-            => _titleStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                fontStyle = FontStyle.Bold,
-                fontSize = 18,
-                alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = new Color(0.95f, 0.96f, 0.98f, 1f) },
-            };
-
-        private GUIStyle ModernSubtitleStyle()
-            => _subtitleStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 12,
-                alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = new Color(0.62f, 0.65f, 0.72f, 1f) },
-            };
-
-        private GUIStyle BrandMarkStyle()
+        private static void SetSubTabTextColor(GUIStyle style, Color color)
         {
-            if (_markStyle != null) return _markStyle;
-            _markStyle = new GUIStyle
-            {
-                padding = new RectOffset(0, 0, 0, 0),
-                margin = new RectOffset(0, 0, 0, 0),
-                border = new RectOffset(6, 6, 6, 6),
-            };
-            var tex = RoundedTex.Get(24, 24, 6,
-                new Color(0.16f, 0.18f, 0.22f, 0.96f));
-            _markStyle.normal.background = tex;
-            _markStyle.hover.background = tex;
-            _markStyle.active.background = tex;
-            _markStyle.focused.background = tex;
-            _markStyle.onNormal.background = tex;
-            _markStyle.onHover.background = tex;
-            _markStyle.onActive.background = tex;
-            _markStyle.onFocused.background = tex;
-            return _markStyle;
+            style.normal.textColor = style.hover.textColor = style.active.textColor = style.focused.textColor = color;
         }
 
-        private GUIStyle ModernMarkStyle()
-            => _markTextStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 11,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter,
-                clipping = TextClipping.Clip,
-                richText = false,
-                normal = { textColor = new Color(0.95f, 0.96f, 0.98f, 1f) },
-            };
-
-        private GUIStyle ModernTabStyle()
-            => _tabStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 14,
-                alignment = TextAnchor.MiddleCenter,
-                richText = false,
-                normal = { textColor = new Color(0.62f, 0.65f, 0.72f, 1f) },
-                hover = { textColor = new Color(0.62f, 0.65f, 0.72f, 1f) },
-            };
-
-        private GUIStyle ModernTabOnStyle()
-            => _tabOnStyle ??= new GUIStyle(ModernTabStyle())
-            {
-                fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.95f, 0.96f, 0.98f, 1f) },
-                hover = { textColor = new Color(0.95f, 0.96f, 0.98f, 1f) },
-            };
-
-        private GUIStyle ModernTabHoverStyle()
-            => _tabHoverStyle ??= new GUIStyle(ModernTabStyle())
-            {
-                // 与二级页签（Gui.SegmentTabs 的 hover=_modernTabOn）同一套
-                // 反馈：悬停即加粗提亮，而不是只变色。只变色的反馈在深色
-                // 底上太弱，玩家分不清"能点"和"只是经过"。
-                fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.92f, 0.94f, 0.97f, 1f) },
-                hover = { textColor = new Color(0.92f, 0.94f, 0.97f, 1f) },
-            };
-
-        private GUIStyle ModernCloseStyle()
-            => _closeStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 21,
-                alignment = TextAnchor.MiddleCenter,
-                richText = false,
-                normal = { textColor = new Color(0.62f, 0.65f, 0.72f, 1f) },
-                hover = { textColor = new Color(0.62f, 0.65f, 0.72f, 1f) },
-            };
-
-        private GUIStyle ModernFooterStyle()
-            => _footerStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 11,
-                alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = new Color(0.55f, 0.58f, 0.64f, 1f) },
-            };
-
-        private static float EaseOut(float t)
+        // 始终按粗体实宽排版，悬停时不会挤动相邻页签或触发换行。
+        private float DrawSubTabs(Rect area)
         {
-            t = 1f - Mathf.Clamp01(t);
-            return 1f - t * t * t;
+            int failures = OnGui.PatchFailuresPublic;
+            float y = area.y;
+            if (failures > 0)
+            {
+                Gui.Text(new Rect(area.x, y, area.width, 32f), Loc.T("ui.patchfailed") + "  (" + failures + ")", Gui.BadCol, Gui.BoldStyle);
+                y += 32f;
+            }
+            // 树形模式只留标题的位置，标题与右侧正文一起绘制。
+            if (AppearanceSettings.SidebarGroups) return y + SubRow + Gap;
+            float x = area.x;
+            var labels = OnGui.SubTabLabelsFor(OnGui.CurrentTab);
+            for (int i = 0; i < labels.Length; i++)
+            {
+                float w = Mathf.Min(area.width, _subtabHover.CalcSize(new GUIContent(labels[i])).x + 24f);
+                if (x > area.x && x + w > area.xMax) { x = area.x; y += SubRow; }
+                var tab = new Rect(x, y, w, SubRow);
+                bool selected = i == OnGui.CurrentSubTab;
+                var textStyle = GUI.enabled && Gui.Hover(tab) ? _subtabHover : _subtab;
+                if (GUI.Button(tab, labels[i], textStyle) && !selected)
+                {
+                    OnGui.SetSubTab(i);
+                    ResetPage();
+                }
+                if (selected) Gui.Fill(new Rect(x + Gap, tab.yMax - 3f, w - 2f * Gap, 2f), Accent);
+                x += w;
+            }
+            return y + SubRow + Gap;
         }
 
-        /// <summary>
-        /// 打开时抓一帧屏幕，连续降采样后模糊，裁剪成窗口大小的玻璃底。
-        /// 不是每帧画正弦带，也不是用假噪声冒充 shader。
-        /// </summary>
-        private System.Collections.IEnumerator CaptureGlass(bool initial)
+        private IEnumerator CaptureGlass()
         {
             yield return new WaitForEndOfFrame();
-            RenderTexture full = null;
+            RenderTexture full = null, reduced = null, scratch = null;
+            var previous = RenderTexture.active;
             try
             {
-                // **必须抓"已经合成完的当前屏幕"，不能把游戏相机重新渲染一遍。**
-                // 重渲染只画出相机的原始输出：后处理、UI 覆盖、以及
-                // backgroundFlash 这类"按当前状态叠上去"的效果全都丢失，
-                // 玻璃后面就成了画面里根本不存在的死背景（用户说的
-                // "用的是游戏的 background，不是当前实时颜色"）。
-                // 只用这一条：CaptureScreenshotIntoRenderTexture。
-                full = RenderTexture.GetTemporary(Screen.width, Screen.height, 0,
-                    RenderTextureFormat.ARGB32);
+                if (!_open || _instance != this) yield break;
+                full = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                 ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
-                // **这里只做"整屏模糊"，不做裁剪。**
-                // 裁剪留到绘制时按当前窗口位置做 GPU 采样：窗口移动/缩放只需要
-                // 换一组 UV，不必重抓屏幕。之前每次拖动都重抓，而且为了不让
-                // 窗口被拍进去还得跳过一帧绘制——玩家看到的就是"背景闪一下"。
-                // 连续减半降采样 4 次：足够模糊，又不会把内容糊成纯色块。
-                var cur = full;
-                int cw = Screen.width, ch = Screen.height;
-                for (int i = 0; i < 4; i++)
+                // 在 GPU 上缩放和滤波，背景保持原始宽高比，不等待读回像素。
+                float scale = Mathf.Min(1f, 128f / full.height, 384f / full.width);
+                int w = Mathf.Max(1, Mathf.RoundToInt(full.width * scale));
+                int h = Mathf.Max(1, Mathf.RoundToInt(full.height * scale));
+                reduced = RenderTexture.GetTemporary(w, h, 0, full.format);
+                scratch = RenderTexture.GetTemporary(w, h, 0, full.format);
+                full.filterMode = reduced.filterMode = scratch.filterMode = FilterMode.Bilinear;
+                full.wrapMode = reduced.wrapMode = scratch.wrapMode = TextureWrapMode.Clamp;
+                bool flip = SystemInfo.graphicsUVStartsAtTop;
+                Graphics.Blit(full, reduced, new Vector2(1f, flip ? -1f : 1f), new Vector2(0f, flip ? 1f : 0f));
+                // 半纹素的双线性采样在横纵各平均两个邻点。正反各一次抵消位移，
+                // 四对就是原来的九点二项式核 [1,8,28,56,70,56,28,8,1]/256。
+                var halfTexel = new Vector2(0.5f / w, 0.5f / h);
+                for (int pair = 0; pair < 4; pair++)
                 {
-                    cw = Mathf.Max(2, cw / 2); ch = Mathf.Max(2, ch / 2);
-                    var nx = RenderTexture.GetTemporary(cw, ch, 0, RenderTextureFormat.ARGB32);
-                    nx.filterMode = FilterMode.Bilinear;
-                    Graphics.Blit(cur, nx);
-                    if (cur != full) RenderTexture.ReleaseTemporary(cur);
-                    cur = nx;
+                    Graphics.Blit(reduced, scratch, Vector2.one, halfTexel);
+                    Graphics.Blit(scratch, reduced, Vector2.one, -halfTexel);
                 }
-                // 直接把模糊后的整屏留作玻璃源（temporary 转正）。
-                var keep = new RenderTexture(cw, ch, 0, RenderTextureFormat.ARGB32)
-                {
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp,
-                    hideFlags = HideFlags.HideAndDontSave,
-                };
-                Graphics.Blit(cur, keep);
-                if (cur != full) RenderTexture.ReleaseTemporary(cur);
-
-                var oldFull = _glassFull;
-                _glassFull = keep;
-                _glassState = 3;
-                ReleaseRenderTexture(ref oldFull);
+                _glass = reduced;
+                reduced = null; // 该纹理由窗口持有，退场结束或销毁时归还。
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("[SpectreReplay] 独立设置玻璃背景失败：" + ex.Message);
-                _glassState = initial ? 0 : 3;
+                ReleaseGlass();
+                Debug.LogWarning("[SpectreReplay] Settings backdrop: " + ex.Message);
             }
             finally
             {
+                RenderTexture.active = previous;
+                if (scratch != null) RenderTexture.ReleaseTemporary(scratch);
+                if (reduced != null) RenderTexture.ReleaseTemporary(reduced);
                 if (full != null) RenderTexture.ReleaseTemporary(full);
+                // 截图的等待不计入淡入。下一帧直接推进动画，无需再画一次透明窗口。
+                if (_open) _lastFadeTime = Time.realtimeSinceStartupAsDouble;
+                _awaitingCapture = false;
             }
-        }
-
-        private static void ReleaseRenderTexture(ref RenderTexture texture)
-        {
-            if (texture == null) return;
-            texture.Release();
-            UnityEngine.Object.Destroy(texture);
-            texture = null;
         }
 
         private void ReleaseGlass()
         {
-            ReleaseRenderTexture(ref _glassFull);
-            ReleaseRenderTexture(ref _glass);
-            _glassCrop = default;
+            if (_glass == null) return;
+            RenderTexture.ReleaseTemporary(_glass);
+            _glass = null;
         }
     }
 }

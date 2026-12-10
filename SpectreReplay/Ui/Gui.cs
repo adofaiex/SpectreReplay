@@ -16,12 +16,19 @@ namespace SpectreReplay.Ui
         internal static readonly Color LineCol = new Color(1f, 1f, 1f, 0.07f);
         internal static readonly Color Accent = new Color(0.93f, 0.95f, 0.98f, 1f);
         internal static readonly Color TextCol = new Color(0.95f, 0.96f, 0.98f, 1f);
+        internal static Color Theme(AppearanceColor role)
+        {
+            uint v = AppearanceSettings.Get(role);
+            return new Color32((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+        }
+        internal static Color SettingsAccent => Theme(AppearanceColor.Accent);
+        internal static Color SelectionFace => Theme(AppearanceColor.Selection);
+        private static Color ControlFace => Theme(AppearanceColor.Button);
         internal static readonly Color DimCol = new Color(0.64f, 0.66f, 0.72f, 1f);
         internal static readonly Color OnAccent = new Color(0.045f, 0.050f, 0.060f, 1f);
         internal static readonly Color OkCol = new Color(0.43f, 0.82f, 0.58f, 1f);
         internal static readonly Color WarnCol = new Color(0.98f, 0.74f, 0.36f, 1f);
         internal static readonly Color BadCol = new Color(0.96f, 0.42f, 0.42f, 1f);
-        internal static readonly Color PillOff = new Color(1f, 1f, 1f, 0.13f);
         internal static readonly Color BtnOff = new Color(1f, 1f, 1f, 0.12f);
         internal static readonly Color BtnFace = new Color(0.13f, 0.14f, 0.17f, 1f);
         internal static readonly Color BtnHover = new Color(0.20f, 0.21f, 0.25f, 1f);
@@ -29,7 +36,7 @@ namespace SpectreReplay.Ui
         // 用**不透明**色而不是半透明白：贴图把颜色烘进去了，半透明会在卡片上
         // 二次混色，同一组页签在深/浅卡片上看起来不一样。
         internal static readonly Color BtnQuiet = new Color(0.095f, 0.102f, 0.120f, 1f);
-        internal static readonly Color FieldBg = new Color(0.135f, 0.145f, 0.175f, 1f);
+        internal static readonly Color FieldBg = new Color(0.21f, 0.24f, 0.27f, 1f);
         internal static readonly Color FieldBorder = new Color(1f, 1f, 1f, 0.24f);
         internal static readonly Color FieldFocus = new Color(0.84f, 0.87f, 0.91f, 1f);
         internal static readonly Color FieldSel = new Color(0.70f, 0.78f, 0.88f, 0.34f);
@@ -41,10 +48,8 @@ namespace SpectreReplay.Ui
         internal static readonly Color SliderThumb = new Color(0.93f, 0.95f, 0.98f, 1f);
 
         internal static readonly Color SliderTrackHover = new Color(0.12f, 0.13f, 0.16f, 1f);
-        internal static readonly Color SliderFillHover = new Color(1f, 1f, 1f, 1f);
         internal static readonly Color SliderThumbHover = new Color(1f, 1f, 1f, 1f);
-        internal static readonly Color PillOffHover = new Color(1f, 1f, 1f, 0.22f);
-        internal static readonly Color FieldBgHover = new Color(0.17f, 0.18f, 0.22f, 1f);
+        internal static readonly Color FieldBgHover = new Color(0.28f, 0.32f, 0.35f, 1f);
         internal static readonly Color FieldBorderHover = new Color(1f, 1f, 1f, 0.40f);
 
         // ── 悬浮说明（tooltip）调色板 ────────────────────────────
@@ -58,18 +63,21 @@ namespace SpectreReplay.Ui
         /// 仍由 Pages 原实现负责，避免出现两套状态机。
         /// </summary>
         internal static bool ModernMode;
+        internal static float SettingsBodyHeight;
+        // 仅独立窗口绘制期间有效，普通控件与覆盖 GUI.color 的自绘控件共用。
+        internal static float WindowOpacity = 1f;
 
         /// <summary>现代 IMGUI 行固定列宽（标签 128 + 控件 64）。</summary>
         internal const float ModernLabelW = 128f;
-        internal const float ModernValueW = 64f;
-        internal const float ModernSwitchW = 34f;
-        internal const float ModernSwitchH = 20f;
+        internal const float ModernValueW = 56f;
+        internal const float SwitchWidth = 40f;
+        internal const float SwitchHeight = 18f;
         internal const float ModernDropdownW = 170f;
         internal const float ModernDropdownListW = 220f;
         internal const float ModernHotkeyW = 160f;
-        internal const float ModernInputW = 210f;
         internal const float ModernRowPadX = 14f;
-        internal const float ModernRowPadY = 10f;
+        internal const float ModernRowPadY = 6f;
+        internal const float SliderUnitW = 40f;
 
         private static int _dimDepth;
         private static readonly Color DimTint = new Color(0.62f, 0.62f, 0.62f, 1f);
@@ -81,7 +89,15 @@ namespace SpectreReplay.Ui
         /// 压暗系数。自绘控件的颜色都要先乘过它——它们各自 `GUI.color = c`
         /// 是**覆盖**而不是相乘，不主动乘的话整个禁用态对它们完全无效。
         /// </summary>
-        internal static Color Tint { get { return _dimDepth > 0 ? DimTint : Color.white; } }
+        internal static Color Tint
+        {
+            get
+            {
+                Color tint = _dimDepth > 0 ? DimTint : Color.white;
+                tint.a = WindowOpacity;
+                return tint;
+            }
+        }
 
         /// <summary>
         /// 在禁用态里画一段内容：视觉压暗 + 内部控件不响应。
@@ -103,7 +119,7 @@ namespace SpectreReplay.Ui
             Color old = GUI.color;
             if (_dimDepth == 0)
             {
-                GUI.color = DimTint;
+                GUI.color = old * DimTint;
             }
             _dimDepth++;
             try
@@ -125,7 +141,7 @@ namespace SpectreReplay.Ui
 
         private static GUISkin _skin;
         private static Font _font;
-        private static GUIStyle _label, _labelC, _bold, _boldC, _h1, _h2, _small, _smallC, _note, _pad, _row, _modernRow, _modernRowHot, _btn, _btnPrimary, _btnQuiet, _btnAccent, _tipStyle;
+        private static GUIStyle _label, _labelC, _bold, _boldC, _h1, _h2, _small, _smallC, _note, _pad, _modernSection, _modernRow, _btn, _btnPrimary, _btnQuiet, _btnAccent, _tipStyle;
         private static GUIStyle _boldWrap, _smallWrap;
         private static GUIStyle _modernTitle, _modernDesc, _modernSubtitle, _modernTab, _modernTabOn, _modernSeg, _modernSegOn;
         private static readonly Dictionary<string, float> _switchAnim = new Dictionary<string, float>();
@@ -133,13 +149,14 @@ namespace SpectreReplay.Ui
 
         // 内层滚动区专用的滚动条样式：竖向 / 横向各一套轨道与滑块，
         // 加共用的零尺寸端点按钮。
-        // 只在本文件的 ScrollArea 里临时挂到 GUI.skin 上，出区立刻还原。
         private static GUIStyle _bar, _barThumb, _barH, _barHThumb, _barBtn;
+        private static GUISkin _scrollSkin;
 
         private static void Ensure()
         {
             if (_label != null && _skin == GUI.skin && _font == GUI.skin.font)
             {
+                if (_paletteRevision != AppearanceSettings.Revision) ApplyAppearance();
                 return;
             }
             _skin = GUI.skin;
@@ -186,17 +203,14 @@ namespace SpectreReplay.Ui
                 new Color(0.055f, 0.058f, 0.070f, 1f),          // 0x0E0F12 底边
                 new Color(1f, 1f, 1f, 0.06f),                   // 顶边内侧高光
                 12, 6, 0.65f, 3);
-            _row = new GUIStyle { padding = new RectOffset((int)ModernRowPadX, (int)ModernRowPadX, (int)ModernRowPadY, (int)ModernRowPadY), margin = new RectOffset(0, 0, 0, 0) };
-            _modernRow = MakeButton(GUIStyle.none, Color.clear, Color.clear, Color.clear, false);
-            _modernRow.border = new RectOffset(10, 10, 10, 10);
-            _modernRow.normal.background = RoundedTex.Get(32, 32, 8,
-                new Color(0.075f, 0.079f, 0.092f, 0.86f));
-            _modernRow.hover.background = RoundedTex.Get(32, 32, 8,
-                new Color(0.086f, 0.090f, 0.104f, 0.90f));
-            _modernRowHot = new GUIStyle(_modernRow);
-            _modernRowHot.normal.background = _modernRow.hover.background;
-            _modernTitle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 14, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
-            _modernDesc = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
+            _modernSection = new GUIStyle { padding = new RectOffset(4, 4, 0, 4) };
+            _modernRow = new GUIStyle
+            {
+                border = new RectOffset(4, 4, 4, 4),
+                padding = new RectOffset((int)ModernRowPadX, (int)ModernRowPadX, (int)ModernRowPadY, (int)ModernRowPadY),
+            };
+            _modernTitle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 17, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
+            _modernDesc = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
             _modernTitle.normal.textColor = TextCol;
             _modernDesc.normal.textColor = DimCol;
             _modernSubtitle = new GUIStyle(_modernDesc) { fontSize = 13, richText = false };
@@ -211,9 +225,9 @@ namespace SpectreReplay.Ui
             _modernSegOn = new GUIStyle(_modernSeg) { fontStyle = FontStyle.Bold };
             _modernSegOn.normal.textColor = TextCol;
             _btn = MakeButton(GUI.skin.button, BtnFace, BtnHover, TextCol, false);
-            _btnPrimary = MakeButton(GUI.skin.button, Accent, Color.white, new Color(0.04f, 0.05f, 0.06f, 1f), true);
-            _btnQuiet = MakeButton(GUI.skin.button, BtnQuiet, BtnHover, DimCol, false);
-            _btnAccent = MakeButton(GUI.skin.button, Accent, Color.white, new Color(0.04f, 0.05f, 0.06f, 1f), true);
+            _btnPrimary = MakeButton(GUI.skin.button, Accent, Color.white, OnAccent, true);
+            _btnQuiet = MakeButton(GUI.skin.button, BtnQuiet, BtnHover, TextCol, false);
+            _btnAccent = MakeButton(GUI.skin.button, BtnFace, BtnHover, TextCol, true);
             // 说明框正文。**必须 wordWrap**（长句不折行会一路画出框外），
             // 且字号与正文一致——说明文字比正文小一档时，在 1080p 下
             // 中文字形会糊成一团。
@@ -225,6 +239,48 @@ namespace SpectreReplay.Ui
                 fontSize = GUI.skin.label.fontSize,
             };
             BuildScrollbar();
+            ApplyAppearance();
+        }
+
+        // A live color drag updates the same textures instead of caching a native texture per RGB value.
+        private static readonly Texture2D[] PaletteFaces = new Texture2D[14];
+        private static readonly Color32[] FaceColors = new Color32[14];
+        private static int _paletteRevision = -1;
+
+        private static Texture2D PaletteFace(int index, Color32 color)
+        {
+            if (PaletteFaces[index] == null || !FaceColors[index].Equals(color))
+            {
+                PaletteFaces[index] = RoundedTex.Build(16, 16, 3, color, true, true, true, true, PaletteFaces[index]);
+                FaceColors[index] = color;
+            }
+            return PaletteFaces[index];
+        }
+
+        private static void TintButton(GUIStyle style, int slot, Color face, Color ink)
+        {
+            style.normal.background = PaletteFace(slot, face);
+            style.hover.background = PaletteFace(slot + 1, Lighten(face, 0.12f));
+            style.active.background = PaletteFace(slot + 2, Darken(face, 0.12f));
+            style.focused.background = style.onNormal.background = style.hover.background;
+            style.normal.textColor = style.hover.textColor = style.active.textColor = style.focused.textColor = style.onNormal.textColor = ink;
+        }
+
+        private static void ApplyAppearance()
+        {
+            Color ink = Theme(AppearanceColor.Text), note = Theme(AppearanceColor.Description);
+            Color row = Theme(AppearanceColor.Row);
+            _modernRow.normal.background = PaletteFace(0, row);
+            _modernRow.hover.background = PaletteFace(1, Lighten(row, 0.08f));
+            _modernTitle.normal.textColor = _label.normal.textColor = ink;
+            _modernDesc.normal.textColor = _modernSubtitle.normal.textColor = note;
+            TintButton(_btn, 2, ControlFace, ink);
+            TintButton(_btnQuiet, 5, Darken(ControlFace, 0.04f), ink);
+            TintButton(_btnPrimary, 8, SettingsAccent, SettingsAccent.grayscale > 0.55f ? OnAccent : Color.white);
+            TintButton(_btnAccent, 11, SelectionFace, ink);
+            _barThumb.active.background = RoundedTex.Get(16, 16, 3, SettingsAccent);
+            _barHThumb.active.background = _barThumb.active.background;
+            _paletteRevision = AppearanceSettings.Revision;
         }
 
         /// <summary>
@@ -246,6 +302,7 @@ namespace SpectreReplay.Ui
         /// </summary>
         private static void BuildScrollbar()
         {
+            ReleaseScrollSkin();
             const int BarW = 6;       // 细轨道占 6px，留一点余量给高 DPI。
             const int Pad = 1;
             const int Radius = 3;
@@ -273,9 +330,9 @@ namespace SpectreReplay.Ui
             _barThumb.normal.background =
                 RoundedTex.Get(Tex, Tex, Radius, new Color(0.48f, 0.50f, 0.56f, 0.95f));
             _barThumb.hover.background =
-                RoundedTex.Get(Tex, Tex, Radius, new Color(0.78f, 0.80f, 0.85f, 1f));
+                RoundedTex.Get(Tex, Tex, Radius, new Color32(154, 166, 181, 240));
             _barThumb.active.background =
-                RoundedTex.Get(Tex, Tex, Radius, Accent);
+                RoundedTex.Get(Tex, Tex, Radius, SettingsAccent);
 
             // 零尺寸的空样式：原生箭头按钮在这里既不占位也不画底。
             _barBtn = new GUIStyle(GUIStyle.none) { fixedWidth = 0f, fixedHeight = 0f };
@@ -304,35 +361,92 @@ namespace SpectreReplay.Ui
             _barHThumb.active.background = _barThumb.active.background;
         }
 
+        internal static void ReleaseScrollSkin()
+        {
+            if (_scrollSkin != null) UnityEngine.Object.Destroy(_scrollSkin);
+            _scrollSkin = null;
+        }
+
+        // Unity 的滚动条 setter 每次都会重建整张皮肤的样式表。只配置私有副本一次；
+        // BeginScrollView 取完轨道、滑块和箭头后，列表内容继续用宿主的皮肤。
+        private static ScrollSkinScope UseScrollSkin()
+        {
+            Ensure();
+            if (_scrollSkin == null)
+            {
+                var skin = UnityEngine.Object.Instantiate(_skin);
+                try
+                {
+                    skin.hideFlags = HideFlags.HideAndDontSave;
+                    skin.verticalScrollbar = _bar;
+                    skin.verticalScrollbarThumb = _barThumb;
+                    skin.verticalScrollbarUpButton = _barBtn;
+                    skin.verticalScrollbarDownButton = _barBtn;
+                    skin.horizontalScrollbar = _barH;
+                    skin.horizontalScrollbarThumb = _barHThumb;
+                    skin.horizontalScrollbarLeftButton = _barBtn;
+                    skin.horizontalScrollbarRightButton = _barBtn;
+                    _scrollSkin = skin;
+                }
+                catch
+                {
+                    UnityEngine.Object.Destroy(skin);
+                    throw;
+                }
+            }
+            return new ScrollSkinScope(_scrollSkin);
+        }
+
+        private readonly struct ScrollSkinScope : IDisposable
+        {
+            private readonly GUISkin _previous;
+
+            internal ScrollSkinScope(GUISkin skin)
+            {
+                _previous = GUI.skin;
+                GUI.skin = skin;
+            }
+
+            public void Dispose() => GUI.skin = _previous;
+        }
+
         /// <summary>
         /// 独立窗口的滚动区：使用同一套 6px 圆角滚动条，并禁用原生箭头和
         /// 横向滚动条。这个 API 只换外观，滚动位置仍由 GUILayout 维护。
         /// </summary>
         internal static Vector2 ModernScrollView(Vector2 pos, Action body)
         {
-            Ensure();
-            GUIStyle bar = GUI.skin.verticalScrollbar;
-            GUIStyle thumb = GUI.skin.verticalScrollbarThumb;
-            GUIStyle up = GUI.skin.verticalScrollbarUpButton;
-            GUIStyle down = GUI.skin.verticalScrollbarDownButton;
-            GUI.skin.verticalScrollbar = _bar;
-            GUI.skin.verticalScrollbarThumb = _barThumb;
-            GUI.skin.verticalScrollbarUpButton = _barBtn;
-            GUI.skin.verticalScrollbarDownButton = _barBtn;
-            try
-            {
+            using (UseScrollSkin())
                 pos = GUILayout.BeginScrollView(pos, false, false,
                     GUIStyle.none, _bar, GUIStyle.none);
-                try { body?.Invoke(); }
-                finally { GUILayout.EndScrollView(); }
-                return pos;
-            }
-            finally
+            try { body?.Invoke(); }
+            finally { GUILayout.EndScrollView(); }
+            return pos;
+        }
+
+        internal static Vector2 ModernScrollView(Rect viewport, Vector2 pos, Rect content, Action body)
+        {
+            using (UseScrollSkin())
+                pos = GUI.BeginScrollView(viewport, pos, content, false, false, GUIStyle.none, _bar);
+            try { body?.Invoke(); }
+            finally { GUI.EndScrollView(); }
+            return pos;
+        }
+
+        internal static void ScrollEdgeFade(Rect viewport, float height, bool fadeTop, bool fadeBottom)
+        {
+            if (Event.current == null || Event.current.type != EventType.Repaint || height <= 0f
+                || (!fadeTop && !fadeBottom)) return;
+            Color shade = Theme(AppearanceColor.Backdrop);
+            float width = Mathf.Max(0f, viewport.width - 18f);
+            float edgeAlpha = Mathf.Min(0.12f, shade.a * 0.36f);
+            int steps = Mathf.CeilToInt(height);
+            for (int i = 0; i < steps; i++)
             {
-                GUI.skin.verticalScrollbar = bar;
-                GUI.skin.verticalScrollbarThumb = thumb;
-                GUI.skin.verticalScrollbarUpButton = up;
-                GUI.skin.verticalScrollbarDownButton = down;
+                float t = Mathf.Clamp01(i / height);
+                shade.a = edgeAlpha * (1f - Mathf.SmoothStep(0f, 1f, t));
+                if (fadeTop) Fill(new Rect(viewport.x, viewport.y + i, width, 1f), shade);
+                if (fadeBottom) Fill(new Rect(viewport.x, viewport.yMax - i - 1f, width, 1f), shade);
             }
         }
 
@@ -349,7 +463,7 @@ namespace SpectreReplay.Ui
         /// </summary>
         private static GUIStyle MakeButton(GUIStyle basis, Color face, Color hover, Color text, bool bold)
         {
-            const int Size = 64, Radius = 7;
+            const int Size = 32, Radius = 3;
             var st = new GUIStyle(basis)
             {
                 alignment = TextAnchor.MiddleCenter,
@@ -479,16 +593,7 @@ namespace SpectreReplay.Ui
                 GUILayout.Space(8f);
             }
 
-            // 卡片体边框/左侧色条。两个约束：
-            //   · GetLastRect() 返回最后一个**控件**的布局矩形，不是外层组的矩形，
-            //     也不含组的 padding；
-            //   · 紧跟 Begin* 之后调它会抛 "You cannot call GetLast immediately
-            //     after beginning a group"。
-            // 因此进组前取一次全宽标尺记 y，body 跑完后再取一次。
-            float top = GUILayoutUtility.GetRect(1f, 1f, GUILayout.ExpandWidth(true)).y;
-            float bottom = float.NaN;
-
-            GUILayout.BeginVertical(_pad);
+            GUILayout.BeginVertical(ModernMode ? _modernSection : _pad);
             try
             {
                 // **标题条不压暗、内容压暗。** 标题是分组的名字，玩家要能读清
@@ -496,17 +601,6 @@ namespace SpectreReplay.Ui
                 // 一整块死掉的区域，看不出层级。
                 Dim(!enabled, body);
 
-                // 必须在 EndVertical 之前：此时整个组的高度已经定下来了。
-                // 放在 End 之后读到的会是最后一个子控件。
-                bottom = GUILayoutUtility.GetRect(1f, 1f, GUILayout.ExpandWidth(true)).yMax;
-
-                if (Event.current != null && Event.current.type == EventType.Repaint
-                    && !float.IsNaN(bottom) && bottom - top > 4f)
-                {
-                    // 不再画 1px 方框：方框在深色底上会把每一组切成生硬的
-                    // “表格线”，与圆角卡底/无边框列表相反。
-                    // 卡底来自 _pad 的圆角贴图，这里只补标题与内容的缩进。
-                }
             }
             finally
             {
@@ -568,6 +662,14 @@ namespace SpectreReplay.Ui
             GUILayout.BeginVertical(_modernRow);
         }
 
+        internal static bool FitsInlineOptions(string[] options)
+        {
+            if (options.Length < 2 || options.Length > 3) return false;
+            float width = 0f;
+            foreach (string option in options) width += ButtonW(option, ButtonStyle, 44f) + 4f;
+            return width <= ModernDropdownW + 8f;
+        }
+
         internal static void EndModernRow()
         {
             GUILayout.EndVertical();
@@ -580,44 +682,27 @@ namespace SpectreReplay.Ui
                 Mathf.Round(r.width), Mathf.Round(r.height));
         }
 
-        // ── 开关贴图的超采样 ─────────────────────────────────────
-        //
-        // **为什么不能直接按 34×20 画。** 现代设置窗把整块界面包在
-        // `GUI.matrix = Scale(scale)` 里（约 1.15 倍），经典面板还会再吃一层
-        // UMM 的 ScaleGUI。34×20 的贴图被 1.15~1.5 倍非整数拉伸时，圆角与
-        // 旋钮边缘只剩一两个像素可插值，看上去就是「像素太低」——截图里
-        // 表现为轨道两端有台阶、旋钮像八边形。
-        //
-        // 做法：贴图按 4 倍尺寸生成（136×80 / 112×112），再缩回控件尺寸。
-        // RoundedTex 有缓存，固定倍数不会随窗口尺寸增长；4 倍足够覆盖
-        // 常见 DPI 缩放，同时显存占用仍是每张几十 KB 量级。
-        private const int SwitchTexScale = 4;
-
-        /// <summary>画开关本体到指定矩形；交互由调用方在同一矩形上处理。</summary>
-        internal static void SwitchAt(string key, Rect track, bool on, bool enabled)
+        /// <summary>在点击区域中央画平面开关，左右位置在单色配色下也能表达状态。</summary>
+        internal static void SwitchAt(string key, Rect hitArea, bool on)
         {
             Ensure();
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            bool hot = enabled && Hover(track);
+            bool hot = GUI.enabled && !IsDim && Hover(hitArea);
             float target = on ? 1f : 0f;
             float t;
             if (!_switchAnim.TryGetValue(key, out t)) t = target;
             t = Mathf.MoveTowards(t, target, Time.unscaledDeltaTime * 8f);
             _switchAnim[key] = t;
             float k = Mathf.SmoothStep(0f, 1f, t);
-            Color trackColor = Color.Lerp(hot ? PillOffHover : PillOff, hot ? Color.white : Accent, k);
-            Color old = GUI.color;
-            GUI.color = trackColor * Tint;
-            GUI.DrawTexture(Snap(track), RoundedTex.Get(
-                34 * SwitchTexScale, 20 * SwitchTexScale, 10 * SwitchTexScale, Color.white));
-            const float knobSize = 14f;
-            Rect knob = new Rect(Mathf.Lerp(track.x + 3f, track.xMax - knobSize - 3f, k),
-                track.y + 3f, knobSize, knobSize);
-            GUI.color = Color.Lerp(new Color(0.72f, 0.74f, 0.78f, 1f),
-                new Color(0.05f, 0.055f, 0.065f, 1f), k) * Tint;
-            GUI.DrawTexture(Snap(knob), RoundedTex.Get(
-                14 * SwitchTexScale, 14 * SwitchTexScale, 7 * SwitchTexScale, Color.white));
-            GUI.color = old;
+            Rect track = Snap(new Rect(hitArea.center.x - SwitchWidth / 2f,
+                hitArea.center.y - SwitchHeight / 2f, SwitchWidth, SwitchHeight));
+            Color face = Color.Lerp(ControlFace, SelectionFace, k);
+            Fill(track, hot ? Lighten(face, 0.12f) : face);
+
+            const float inset = 3f, thumbWidth = 14f;
+            float x = Mathf.Lerp(track.x + inset, track.xMax - inset - thumbWidth, k);
+            Rect thumb = Snap(new Rect(x, track.y + inset, thumbWidth, track.height - 2f * inset));
+            Fill(thumb, Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent, k));
         }
 
         // ── 内嵌滚动区 ────────────────────────────────────────
@@ -638,64 +723,19 @@ namespace SpectreReplay.Ui
         /// 每次重绘时弹回顶部。调用点都是静态方法，没有稳定对象可挂，所以用
         /// 字符串作身份。</para>
         ///
-        /// <para><b>滚动条是本区自己的。</b>滚动条样式挂在 <c>GUI.skin</c> 上，
-        /// 是全局的：进区前换成 <see cref="BuildScrollbar"/> 那套，出区立刻还原。
-        /// 所以 UMM 整页那条滚动条（归它自己管）不会被牵连，两处的观感也
-        /// 不必互相将就。竖向、横向两根条都换装：横向条平时不出现，但行内容
-        /// 比可视区宽时会自动滚出来，不换装就是一条默认灰条。</para>
-        ///
-        /// <para><b>为什么 alwaysShowVertical = true。</b>内容不足一屏时若把滚动条
-        /// 藏掉，内容区会突然变宽，几十行列表在「刚好放得下」与「放不下」之间
-        /// 来回抖动。恒定显示则列表宽度稳定，滚动条本身也成了「这里可以滚」的提示。</para>
+        /// <para>只有内容溢出的轴才显示滚动条，两根条都使用同一套缓存样式。</para>
         /// </summary>
-        internal static void ScrollArea(string key, float height, Action body)
+        internal static void ScrollArea(string key, GUILayoutOption height, Action body)
         {
-            Ensure();
-
-            // 先存档，出区无条件写回：中途抛异常时若没还原，后面所有页面
-            // 都会顶着这条 12px 窄轨道，属于污染全局状态。
-            GUIStyle bar = GUI.skin.verticalScrollbar;
-            GUIStyle thumb = GUI.skin.verticalScrollbarThumb;
-            GUIStyle up = GUI.skin.verticalScrollbarUpButton;
-            GUIStyle down = GUI.skin.verticalScrollbarDownButton;
-            GUIStyle barH = GUI.skin.horizontalScrollbar;
-            GUIStyle thumbH = GUI.skin.horizontalScrollbarThumb;
-            GUIStyle leftBtn = GUI.skin.horizontalScrollbarLeftButton;
-            GUIStyle rightBtn = GUI.skin.horizontalScrollbarRightButton;
-            GUI.skin.verticalScrollbar = _bar;
-            GUI.skin.verticalScrollbarThumb = _barThumb;
-            GUI.skin.verticalScrollbarUpButton = _barBtn;
-            GUI.skin.verticalScrollbarDownButton = _barBtn;
-            GUI.skin.horizontalScrollbar = _barH;
-            GUI.skin.horizontalScrollbarThumb = _barHThumb;
-            GUI.skin.horizontalScrollbarLeftButton = _barBtn;
-            GUI.skin.horizontalScrollbarRightButton = _barBtn;
-
             Vector2 pos = _scrollPos.TryGetValue(key, out Vector2 saved) ? saved : Vector2.zero;
+            using (UseScrollSkin())
+                pos = GUILayout.BeginScrollView(pos, false, false, height);
             try
             {
-                pos = GUILayout.BeginScrollView(pos, false, false, GUILayout.Height(height));
                 _scrollPos[key] = pos;
-                try
-                {
-                    body();
-                }
-                finally
-                {
-                    GUILayout.EndScrollView();
-                }
+                body();
             }
-            finally
-            {
-                GUI.skin.verticalScrollbar = bar;
-                GUI.skin.verticalScrollbarThumb = thumb;
-                GUI.skin.verticalScrollbarUpButton = up;
-                GUI.skin.verticalScrollbarDownButton = down;
-                GUI.skin.horizontalScrollbar = barH;
-                GUI.skin.horizontalScrollbarThumb = thumbH;
-                GUI.skin.horizontalScrollbarLeftButton = leftBtn;
-                GUI.skin.horizontalScrollbarRightButton = rightBtn;
-            }
+            finally { GUILayout.EndScrollView(); }
         }
 
         /// <summary>一行"标签 + 说明"，用于把关键信息摆成表格状。</summary>
@@ -746,7 +786,7 @@ namespace SpectreReplay.Ui
             bool hot = r.Contains(Event.current != null ? Event.current.mousePosition : new Vector2(-1f, -1f));
             Tip(r, tipKey);
             Color old = GUI.color;
-            if (hot) GUI.color = Accent;
+            if (hot) GUI.color = SettingsAccent * Tint;
             // active = 这一条正在展开：用粗体标出，否则展开后看不出是哪一行。
             GUIStyle st = active ? _bold : _label;
             if (GUI.Button(r, text, st))
@@ -842,7 +882,7 @@ namespace SpectreReplay.Ui
         }
 
         /// <summary>
-        /// 自绘滑条。返回新值（与 <c>GUILayout.HorizontalSlider</c> 同语义）。
+        /// 自绘圆形滑块。返回新值（与 <c>GUILayout.HorizontalSlider</c> 同语义）。
         ///
         /// **为什么不用原生 HorizontalSlider。** 它的轨道/滑块贴图来自
         /// <c>GUI.skin.horizontalSlider</c>，而 UMM 的 ScaleGUI 只改那个样式的
@@ -858,8 +898,9 @@ namespace SpectreReplay.Ui
         /// 与原生版的一个行为差异：**点击轨道会直接跳到该位置**（原生也这样），
         /// 而不是只能拖滑块——轨道的命中区比滑块大得多，玩家直觉就是点哪到哪。
         /// </summary>
-        internal static float Slider(Rect track, float value, float min, float max)
+        internal static float Slider(Rect track, float value, float min, float max, out bool sliderInput)
         {
+            sliderInput = false;
             Ensure();
             if (Event.current == null || max <= min)
             {
@@ -870,7 +911,7 @@ namespace SpectreReplay.Ui
             int id = GUIUtility.GetControlID(FocusType.Passive);
             Event e = Event.current;
             // 轨道压成细条，滑块才是视觉主角；命中区仍用整块 track
-            Rect bar = new Rect(track.x, track.y + (track.height - 6f) * 0.5f, track.width, 6f);
+            Rect bar = new Rect(track.x, track.center.y - 2f, track.width, 4f);
             float span = Mathf.Max(1f, bar.width - Thumb);
             float k = Mathf.Clamp01((value - min) / (max - min));
 
@@ -878,7 +919,7 @@ namespace SpectreReplay.Ui
             // 不能只靠"压暗"——画面上灰了但照着能拖动，玩家会以为"灰只是个
             // 错误提示"。这里连 e.Use() 都不做，让事件落空，滑块纹丝不动。
             // GetControlID 仍在上面取了：本来就没进 switch，不会抢占 hotControl。
-            if (!IsDim)
+            if (!IsDim && GUI.enabled)
             {
                 switch (e.GetTypeForControl(id))
                 {
@@ -887,6 +928,7 @@ namespace SpectreReplay.Ui
                         {
                             GUIUtility.hotControl = id;
                             k = Mathf.Clamp01((e.mousePosition.x - bar.x - Thumb * 0.5f) / span);
+                            sliderInput = true;
                             e.Use();
                         }
                         break;
@@ -894,6 +936,7 @@ namespace SpectreReplay.Ui
                         if (GUIUtility.hotControl == id)
                         {
                             k = Mathf.Clamp01((e.mousePosition.x - bar.x - Thumb * 0.5f) / span);
+                            sliderInput = true;
                             e.Use();
                         }
                         break;
@@ -909,39 +952,43 @@ namespace SpectreReplay.Ui
 
             if (e.type == EventType.Repaint)
             {
-                // hover：鼠标在轨道上、或正拖着本控件，就整体提一档。
-                // **拖动中也要保持**（hotControl == id）：拖的时候鼠标很容易
-                // 偏离 6px 高的细轨道，只认 Contains 会让高亮途中熄灭，
-                // 看起来像"拖丢了"。
-                // **禁用态不许提亮**：灰着却还跟着鼠标发亮，等于告诉玩家"它能
-                // 用"，而实际拖不动。
+                // 圆形滑块与胶囊轨道使用设置页自己的强调色，不借用 UMM 皮肤贴图。
                 bool hot = !IsDim && (Hover(track) || GUIUtility.hotControl == id);
-
-                // 先还原一次：调用方（如 RowSlider）可能刚设过 GUI.color，
-                // 留着它会把这里所有贴图整体染色。
-                Color old = GUI.color;
-                GUI.color = Tint;
-
-                // 轨道 = Well3D 凹槽底（顶部内侧阴影 + 底唇微光），与输入框
-                // 同一套"陷进去"语言。9-slice 保证圆角不被拉伸；槽高 6px 但
-                // 贴图是 22x22 的 9-slice，两端各留 11px 拉伸中段，圆角恒定。
-                // 填充条仍用纯色 Fill：它盖在凹槽上，颜色比凹槽亮一档即可，
-                // 再叠一层立体描边反而脏。
-                var well = RoundedTex.Well3D(hot ? SliderTrackHover : SliderTrack, 4);
-                GUI.DrawTexture(Snap(bar), well, ScaleMode.StretchToFill,
-                    true, 0f, Color.white, 7f, 7f);
-                float fillW = span * k;
-                if (fillW > 1f)
-                {
-                    Fill(new Rect(bar.x, bar.y, fillW, bar.height), hot ? SliderFillHover : Accent);
-                }
-                float tx = bar.x + span * k;
-                GUI.DrawTexture(new Rect(tx, track.y + (track.height - Thumb) * 0.5f, Thumb, Thumb),
-                    RoundedTex.Get(32, 32, (int)(Thumb * 0.5f), hot ? SliderThumbHover : SliderThumb));
-                GUI.color = old;
+                float center = bar.x + Thumb * 0.5f + span * k;
+                float centerY = track.center.y;
+                float railStart = bar.x + Thumb * 0.5f;
+                float railEnd = bar.xMax - Thumb * 0.5f;
+                DrawSliderCapsule(railStart, railEnd, centerY, 4f, hot ? SliderTrackHover : SliderTrack);
+                DrawSliderCapsule(railStart, center, centerY, 4f, SettingsAccent);
+                if (hot)
+                    DrawSliderCircle(center, centerY, 20f, new Color(SettingsAccent.r, SettingsAccent.g, SettingsAccent.b, 0.20f));
+                DrawSliderCircle(center, centerY, Thumb, SettingsAccent);
+                DrawSliderCircle(center, centerY, 5f, hot ? SliderThumbHover : SliderThumb);
             }
 
             return min + k * (max - min);
+        }
+
+        private static void DrawSliderCapsule(float start, float end, float centerY, float height, Color color)
+        {
+            float radius = Mathf.Min(height * 0.5f, Mathf.Max(0f, end - start) * 0.5f);
+            if (end < start) return;
+            Fill(new Rect(start + radius, centerY - radius, Mathf.Max(0f, end - start - radius * 2f), radius * 2f), color);
+            DrawSliderCircle(start + radius, centerY, radius * 2f, color);
+            DrawSliderCircle(end - radius, centerY, radius * 2f, color);
+        }
+
+        private static void DrawSliderCircle(float centerX, float centerY, float size, Color color)
+        {
+            if (size <= 0f) return;
+            Color previous = GUI.color;
+            try
+            {
+                GUI.color = color * Tint;
+                GUI.DrawTexture(Snap(new Rect(centerX - size * 0.5f, centerY - size * 0.5f, size, size)),
+                    RoundedTex.Get(16, 16, 8, Color.white), ScaleMode.StretchToFill, true);
+            }
+            finally { GUI.color = previous; }
         }
 
         // ── 按键标签组（多选） ─────────────────────────────────
@@ -1078,9 +1125,7 @@ namespace SpectreReplay.Ui
         // ── 控件 ──────────────────────────────────────────────
 
         /// <summary>
-        /// 一行开关。自绘 pill 而不是 GUILayout.Toggle：
-        /// 默认 Toggle 是一个小方框 + 一段标签，在深色卡片上既小又不显眼，
-        /// 而且它自带标签会让"标签列对齐"失效（标签要固定 190px）。
+        /// 固定标签列的开关行，与全屏设置共用绘制和配色。
         /// </summary>
         internal static void Switch(string labelKey, bool value, Action<bool> onChange)
         {
@@ -1088,42 +1133,14 @@ namespace SpectreReplay.Ui
             GUILayout.BeginHorizontal();
             GUILayout.Label(Loc.T(labelKey), _label, GUILayout.Width(LabelW));
             GUILayout.FlexibleSpace();
-            Rect track = GUILayoutUtility.GetRect(34f, 20f,
-                GUILayout.Width(34f), GUILayout.Height(20f));
-            // **禁用态：按钮点不动。** GUI.Button 自己会检查 GUI.enabled，但这里
-            // 是自绘 + GUIStyle.none，**必须自己拦**——否则灰色的 pill 照样能点开。
-            bool clicked = !IsDim && GUI.Button(track, GUIContent.none, GUIStyle.none);
+            Rect hitArea = GUILayoutUtility.GetRect(SwitchWidth + 16f, 32f,
+                GUILayout.Width(SwitchWidth + 16f), GUILayout.Height(32f));
+            bool clicked = !IsDim && GUI.Button(hitArea, GUIContent.none, GUIStyle.none);
             if (!IsDim)
             {
-                Tip(RowHit(track, LabelW), labelKey);
+                Tip(RowHit(hitArea, LabelW), labelKey);
             }
-            // hover：与按钮同一套语汇（悬停即提亮）。关闭态的 pill 底色是
-            // 半透明白，在深色卡片上本来就淡，不给反馈会让人以为点不动。
-            // 禁用态同样不提亮（理由见 Slider）。
-            bool hot = !IsDim && Hover(track);
-            Color trackColor = value ? (hot ? Color.white : Accent)
-                : (hot ? PillOffHover : PillOff);
-            if (Event.current.type == EventType.Repaint)
-            {
-                Color old = GUI.color;
-                GUI.color = trackColor * Tint;
-                GUI.DrawTexture(track, RoundedTex.Get(
-                    34 * SwitchTexScale, 20 * SwitchTexScale, 10 * SwitchTexScale, Color.white));
-                GUI.color = old;
-            }
-            float k = 14f;
-            Rect knob = new Rect(
-                value ? track.x + track.width - k - 3f : track.x + 3f,
-                track.y + 3f, k, k);
-            if (Event.current.type == EventType.Repaint)
-            {
-                Color old = GUI.color;
-                GUI.color = (value ? new Color(0.05f, 0.055f, 0.065f, 1f)
-                    : new Color(0.72f, 0.74f, 0.78f, 1f)) * Tint;
-                GUI.DrawTexture(knob, RoundedTex.Get(
-                    14 * SwitchTexScale, 14 * SwitchTexScale, 7 * SwitchTexScale, Color.white));
-                GUI.color = old;
-            }
+            SwitchAt(labelKey, hitArea, value);
             GUILayout.EndHorizontal();
             if (clicked)
             {

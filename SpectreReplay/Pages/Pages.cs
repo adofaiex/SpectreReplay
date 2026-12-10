@@ -214,7 +214,7 @@ namespace SpectreReplay.Pages
             {
                 if (Main.mod != null && !string.IsNullOrEmpty(Main.mod.Path))
                 {
-                    ConfigManager.SaveConfigs(Path.Combine(Main.mod.Path, "Configs.json"));
+                    Settings.CommitSafe();
                     Settings.check(Main.mod.Path);
                 }
                 SpectrePatchHub.Refresh();

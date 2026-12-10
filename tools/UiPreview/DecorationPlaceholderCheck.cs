@@ -45,8 +45,13 @@ internal static class DecorationPlaceholderCheck
         const string setting = "FixEditorDecorationPlaceholders";
         Microsoft.CodeAnalysis.SyntaxNode Root(string path)
             => CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir, path)).GetRoot();
-        var field = Root("State/Settings.cs").DescendantNodes().OfType<FieldDeclarationSyntax>()
+        var settings = Root("State/Settings.cs");
+        var field = settings.DescendantNodes().OfType<FieldDeclarationSyntax>()
             .Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == setting));
+        var saveCurrent = settings.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "CommitSafe");
+        var pending = settings.DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "ConfigSavePending"));
         var config = Root("State/ConfigManager.cs");
         var property = config.DescendantNodes().OfType<PropertyDeclarationSyntax>()
             .Single(p => p.Identifier.ValueText == setting);
@@ -78,6 +83,8 @@ namespace SpectreReplay
     public static class Settings
     {
         {{field}}
+        {{pending}}
+        {{saveCurrent}}
         public static bool ReplayOn, EffectRemoverOn;
         public static void check(string path) { }
     }
@@ -88,7 +95,7 @@ namespace SpectreReplay
     {
         private sealed class SetsData { {{property}} }
         public static JObject Saved = new();
-        public static void SaveConfigs(string path) => Saved = JObject.FromObject(new SetsData { {{save}} });
+        public static bool SaveConfigs(string path) { Saved = JObject.FromObject(new SetsData { {{save}} }); return true; }
         public static void Load(JObject sets) { {{load}} }
     }
 }
