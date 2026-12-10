@@ -46,29 +46,19 @@ namespace SpectreReplay.Ui
             set { _ = value; }
         }
 
-        private static readonly string[] TabKeys =
+        internal static readonly SettingsMenuNode[] Menu =
         {
-            "page.record", "page.playback", "page.render", "page.effects", "page.about",
+            new("page.record", "subtab.record.basics", "record.hotkeys", "record.keybd", "record.specialkeys", "record.keymap"),
+            new("page.playback", "playback.current", "playback.files", "playback.cloud"),
+            new("page.render", "subtab.render.start", "subtab.render.output", "render.codec", "convert.title", "render.presets.title", "render.control.title"),
+            new("page.effects", "effects.master", "effects.presets", "effects.visual", "effects.decor", "effects.track",
+                "effects.planet", "effects.audio", "effects.gameplay"),
+            new("page.about", "subtab.about.info"),
+            new("page.appearance", "appearance.layout", "appearance.palette"),
         };
-
-        /// <summary>
-        /// 一级页签内部的长页分类。键全部复用现有文案，不再造第二套标题；
-        /// 独立窗口只显示选中的组，业务页面仍然只画一遍。
-        /// </summary>
-        private static readonly string[][] SubTabKeys =
-        {
-            new[] { "subtab.record.basics", "record.hotkeys", "record.keybd", "record.specialkeys", "record.keymap" },
-            new[] { "playback.current", "playback.files", "playback.cloud" },
-            new[] { "subtab.render.start", "subtab.render.output", "render.codec", "convert.title", "render.presets.title", "render.control.title" },
-            // effects.presets 必须登记在这里：现代窗按「Section key == 页签 key」
-            // 过滤分组（IsModernSectionVisible），漏登记 = 分组整块不可见。
-            // 预设紧挨主开关——它配置的是整个去特效功能，不是某一类特效。
-            new[] { "effects.master", "effects.presets", "effects.visual", "effects.decor", "effects.track",
-                "effects.planet", "effects.audio", "effects.gameplay" },
-            new[] { "subtab.about.info" },
-        };
-
-        private static readonly int[] _subSel = new int[5];
+        private static readonly string[] TabKeys = System.Array.ConvertAll(Menu, node => node.Key);
+        private static readonly string[][] SubTabKeys = System.Array.ConvertAll(Menu, node => new List<string>(node.LeafKeys()).ToArray());
+        private static readonly int[] _subSel = new int[TabKeys.Length];
 
         /// <summary>标签页固定宽度：页名长短不一，按内容伸缩会让整排跳动。</summary>
         private const float TabW = 132f;
@@ -82,11 +72,8 @@ namespace SpectreReplay.Ui
         internal static void OnShow(ModEntry modEntry)
         {
             _visible = true;
-            _outDir.Text = Settings.RenderOutputDir ?? "";
-            _outDir.Editing = false;
-            _outDirBaseline = _outDir.Text;
-            _outDirLoaded = true;
-            Loc.RefreshLanguage();
+            if (!ModernSettingsWindow.IsOpen && !ModernSettingsWindow.IsClosing)
+                RefreshForModernWindow();
         }
 
         /// <summary>
@@ -105,13 +92,8 @@ namespace SpectreReplay.Ui
         internal static void OnHide(ModEntry modEntry)
         {
             _visible = false;
-            // 关窗口时提交文本框里还没回车的内容——窗口一关，玩家看不到任何
-            // "未保存"的提示，不提交就等于白打。顺手落一次盘，与 Save 同语义。
-            CommitText();
+            FlushConfig(onlyPending: true);
             CancelPendingInteraction();
-            // 拖动滑条时落盘被推迟了（见 Pages.Commit）。FlushConfig 统一收口，
-            // 它会强制补上，否则松手前关窗会丢掉这次修改。
-            FlushConfig();
         }
 
         /// <summary>
@@ -122,7 +104,6 @@ namespace SpectreReplay.Ui
         /// </summary>
         internal static void OnSave(ModEntry modEntry)
         {
-            CommitText();
             FlushConfig();
         }
 
@@ -133,7 +114,7 @@ namespace SpectreReplay.Ui
         /// 有待办时先跑 Pages 的完整提交：它除了写盘还会 Settings.check 重新解析
         /// 键表并把热键绑回 SpectreState——只写盘的话，改完热键立刻退游戏，
         /// 本次会话里那个键就是没绑上（下次启动才生效）。</summary>
-        internal static void FlushConfig()
+        internal static void FlushConfig(bool onlyPending = false)
         {
             try
             {
@@ -142,8 +123,11 @@ namespace SpectreReplay.Ui
                 {
                     return;   // 完整提交已经写过盘了，不重复写
                 }
-                if (Main.mod != null && !string.IsNullOrEmpty(Main.mod.Path))
-                    ConfigManager.SaveConfigs(Path.Combine(Main.mod.Path, "Configs.json"));
+                if (Main.mod == null || string.IsNullOrEmpty(Main.mod.Path)) return;
+                // 普通控件在编辑时已保存。只浏览后关窗不再重写相同的文件；
+                // 显式保存、配置缺失、迁移或上次保存失败仍需完整写盘。
+                if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.mod.Path, "Configs.json")))
+                    Settings.CommitSafe();
             }
             catch (Exception ex)
             {
@@ -162,19 +146,12 @@ namespace SpectreReplay.Ui
         }
 
         /// <summary>
-        /// UMM 自身打开设置页时的入口。
-        ///
-        /// 用户要的是独立 IMGUI 窗口。UMM 的老窗口仍可能被管理器打开；
-        /// 这里把它改成一个明确入口，避免又显示旧布局，同时保留 UMM 的
-        /// OnHide/OnSave 生命周期。入口只在从关闭变为打开时触发一次。
+        /// UMM 会记住选中的模组，下次打开菜单时继续绘制。只有点击才进入独立窗口。
         /// </summary>
         internal static void OnUmmOpen(ModEntry modEntry)
         {
-            if (!_visible)
-            {
-                return;
-            }
-            ModernSettingsWindow.OpenFromUmm();
+            if (_visible && GUILayout.Button(Loc.T("ui.windowkey"), Gui.ButtonStyle))
+                MainThread.Defer(() => { if (_visible) ModernSettingsWindow.OpenFromUmm(); });
         }
 
         /// <summary>
@@ -231,8 +208,8 @@ namespace SpectreReplay.Ui
                 GUILayout.Space(12f);
                 // 拖动滑条时落盘被推迟（见 Pages.Commit）。放在**画完**之后：
                 // 这时 Input.GetMouseButton(0) 反映的是本帧真实状态，松手那一帧
-                // 会走到这里把攒下的改动一次写清。
-                Pages.Pages.FlushPending();
+                // 会走到这里把攒下的改动一次写清。关窗转场由窗口收尾统一提交。
+                if (!ModernSettingsWindow.IsClosing) Pages.Pages.FlushPending();
             }
             finally
             {
@@ -286,7 +263,7 @@ namespace SpectreReplay.Ui
                 status = Loc.T("status.all_off");
                 color = Gui.WarnCol;
             }
-            Gui.Header(Loc.Brand, Loc.Hint, status, color);
+            Gui.Header(Loc.Brand, WithWindowHotkey(Loc.Hint), status, color);
         }
         /// <summary>
         /// 补丁挂不上时在顶部说一次。
@@ -330,6 +307,8 @@ namespace SpectreReplay.Ui
         internal static int SubTabCount
             => SubTabKeys[Mathf.Clamp(_tab, 0, TabKeys.Length - 1)].Length;
 
+        internal static string CurrentSubTabLabel => Loc.T(SubTabKeys[CurrentTab][CurrentSubTab]);
+
         internal static void SetSubTab(int index)
         {
             int page = Mathf.Clamp(_tab, 0, TabKeys.Length - 1);
@@ -353,7 +332,7 @@ namespace SpectreReplay.Ui
                 if (sub == 4) return key == "record.keymap";
                 return key == "page.record";
             }
-            if (page == 1 || page == 3)
+            if (page == 1 || page == 3 || page == 5)
                 return key == SubTabKeys[page][Mathf.Clamp(sub, 0, SubTabKeys[page].Length - 1)];
             if (page == 2)
             {
@@ -385,6 +364,15 @@ namespace SpectreReplay.Ui
         internal static string CurrentHotkey(int value)
             => value > 0 ? KeyName((KeyCode)value) : Loc.T("ui.nokey");
 
+        private static string WithWindowHotkey(string text)
+            => text.Replace("Ctrl+F10", CurrentHotkey(Settings.WindowButton));
+
+        private static string LocalizedNote(string key)
+        {
+            string text = Loc.T(key);
+            return key == "record.howto" ? WithWindowHotkey(text) : text;
+        }
+
         private static void DrawTabs()
         {
             GUILayout.Space(8f);
@@ -414,6 +402,7 @@ namespace SpectreReplay.Ui
                     case 1: Pages.Pages.DrawPlayback(); break;
                     case 2: Pages.Pages.DrawRender(); break;
                     case 3: Pages.Pages.DrawEffects(); break;
+                    case 5: Pages.Pages.DrawAppearance(); break;
                     default: Pages.Pages.DrawAbout(); break;
                 }
             }
@@ -460,13 +449,10 @@ namespace SpectreReplay.Ui
                     DrawModernTextStack(labelKey);
                     GUILayout.EndVertical();
                     GUILayout.Space(12f);
-                    Rect hitArea = GUILayoutUtility.GetRect(Gui.ModernSwitchW + 16f,
-                        Gui.ModernSwitchH + 12f, GUILayout.Width(Gui.ModernSwitchW + 16f),
-                        GUILayout.Height(Gui.ModernSwitchH + 12f));
+                    Rect hitArea = GUILayoutUtility.GetRect(Gui.SwitchWidth + 16f,
+                        32f, GUILayout.Width(Gui.SwitchWidth + 16f), GUILayout.Height(32f));
                     bool hit = !Gui.IsDim && GUI.Button(hitArea, GUIContent.none, GUIStyle.none);
-                    Rect track = new Rect(hitArea.x + 8f, hitArea.y + 6f,
-                        Gui.ModernSwitchW, Gui.ModernSwitchH);
-                    Gui.SwitchAt(labelKey, track, value, enabled);
+                    Gui.SwitchAt(labelKey, hitArea, value);
                     if (hit) onChange?.Invoke(!value);
                     GUILayout.EndHorizontal();
                     Gui.EndModernRow();
@@ -500,7 +486,7 @@ namespace SpectreReplay.Ui
                 // 右侧留 46+4 与下面单位区的宽度一致，改那边时别忘了这里。
                 Gui.Tip(new Rect(track.x - InlineLabelW, track.y,
                     InlineLabelW + track.width + FieldW + 50f, track.height), labelKey);
-                float now = Gui.Slider(track, value, min, max);
+                float now = Gui.Slider(track, value, min, max, out bool sliderInput);
                 float shown = Mathf.Approximately(now, value) ? value : now;
                 Rect field = GUILayoutUtility.GetRect(FieldW, 28f,
                     GUILayout.Width(FieldW), GUILayout.Height(28f));
@@ -516,7 +502,7 @@ namespace SpectreReplay.Ui
                 GUILayout.EndHorizontal();
 
                 // 与 RowInput 同理：自绘控件不参与 GUILayout 布局，画在组外。
-                DrawSliderField(labelKey, field, value, now, min, max, fmt, onChange);
+                DrawSliderField(labelKey, field, value, now, sliderInput, min, max, fmt, onChange);
             });
             RowGap();
         }
@@ -532,18 +518,19 @@ namespace SpectreReplay.Ui
                 rowOpen = true;
                 try
                 {
-                    DrawModernTextStack(labelKey);
-                    GUILayout.Space(6f);
                     GUILayout.BeginHorizontal();
                     horizontalOpen = true;
-                    GUILayout.Label(Loc.T(labelKey), Gui.ModernDescStyle,
-                        GUILayout.Width(Gui.ModernLabelW), GUILayout.Height(28f));
+                    GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+                    DrawModernTextStack(labelKey);
+                    GUILayout.EndVertical();
+                    GUILayout.Space(12f);
                     Rect track = GUILayoutUtility.GetRect(10f, 28f,
-                        GUILayout.ExpandWidth(true), GUILayout.Height(28f));
-                    float now = Gui.Slider(track, value, min, max);
+                        GUILayout.Width(Gui.ModernLabelW), GUILayout.Height(28f));
+                    float now = Gui.Slider(track, value, min, max, out bool sliderInput);
                     Rect field = GUILayoutUtility.GetRect(Gui.ModernValueW, 28f,
                         GUILayout.Width(Gui.ModernValueW), GUILayout.Height(28f));
-                    DrawSliderField(labelKey, field, value, now, min, max, fmt, onChange);
+                    GUILayout.Label(UnitOf(fmt(now)), Gui.LabelStyle, GUILayout.Width(Gui.SliderUnitW), GUILayout.Height(28f));
+                    DrawSliderField(labelKey, field, value, now, sliderInput, min, max, fmt, onChange);
                 }
                 finally
                 {
@@ -564,8 +551,9 @@ namespace SpectreReplay.Ui
             string desc = Loc.T(labelKey + ".tip");
             if (string.IsNullOrEmpty(desc) || desc == labelKey + ".tip")
             {
-                string note = Loc.T(NoteKeyFor(labelKey));
-                desc = note == NoteKeyFor(labelKey) ? "" : note;
+                string key = NoteKeyFor(labelKey);
+                string note = LocalizedNote(key);
+                desc = note == key ? "" : note;
             }
             GUILayout.Label(Loc.T(labelKey), Gui.ModernTitleStyle,
                 GUILayout.ExpandWidth(true));
@@ -687,7 +675,7 @@ namespace SpectreReplay.Ui
             return draft;
         }
 
-        private static void DrawSliderField(string key, Rect box, float value, float now,
+        private static void DrawSliderField(string key, Rect box, float value, float now, bool sliderInput,
             float min, float max, Func<float, string> format, Action<float> changed)
         {
             SliderDraft draft = RegisterSliderField(key, value, min, max, format, changed);
@@ -700,8 +688,14 @@ namespace SpectreReplay.Ui
             SyncField(field, NumberOf(format(value)));
             bool commit = field.Draw(box, Gui.LabelStyle, "", out bool canceled);
             if (canceled) field.Text = NumberOf(format(value));
+            else if (!Gui.IsDim && sliderInput)
+            {
+                // 同行滑轨上的新点击优先于失焦的旧草稿，包括落在原滑块位置的点击。
+                field.Editing = false;
+                draft.Apply(now);
+                field.Text = NumberOf(format(draft.Value));
+            }
             else if (!Gui.IsDim && commit) draft.Commit(field.Text);
-            else if (!Gui.IsDim) draft.Apply(now);
         }
 
         private static TextField GetField(string key)
@@ -731,21 +725,32 @@ namespace SpectreReplay.Ui
             if (Gui.ModernMode)
             {
                 Gui.BeginModernRow();
-                DrawModernTextStack(labelKey);
-                GUILayout.Space(6f);
                 GUILayout.BeginHorizontal();
+                GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+                DrawModernTextStack(labelKey);
+                GUILayout.EndVertical();
+                GUILayout.Space(6f);
                 string modernShown = current >= 0 && current < options.Length ? options[current] : "—";
-                if (GUILayout.Button(modernShown, Gui.ButtonStyle,
-                        GUILayout.Width(Gui.ModernDropdownW), GUILayout.Height(28f)) && enabled)
+                bool inline = Gui.FitsInlineOptions(options);
+                if (inline)
+                {
+                    for (int i = 0; i < options.Length; i++)
+                    {
+                        if (GUILayout.Button(options[i], i == current ? Gui.AccentButtonStyle : Gui.ButtonStyle,
+                                GUILayout.Width(Gui.ButtonW(options[i], Gui.ButtonStyle, 44f)), GUILayout.Height(32f))
+                            && enabled && i != current) onChange(i);
+                    }
+                }
+                else if (GUILayout.Button(modernShown, Gui.ButtonStyle,
+                        GUILayout.Width(Gui.ModernDropdownW), GUILayout.Height(32f)) && enabled)
                     _openRow = _openRow == _openSeq ? -1 : _openSeq;
                 int modernSeq = _openSeq++;
-                GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
-                if (_openRow == modernSeq && enabled)
+                if (!inline && _openRow == modernSeq && enabled)
                 {
                     GUILayout.Space(4f);
                     GUILayout.BeginHorizontal();
-                    GUILayout.Space(6f);
+                    GUILayout.FlexibleSpace();
                     GUILayout.BeginVertical(GUILayout.Width(Gui.ModernDropdownListW));
                     for (int i = 0; i < options.Length; i++)
                     {
@@ -1092,7 +1097,7 @@ namespace SpectreReplay.Ui
         /// </summary>
         internal static void Note(string labelKey)
         {
-            NoteText(Loc.T(labelKey));
+            NoteText(LocalizedNote(labelKey));
         }
 
         /// <summary>带颜色的说明文字。警告类提示（如录键音的质量告诫）用
@@ -1250,14 +1255,13 @@ namespace SpectreReplay.Ui
                 GUILayout.Space(6f);
                 GUILayout.BeginHorizontal();
                 Rect modernBox = GUILayoutUtility.GetRect(210f, 28f,
-                    GUILayout.Width(Gui.ModernInputW), GUILayout.Height(28f));
+                    GUILayout.ExpandWidth(true), GUILayout.Height(28f));
                 string modernChangeLabel = Loc.T("record.changedir");
                 GUIStyle changeStyle = Gui.ButtonStyle;
                 if (GUILayout.Button(modernChangeLabel, Gui.ButtonStyle,
                         GUILayout.Width(Gui.ButtonW(modernChangeLabel, changeStyle, 90f)),
                         GUILayout.Height(28f)) && !Gui.IsDim)
                     _pickOutDirPending = true;
-                GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
                 bool canceledInput;
                 bool commitInput = _outDir.Draw(modernBox, Gui.LabelStyle,
@@ -1413,7 +1417,7 @@ namespace SpectreReplay.Ui
             _outDir.Editing = false;
         }
 
-        /// <summary>Update 早于 IMGUI KeyDown：先取消草稿/捕获，下一次 Escape 才关窗。</summary>
+        /// <summary>页面未消费 Escape 时，取消残留的草稿、下拉或改键捕获。</summary>
         internal static bool HandleEscape()
         {
             bool handled = CapturingTarget != 0 || _openRow >= 0 || _outDir.Editing;

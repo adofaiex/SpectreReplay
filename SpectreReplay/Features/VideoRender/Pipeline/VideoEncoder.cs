@@ -146,9 +146,12 @@ internal sealed class VideoEncoder : IDisposable
     private StringBuilder pipeStderr;
     private readonly object stderrLock = new object();
 
-    // 帧队列容量（Begin 时按 256 MiB 预算定）：调用方据此对齐回读缓冲池上限，
-    // 否则编码满载时每帧回收的 30+ 个大数组只有 8 个进池、其余全丢 LOH
+    // 与帧源按同一组实际尺寸/格式计算，不再单独给队列分配 256 MiB。
     internal int QueueCapacity { get; private set; }
+    internal RenderPipelineBudget Budget { get; }
+    internal readonly RenderStageTiming PipeWriteTiming = new RenderStageTiming();
+    private long observedQueuePeak;
+    internal long ObservedQueuePeak => Interlocked.Read(ref observedQueuePeak);
 
     // 读取本地快照，避免另一线程在 null 检查与属性访问之间撤销字段。
     // Process.HasExited 在 Dispose/无关联进程时会抛 InvalidOperationException；
@@ -208,6 +211,7 @@ internal sealed class VideoEncoder : IDisposable
         this.container = master ? OutContainer.Mov : container;
         this.hdr10 = !master && RenderOutputPolicy.Hdr10Enabled(hdr10, 0, (int)videoCodec, (int)container);
         this.bytesPerPixel = (tenBit || this.hdr10) ? 8 : 4;
+        Budget = RenderPipelineBudget.Create(width, height, bytesPerPixel, this.hdr10);
         this.videoCodec = videoCodec;
         this.hardware = hardware;
         this.rateControl = rateControl;
@@ -425,8 +429,7 @@ internal sealed class VideoEncoder : IDisposable
                 : "-colorspace bt709 -color_primaries bt709 -color_trc bt709 ")
             + Quote(rawVideoPath);
         pipe = Spawn(args, redirectInput: true);
-        // 帧队列缓存上限约 256 MiB
-        QueueCapacity = Math.Max(2, Math.Min(64, 268435456 / (width * height * (hdr10 ? 12 : bytesPerPixel))));
+        QueueCapacity = Budget.QueueCapacity;
         queue = new BlockingCollection<PendingFrame>(QueueCapacity);
         pumpFailure = null;
         pump = new Thread(PumpLoop)
@@ -476,6 +479,8 @@ internal sealed class VideoEncoder : IDisposable
         };
         if (queue.TryAdd(frame, 0))
         {
+            // 泵可以同时取走帧，因此这里记录的是观测峰值，不冒充精确队列水位。
+            RenderStageTiming.ObserveMaximum(ref observedQueuePeak, queue.Count);
             submitStallClock = null;
             return true;
         }
@@ -652,9 +657,10 @@ internal sealed class VideoEncoder : IDisposable
     {
         try
         {
-            byte[] hdrBuffer = hdr10 ? new byte[width * height * 12] : null;
+            byte[] hdrBuffer = hdr10 ? new byte[(int)Budget.ScratchBytes] : null;
             foreach (PendingFrame frame in queue.GetConsumingEnumerable())
             {
+                long writeStarted = Stopwatch.GetTimestamp();
                 try
                 {
                     for (int i = 0; i < frame.Repeat; i++)
@@ -672,6 +678,8 @@ internal sealed class VideoEncoder : IDisposable
                 }
                 finally
                 {
+                    // 含 HDR 转换和 pipe 阻塞，不代表 ffmpeg 实际编码耗时。
+                    PipeWriteTiming.Record(writeStarted, Stopwatch.GetTimestamp());
                     frame.Recycle?.Invoke(frame.Data);
                 }
             }

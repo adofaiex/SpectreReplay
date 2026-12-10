@@ -20,6 +20,7 @@ public static class ConfigManager
         public IntsData Ints { get; set; } = new IntsData();
         public StringsData Strings { get; set; } = new StringsData();
         public StringListsData StringLists { get; set; } = new StringListsData();
+        public JObject Appearance { get; set; }
     }
 
 
@@ -297,6 +298,7 @@ public static class ConfigManager
                 key_code_convert = Settings.KeyCodeConvert,
                 render_output_dir = Settings.RenderOutputDir
             },
+            Appearance = AppearanceSettings.Export(),
             StringLists = new StringListsData
             {
                 allowed_keyboard_special_keys = Settings.AllowedKeyboardSpecialKeys,
@@ -372,7 +374,7 @@ public static class ConfigManager
 
     private static bool HasConfigSections(JObject json)
         => json["Sets"] != null || json["Ints"] != null || json["Strings"] != null
-            || json["StringLists"] != null || json["Colors"] != null;
+            || json["StringLists"] != null || json["Colors"] != null || json["Appearance"] != null;
 
     private static bool HasLegacyConfig(JObject json)
         => LegacyConfigTypes.Keys.Any(key => json[key] != null);
@@ -446,6 +448,7 @@ public static class ConfigManager
             ValidateConfigSection(json["StringLists"], "StringLists", typeof(StringListsData));
             // Colors 是已停用的历史分区；保留其对象结构与未知键，不重新解释旧颜色数据。
             ValidateConfigSection(json["Colors"], "Colors", null);
+            AppearanceSettings.Read(json["Appearance"], false);
             return;
         }
         if (!HasLegacyConfig(json))
@@ -609,6 +612,7 @@ public static class ConfigManager
             bool migrated = !HasConfigSections(json) && HasLegacyConfig(json);
             MigrateLegacyConfig(json);
             var failures = new List<string>();
+            bool settingsMigrated = false;
             // 分区隔离：Configs.json 是用户会手工编辑的文件，某个值写成别的类型
             // （把 true 写成 "是"、把数字写成带引号的字符串）会让该分区的 Value<T> 抛
             // JsonReaderException。若整个 LoadConfigs 共用一个 try，这一个坏值会连带
@@ -689,8 +693,8 @@ public static class ConfigManager
                     // 记住上次停留的页签（越界时回首页，防页签数量变化后指错）
                     /* selected_tab 由新 UI 维护，此处不再持久化 */
                     Settings.SaveButton = ints.Value<int?>("save_button") ?? Settings.SaveButton;
-                    Settings.WindowButton = ints.Value<int?>("window_button")
-                        ?? Settings.WindowButton;
+                    // 配置没有记录 Insert 是旧默认值还是手动绑定，已存的键一律保留。
+                    Settings.WindowButton = ints.Value<int?>("window_button") ?? Settings.WindowButton;
                     Settings.WindowX = ints.Value<float?>("window_x") ?? Settings.WindowX;
                     Settings.WindowY = ints.Value<float?>("window_y") ?? Settings.WindowY;
                     Settings.WindowWOverride = ints.Value<float?>("window_w") ?? Settings.WindowWOverride;
@@ -815,6 +819,12 @@ public static class ConfigManager
                 failures.Add("StringLists: " + ex.Message);
                 Debug.Log("[SpectreReplay] 配置分区 \"StringLists\" 载入失败（其余分区不受影响）: " + ex.Message);
             }
+            try { settingsMigrated |= AppearanceSettings.Read(json["Appearance"], true); }
+            catch (JsonException ex)
+            {
+                failures.Add("Appearance: " + ex.Message);
+                Debug.Log("[SpectreReplay] Appearance: " + ex.Message);
+            }
             // 迁移只在实际载入后落盘，不再让预验证暗中写到上一次的 configPath。
             if (!strict && migrated && failures.Count == 0)
             {
@@ -835,6 +845,7 @@ public static class ConfigManager
                 error = string.Join("; ", failures);
                 return false;
             }
+            if (!strict && settingsMigrated) Settings.ConfigSavePending = true;
             Debug.Log("[SpectreReplay] 配置载入成功");
             return true;
         }

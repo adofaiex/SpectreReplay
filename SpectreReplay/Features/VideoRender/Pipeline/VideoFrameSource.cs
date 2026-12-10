@@ -25,6 +25,7 @@ internal sealed class VideoFrameSource
     private sealed class Flight
     {
         public int Index;
+        public long StartedTicks;
         public bool Completed;
         public byte[] Pixels;
         // 指针位置必须在 Grab 那一刻采样、随帧排队：回读是异步的，交付时才读
@@ -53,7 +54,7 @@ internal sealed class VideoFrameSource
     private readonly object readbackGate = new object();
     private bool disposed;
     // 所有权状态与池共用一个锁。大数组复制在 FrameBufferOwnership 返回后进行。
-    private readonly FrameBufferOwnership buffers = new FrameBufferOwnership(8);
+    private readonly FrameBufferOwnership buffers;
     private readonly int frameBytes;
     private readonly int bytesPerPixel;
     private readonly bool hdr10;
@@ -82,6 +83,10 @@ internal sealed class VideoFrameSource
 
     internal int Width { get; }
     internal int Height { get; }
+    internal RenderPipelineBudget Budget { get; private set; }
+    internal readonly RenderStageTiming ReadbackTiming = new RenderStageTiming();
+    internal readonly RenderStageTiming CopyTiming = new RenderStageTiming();
+    internal int PeakInFlight { get; private set; }
     internal int InFlight => flights.Count;
     internal bool NeedsRowFlip => surface == VideoSurface.CleanCamera;
 
@@ -93,19 +98,7 @@ internal sealed class VideoFrameSource
     internal int SrcWidth => screenW;
     internal int SrcHeight => screenH;
 
-    // 在途回读按分辨率限制，防止内存失控
-    internal int MaxInFlight
-    {
-        get
-        {
-            // 先按像素保持 8-bit 原档位，再对 10-bit 减一档。
-            // 4K 8-bit 单帧 ~33MB，10-bit ~66MB；不能按字节阈值，否则 8-bit 4K 会被放宽。
-            long pixels = (long)Width * Height;
-            int limit = pixels >= 7_500_000 ? 3 : pixels >= 3_500_000 ? 4 : 6;
-            if (bytesPerPixel == 8) limit = Math.Max(2, limit - 1);
-            return limit;
-        }
-    }
+    internal int MaxInFlight => Budget.MaxInFlight;
 
     internal VideoFrameSource(VideoSurface surface, int width, int height, bool tenBit = false, bool hdr10 = false,
         IReadOnlyList<string> overlayExcludeTypes = null, bool bga = false)
@@ -124,6 +117,13 @@ internal sealed class VideoFrameSource
         VideoRender.CurrentSurface = surface;
         try
         {
+            // Select dimensions once. In WholeScreen mode, reading Screen again later
+            // could make the budget disagree with the actual capture texture.
+            int captureWidth = surface == VideoSurface.CleanCamera ? width : Screen.width;
+            int captureHeight = surface == VideoSurface.CleanCamera ? height : Screen.height;
+            Budget = RenderPipelineBudget.Create(captureWidth, captureHeight, bytesPerPixel, hdr10);
+            frameBytes = Budget.FrameBytes;
+            buffers = new FrameBufferOwnership(Budget.SpareCapacity);
             // 雨滴时钟换轨：JRP 的 CurrentTicks 吃墙钟，渲染慢放时两种来源的
             // 成片里雨速都不对——必须在 surface 分支**之前**装配，「游戏画面」
             // 来源同样要吃虚拟时钟（放分支里 = 该来源永远走不到，正是修过的
@@ -134,8 +134,8 @@ internal sealed class VideoFrameSource
                 scrCamera cam = scrCamera.instance;
                 if (cam == null || cam.camobj == null)
                     throw new InvalidOperationException("scrCamera not available");
-                Width = width;
-                Height = height;
+                Width = captureWidth;
+                Height = captureHeight;
 
                 // 三台相机由同一套补丁保证非空，但这里是跨版本接缝：任一为 null 就抛，
                 // 而不是把 null 一起赋给 targetTexture（赋值本身不报错，之后渲染全黑）
@@ -177,8 +177,8 @@ internal sealed class VideoFrameSource
             }
             else
             {
-                Width = screenW = Screen.width;
-                Height = screenH = Screen.height;
+                Width = screenW = captureWidth;
+                Height = screenH = captureHeight;
                 // 截屏接口要求目标纹理不带深度缓冲
                 texture = new RenderTexture(Width, Height, 0, rtFormat);
                 if (!texture.Create())
@@ -194,7 +194,6 @@ internal sealed class VideoFrameSource
             CleanupOnConstructionFailure();
             throw;
         }
-        frameBytes = Width * Height * bytesPerPixel;
     }
 
     private void CleanupOnConstructionFailure()
@@ -287,7 +286,9 @@ internal sealed class VideoFrameSource
                 flight.ScreenH = Screen.height;
             }
         }
+        flight.StartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         flights.Enqueue(flight);
+        PeakInFlight = Math.Max(PeakInFlight, flights.Count);
         // Unity 的成功回读结果只保留完成那一帧；编码背压可能让 FIFO 等待多帧，
         // 此后 request 已释放，hasError 也会变 true。必须在完成回调里拷出像素，
         // 不能把 request 留到 TryTake 再 GetData。光标快照先填好，回调不操作画布。
@@ -305,6 +306,7 @@ internal sealed class VideoFrameSource
 
     private void CompleteReadback(Flight flight, AsyncGPUReadbackRequest request)
     {
+        long completedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         lock (readbackGate)
         {
             if (disposed) return;
@@ -315,7 +317,9 @@ internal sealed class VideoFrameSource
                 NativeArray<byte> data = request.GetData<byte>();
                 if (data.Length != frameBytes) return;
                 if (!buffers.TryRentForReadback(frameBytes, out pixels)) return;
+                long copyStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 data.CopyTo(pixels);
+                CopyTiming.Record(copyStarted, System.Diagnostics.Stopwatch.GetTimestamp());
                 flight.Pixels = pixels;
                 pixels = null; // 所有权交给该 flight，直到 FIFO 交付或 Dispose。
             }
@@ -327,6 +331,7 @@ internal sealed class VideoFrameSource
             finally
             {
                 if (pixels != null) buffers.Recycle(pixels);
+                ReadbackTiming.Record(flight.StartedTicks, completedTicks);
                 flight.Completed = true;
             }
         }

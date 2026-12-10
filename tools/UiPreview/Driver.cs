@@ -164,6 +164,8 @@ namespace UiPreview
             total += AsyncRepairCheck.Run();
             total += RenderRepairCheck.Run();
             total += ReadbackLifetimeCheck.Run();
+            total += RenderPipelineCheck.Run();
+            total += RenderPipelineSetupCheck.Run();
             total += EffectEditorLifetimeCheck.Run();
             total += DecorationPlaceholderCheck.Run();
             total += AudioRepairCheck.Run();
@@ -217,6 +219,10 @@ namespace UiPreview
         {
             if (args.Length == 1 && args[0] == "--render-window")
                 return RenderWindowCheck.Run();
+            if (args.Length == 1 && args[0] == "--shipping-ui")
+                return ShippingUiCheck.Run();
+            if (args.Length == 1 && args[0] == "--render-pipeline")
+                return RenderPipelineCheck.Run() + ReadbackLifetimeCheck.Run() + RenderPipelineSetupCheck.Run();
             if (args.Length == 1 && args[0] == "--decoration-placeholders")
                 return DecorationPlaceholderCheck.Run();
             if (args.Length > 0 && args[0] == "--render-followup") return RunRenderFollowup("all");

@@ -112,7 +112,7 @@ internal sealed class FrameBufferOwnership : IDisposable
         lock (gate)
         {
             if (disposed) return;
-            spareLimit = Math.Max(spareLimit, limit);
+            spareLimit = Math.Max(1, limit);
             while (spares.Count > spareLimit)
                 spares.Dequeue();
         }

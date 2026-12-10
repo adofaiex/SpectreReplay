@@ -38,7 +38,8 @@ internal static class RenderRepairCheck
         fail += RunFixture("HasActiveWorker", HasActiveWorkerSource(Real("Features/VideoRender/Pipeline/VideoEncoder.cs")), HasActiveWorkerFixture);
         string job = Real("Features/VideoRender/Pipeline/VideoRenderJob.cs");
         string ownershipSource = Real("Features/VideoRender/Pipeline/EncoderPreStartOwnership.cs");
-        fail += RunFixture("JobCallers", ownershipSource, JobCallerSource(job), JobCallerFixture);
+        fail += RunFixture("JobCallers", ownershipSource, Real("Features/VideoRender/Pipeline/RenderStageTiming.cs"),
+            Real("Features/VideoRender/Pipeline/RenderPipelineBudget.cs"), JobCallerSource(job), JobCallerFixture);
         string cleanup = job.Substring(job.IndexOf("private void DeferCleanupAfterWorker(", StringComparison.Ordinal));
         bool wired = job.Contains("enc.FinishVideo(() => cancelRequested);", StringComparison.Ordinal)
             && job.Contains("enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb);", StringComparison.Ordinal)
@@ -261,6 +262,8 @@ public sealed class VideoEncoder
 public sealed class VideoFrameSource
 {
     public int Width = 2, Height = 2, BytesPerPixel = 4;
+    internal SpectreReplay.Features.VideoRender.RenderPipelineBudget Budget
+        => SpectreReplay.Features.VideoRender.RenderPipelineBudget.Create(Width, Height, BytesPerPixel, false);
     public bool NeedsRowFlip;
     public int DisposeCount, DisposeLane = -1;
     public void Dispose() { DisposeCount++; DisposeLane = ControlledThread.Lane; }
@@ -300,6 +303,8 @@ public static class Mathf { public static int Clamp(int v, int min, int max) => 
 public static class Patch_VideoDeferStartMusic { public static bool Pending; }
 public static class VideoRender
 {
+    public sealed class Snapshot { public string PipelineSummary; }
+    public static readonly Snapshot Current = new();
     public sealed class RenderRange { }
     public static bool CpuRetryPending;
     public static RenderRange CpuRetryRange;
@@ -317,6 +322,8 @@ public static class RenderControlJobs {
 namespace SpectreReplay.Ui { public static class Loc { public static string T(string key) => key; } }
 public sealed partial class JobSubject
 {
+    private readonly SpectreReplay.Features.VideoRender.RenderBackpressureTiming backpressureTiming = new();
+    private string PipelineDiagnostics() => "fixture: not under test";
     private volatile bool cancelRequested, tornDown, finalizeDone;
     private volatile Exception finalizeError;
     private volatile bool finalizeErrorFromMux;
@@ -576,7 +583,8 @@ public sealed class Subject
         string drainFlow = phases.Body.Statements.OfType<WhileStatementSyntax>()
             .Single(w => w.Condition.ToString().StartsWith("frames.InFlight > 0", StringComparison.Ordinal)).ToString();
         int waits = phases.DescendantNodes().OfType<YieldStatementSyntax>()
-            .Count(y => y.Expression?.ToString() == "WaitForBackpressure()");
+            .Count(y => y.Expression is InvocationExpressionSyntax invocation
+                && invocation.Expression.ToString() == "WaitForBackpressure");
         string deltaProperty = pinType.Members.OfType<PropertyDeclarationSyntax>()
             .Single(p => p.Identifier.ValueText == "CurrentDelta").ToString();
         string fixture = $$"""
@@ -605,7 +613,9 @@ namespace SpectreReplay.Features.VideoRender
     }
     public sealed class JobSubject
     {
-        {{waitMethod}}
+        private readonly RenderBackpressureTiming backpressureTiming = new();
+        public long Now;
+        {{waitMethod.Replace("System.Diagnostics.Stopwatch.GetTimestamp()", "Now")}}
         public object Wait() => WaitForBackpressure();
         public IEnumerator PrepareCapture() { {{boundary}} }
         public sealed class FrameBoundary
@@ -636,7 +646,6 @@ namespace SpectreReplay.Features.VideoRender
         public IEnumerator Capture() { {{captureFlow}} }
         public IEnumerator Drain()
         {
-            var drainClock = System.Diagnostics.Stopwatch.StartNew();
             {{drainFlow}}
         }
     }
@@ -730,6 +739,38 @@ public static class RenderRepairFixture_BackpressurePause
         UnscaledDeltaPin.Uninstall();
         Check(r, drainValid && drainUpdates == 0 && Time.timeScale == 0.4f,
             "production final GPU drain stays frozen through recovery until control release");
+        long second = System.Diagnostics.Stopwatch.Frequency;
+        var slow = new JobSubject { QueueReady = false };
+        slow.frames.InFlight = 2;
+        var tail = slow.Drain();
+        bool recovered = tail.MoveNext();
+        slow.Now = 10 * second;
+        slow.QueueReady = true;
+        try
+        {
+            recovered &= tail.MoveNext();
+            slow.Now += 6 * second;
+            slow.GpuReady = true;
+            recovered &= !tail.MoveNext() && slow.frames.InFlight == 0;
+        }
+        catch (TimeoutException) { recovered = false; }
+        Check(r, recovered,
+            "RB09 drain polls a ready head after a long encoder stall and a late EOF");
+        UnscaledDeltaPin.Uninstall();
+        foreach (bool capturePhase in new[] { true, false })
+        {
+            var stuck = new JobSubject();
+            stuck.frames.InFlight = stuck.frames.MaxInFlight;
+            var flow = capturePhase ? stuck.Capture() : stuck.Drain();
+            bool waited = flow.MoveNext();
+            stuck.Now = 5 * second - 1;
+            waited &= flow.MoveNext();
+            stuck.Now++;
+            bool expired = false;
+            try { flow.MoveNext(); } catch (TimeoutException) { expired = true; }
+            Check(r, waited && expired, "RB10 stalled GPU head expires at five seconds in " + (capturePhase ? "capture" : "drain"));
+            UnscaledDeltaPin.Uninstall();
+        }
         var canceling = new JobSubject(); canceling.QueueReady = false;
         var cancelFlow = canceling.Capture(); int cancelUpdates = 0; bool cancelValid = true;
         cancelValid = Advance(cancelFlow, ref cancelUpdates, ref cancelValid) && cancelValid;
@@ -744,7 +785,8 @@ public static class RenderRepairFixture_BackpressurePause
     }
 }
 """;
-        return RunFixture("BackpressurePause", Real("Features/VideoRender/Pipeline/RenderFrameSchedule.cs"), fixture);
+        return RunFixture("BackpressurePause", Real("Features/VideoRender/Pipeline/RenderFrameSchedule.cs"),
+            Real("Features/VideoRender/Pipeline/RenderStageTiming.cs"), fixture);
     }
 
     internal static int RunFixture(string name, params string[] sources)

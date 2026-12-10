@@ -128,6 +128,7 @@ internal static class RenderFeatureCheck
             SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Patches/Patch_RenderParticleSeed.cs"),
             ParticleCaptureSource(), ParticleWiringBoundary);
         failures += RenderRepairCheck.RunFixture("OverlaySnapshot", OverlayMethodsSource(), OverlaySnapshotBoundary,
+            Real("RenderPipelineBudget.cs"), Real("FrameBufferOwnership.cs"),
             Real("VideoRenderQueue.cs"), Real("RenderEncodingSettings.cs"), Real("RenderFrameSchedule.cs"),
             Real("RenderOutputPolicy.cs"));
         failures += RenderRepairCheck.RunFixture("CpuNestedRestart", CpuRestartMethodsSource(), CpuRestartBoundary);
@@ -486,7 +487,8 @@ namespace SpectreReplay.Features.VideoRender {
  private readonly Queue<Flight> flights = new();
  private readonly object readbackGate = new();
  private bool disposed, targetsRestored;
- private readonly ResourceAdapter buffers = new();
+  private readonly FrameBufferOwnership buffers;
+  internal RenderPipelineBudget Budget { get; private set; }
  private readonly bool hdr10;
  private readonly int bytesPerPixel, frameBytes;
  private int screenW, screenH;

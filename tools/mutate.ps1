@@ -277,11 +277,28 @@ $followupExpected = @{
     'MUT-DPH13' = 'DPH13|DPH14'; 'MUT-DPH14' = 'DPH15'; 'MUT-DPH15' = 'DPH16'
     'MUT-RWC1' = 'RWC01'; 'MUT-RWC2' = 'RWC02'; 'MUT-RWC3' = 'RWC03'
     'MUT-RWC4' = 'RWC04'; 'MUT-RWC5' = 'RWC05'
+    'MUT-AP01' = 'AP01'; 'MUT-AP02' = 'AP02'; 'MUT-AP03' = 'AP03'; 'MUT-AP04' = 'AP04'
+    'MUT-AP05' = 'AP05'; 'MUT-AP06' = 'AP06'; 'MUT-AP07' = 'AP07'; 'MUT-AP08' = 'AP08'
+    'MUT-AP09' = 'AP08'
+    'MUT-AP10' = 'AP10'; 'MUT-AP11' = 'AP11'; 'MUT-AP12' = 'AP12'; 'MUT-AP13' = 'AP13'
+    'MUT-AP14' = 'AP04'
+    'MUT-AP15' = 'AP15'; 'MUT-AP16' = 'AP10'
+    'MUT-AP17' = 'AP12'
+    'MUT-RB09' = 'RB09'; 'MUT-RB10' = 'RB10'; 'MUT-RB11' = 'RB11'
+    'MUT-UI-RF-RENDER' = 'UI-RF-RENDER'; 'MUT-UI-RF-RENDER-PAINT' = 'UI-RF-RENDER'
+    'MUT-UI-RF-HOTKEY' = 'UI-RF-HOTKEY'; 'MUT-UI-RF-FOCUS' = 'UI-RF-FOCUS'
+    'MUT-UI-RF-INK' = 'UI-RF-INK'; 'MUT-UI-RF-SCROLL' = 'UI-RF-SCROLL'
+    'MUT-UI-RF-OPEN' = 'UI-WINDOW-STEP'; 'MUT-UI-RF-CLOSE' = 'SU25'
+    'MUT-UI-RF-DRAFT' = 'UI-RF-DRAFT'; 'MUT-UI-RF-SLIDER' = 'UI-RF-SLIDER'
+    'MUT-UI-RF-REOPEN' = 'UI-RF-REOPEN'
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
         '^MUT-RWC' { 'all'; break }
         '^MUT-DPH' { 'all'; break }
+        '^MUT-AP' { 'all'; break }
+        '^MUT-UI-RF-' { 'all'; break }
+        '^MUT-RB' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
         '^MUT-FPR' { 'presets'; break }
@@ -300,17 +317,19 @@ switch ($Which) {
     'MUT-RWC1' {
         # RWC01: accepted manual starts must close the native window.
         Backup 'Pages/RenderPage.cs'
-        ReplaceExact 'Pages/RenderPage.cs' '                MainThread.Defer(ModernSettingsWindow.Close);' '                MainThread.Defer(() => { });'
+        ReplaceExact 'Pages/RenderPage.cs' '                if (Features.VideoRender.VideoRender.TryStartRender(
+                        Features.VideoRender.VideoRender.RenderRange.FromTimeline()))
+                    ModernSettingsWindow.CloseForRender();' '                Features.VideoRender.VideoRender.StartRender();'
     }
     'MUT-RWC2' {
         # RWC02: a refused start must not enqueue a close.
         Backup 'Pages/RenderPage.cs'
-        ReplaceExact 'Pages/RenderPage.cs' "                if (!Features.VideoRender.VideoRender.TryStartRender(`n                        Features.VideoRender.VideoRender.RenderRange.FromTimeline())) return;" "                Features.VideoRender.VideoRender.TryStartRender(`n                        Features.VideoRender.VideoRender.RenderRange.FromTimeline());"
+        ReplaceExact 'Pages/RenderPage.cs' "                if (Features.VideoRender.VideoRender.TryStartRender(`n                        Features.VideoRender.VideoRender.RenderRange.FromTimeline()))" "                Features.VideoRender.VideoRender.TryStartRender(`n                        Features.VideoRender.VideoRender.RenderRange.FromTimeline());"
     }
     'MUT-RWC3' {
         # RWC03: do not close synchronously inside the IMGUI callback.
         Backup 'Pages/RenderPage.cs'
-        ReplaceExact 'Pages/RenderPage.cs' '                MainThread.Defer(ModernSettingsWindow.Close);' '                ModernSettingsWindow.Close();'
+        ReplaceExact 'Pages/RenderPage.cs' 'ModernSettingsWindow.CloseForRender();' 'ModernSettingsWindow.Close();'
     }
     'MUT-RWC4' {
         # RWC04: keep startup exceptions inside the settings callback.
@@ -320,7 +339,7 @@ switch ($Which) {
     'MUT-RWC5' {
         # RWC05: keep the selected timeline range instead of silently rendering all.
         Backup 'Pages/RenderPage.cs'
-        ReplaceExact 'Pages/RenderPage.cs' '                        Features.VideoRender.VideoRender.RenderRange.FromTimeline())) return;' '                        default)) return;'
+        ReplaceExact 'Pages/RenderPage.cs' '                        Features.VideoRender.VideoRender.RenderRange.FromTimeline()))' '                        default))'
     }
     'MUT-DPH1' {
         # DPH01/DPH02: remove the hide after successful playback, including the death restart.
@@ -1055,12 +1074,12 @@ switch ($Which) {
     'MUT-U83' {
         # ⑬c5：独立窗口改成复制另一套页面绘制入口——复用判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'OnGui.DrawPanel(false)' 'OnGui.DrawModernPage(false)'
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'OnGui.DrawPanel(false, fixedSubTabs: true)' 'OnGui.DrawPanel(true, fixedSubTabs: true)'
     }
     'MUT-U84' {
-        # ⑬c3：删掉窗口拖动提交——独立窗口位置持久化判据必须变红。
+        # ⑬c3：把全屏设置退回固定高度的浮窗。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' '                Settings.CommitSafe();' '                // mutated'
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Screen.width / scale, Screen.height / scale)' 'Screen.width / scale, 590f)'
     }
     'MUT-U85' {
         # ⑬c6：说明退回裁剪样式——GUILayout 动态行高判据必须变红。
@@ -1075,7 +1094,7 @@ switch ($Which) {
     'MUT-U87' {
         # ⑬c8：窗口焦点态退回原皮肤——选中发亮判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' '_style.focused.background = bg;' '_style.focused.background = null;'
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'DrawFadingWindow, GUIContent.none, GUIStyle.none)' 'DrawFadingWindow, GUIContent.none, GUI.skin.window)'
     }
     'MUT-U88' {
         # ⑬c5：现代页签过滤层外又画一遍页面——重叠显示判据必须变红。
@@ -1083,14 +1102,14 @@ switch ($Which) {
         ReplaceExact 'Ui\OnGui.cs' 'Pages.Pages.FlushPending();' 'DrawPage(); Pages.Pages.FlushPending();'
     }
     'MUT-U89' {
-        # ⑬c10：背景不再抓游戏相机——节流玻璃更新判据必须变红。
+        # ⑬c10：去掉反向半纹素采样，核不再对称，冻结背景也会偏移。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'if (!TryCaptureScene(out full))' 'if (TryCaptureScene(out full))'
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Graphics.Blit(scratch, reduced, Vector2.one, -halfTexel);' 'Graphics.Blit(scratch, reduced);'
     }
     'MUT-U90' {
         # ⑬c4：一级页签下划线瞬移——滑动动画判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' '_tabRailX = Mathf.Lerp(_tabRailX, selX, k);' '_tabRailX = selX;'
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' '(1f - _pageT) * 6f' '0f'
     }
     'MUT-U91' {
         # 5d：缓存构建里的 Menu 兜底去掉探测——先探测 SkyHook 判据必须变红
@@ -1107,7 +1126,7 @@ switch ($Which) {
     'MUT-U93' {
         # ⑬c11：关闭动画期间重新铺输入挡板——热键关窗后鼠标失效判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' ('bool blockWindowInput = !_closing;') ('bool blockWindowInput = true;')
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'if (_open) BlockScreen();' 'BlockScreen();'
     }
     'MUT-U94' {
         # ⑬c12：删掉 Toast 的左下锚点——新增位置判据必须变红。
@@ -1117,12 +1136,12 @@ switch ($Which) {
     'MUT-U95' {
         # ⑬c13：正文背景改成全不透明——半透明深色底判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' ('private const float BodyBgAlpha = 0.72f;') ('private const float BodyBgAlpha = 1f;')
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Gui.Theme(AppearanceColor.Panel)' 'Color.black'
     }
     'MUT-U96' {
         # ⑬c13：去掉正文背景的 9-slice 边界——第二层圆角判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' ('border = new RectOffset(8, 8, 8, 8),') ('border = new RectOffset(0, 0, 0, 0),')
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Gui.Fill(body, Panel);' 'Gui.Fill(body, Color.clear);'
     }
     'MUT-U97' {
         # ⑬c14：长标题退回单行 CalcSize——Toast 文本截断判据必须变红。
@@ -1140,16 +1159,16 @@ switch ($Which) {
         ReplaceExact 'Ui\Toast.cs' ('internal static int Pos = 3;') ('internal static int Pos = 0;')
     }
     'MUT-U100' {
-        # ⑬c17：品牌标记退回白色占位方块——顶栏图标判据必须变红。
+        # ⑬c17：已载入分类图标，却绘制白色占位贴图。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' ('GUI.Box(Gui.Snap(mark), GUIContent.none, BrandMarkStyle());') ('Gui.Fill(mark, Color.white);')
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'icon, ScaleMode.ScaleToFit)' 'Texture2D.whiteTexture, ScaleMode.ScaleToFit)'
     }
     'MUT-U101' {
         # ⑬c18：玻璃裁剪 Y 轴回退非镜像——实测会上下颠倒。
         Backup 'Ui\ModernSettingsWindow.cs'
         ReplaceExact 'Ui\ModernSettingsWindow.cs' `
-            'h / Screen.height * (flip ? -1f : 1f)' `
-            'h / Screen.height * (flip ? 1f : -1f)'
+            'new Vector2(1f, flip ? -1f : 1f)' `
+            'new Vector2(1f, 1f)'
     }
     'MUT-U104' {
         # ㊷b：每局录制起点漏掉去重状态重置——上一局的 CurrentHitFloor 会压住
@@ -1192,8 +1211,8 @@ switch ($Which) {
         # ⑬c18：窗口投影退回空背景——9-slice 阴影判据必须变红。
         Backup 'Ui\ModernSettingsWindow.cs'
         ReplaceExact 'Ui\ModernSettingsWindow.cs' `
-            'normal.background = RoundedTex.Shadow();' `
-            'normal.background = null;'
+            'if ((!_open && !_closing) || _awaitingCapture) return;' `
+            'if (!_open && !_closing) return;'
     }
     'MUT-U109' {
         # 回读顶替回归（2026-11-12 他人日志的根因形态）：TryTake 不再把成功帧
@@ -2914,7 +2933,7 @@ switch ($Which) {
         # force a horizontal bar; with alwaysShowHorizontal the default-skin
         # bar leaks into the custom UI on every list.
         Backup 'Ui\Gui.cs'
-        ReplaceExact 'Ui\Gui.cs' 'BeginScrollView(pos, false, false, GUILayout.Height(height))' 'BeginScrollView(pos, false, true, GUILayout.Height(height))'
+        ReplaceExact 'Ui\Gui.cs' 'BeginScrollView(pos, false, false, height)' 'BeginScrollView(pos, false, true, height)'
     }
 
     'MUT-D36' {
@@ -2972,7 +2991,7 @@ switch ($Which) {
         # restyle the horizontal scrollbar with the custom track/thumb; swapping
         # back the saved default leaks the native grey bar into the custom UI.
         Backup 'Ui\Gui.cs'
-        ReplaceExact 'Ui\Gui.cs' 'GUI.skin.horizontalScrollbar = _barH;' 'GUI.skin.horizontalScrollbar = barH;'
+        ReplaceExact 'Ui\Gui.cs' 'skin.horizontalScrollbar = _barH;' 'skin.horizontalScrollbar = _skin.horizontalScrollbar;'
     }
 
     'MUT-D42' {
@@ -3042,24 +3061,9 @@ switch ($Which) {
     }
 
     'MUT-D48' {
-        # Switch-pixel regression (2026-11-08 user report): modern window scales
-        # the whole GUI via GUI.matrix (~1.15x). Drawing the switch from a 1:1
-        # 34x20 texture makes the rounded ends stair-step. Reverting one call
-        # site to the unscaled texture must turn the supersampling gate red.
+        # 开启时滑块仍停在左端。
         Backup 'Ui\Gui.cs'
-        $lines = Lines 'Ui\Gui.cs'
-        $inSwitchAt = $false
-        $hit = 0
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i].Contains('internal static void SwitchAt(')) { $inSwitchAt = $true; continue }
-            if ($inSwitchAt -and $lines[$i].Contains('internal static void Switch(')) { $inSwitchAt = $false }
-            if ($inSwitchAt -and $lines[$i].Contains('34 * SwitchTexScale, 20 * SwitchTexScale')) {
-                $lines[$i] = $lines[$i].Replace('34 * SwitchTexScale, 20 * SwitchTexScale', '34, 20')
-                $hit++
-            }
-        }
-        if ($hit -ne 1) { throw "MUT-D48 命中 $hit 次（应为 1）" }
-        SetLines 'Ui\Gui.cs' $lines
+        ReplaceExact 'Ui\Gui.cs' 'Mathf.Lerp(track.x + inset, track.xMax - inset - thumbWidth, k)' 'track.x + inset'
     }
 
     'MUT-D49' {
@@ -3610,8 +3614,8 @@ switch ($Which) {
     }
     'MUT-10B5' {
         # 2B-1 回归：MaxInFlight 不再对 10-bit 减档，8-bit 路径被放宽/10-bit 内存上抬。
-        Backup 'Features\VideoRender\Pipeline\VideoFrameSource.cs'
-        ReplaceExact 'Features\VideoRender\Pipeline\VideoFrameSource.cs' 'if (bytesPerPixel == 8) limit = Math.Max(2, limit - 1);' 'if (false) limit = limit;'
+        Backup 'Features\VideoRender\Pipeline\RenderPipelineBudget.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderPipelineBudget.cs' 'if (bytesPerPixel == 8) limit = Math.Max(2, limit - 1);' 'if (false) limit = limit;'
     }
     'MUT-CI23' {
         # 2A-6/2B-1 回归：CI 能力断言不再检查 libx265 的 10-bit 像素格式。
@@ -4271,11 +4275,9 @@ switch ($Which) {
                 }' '                catch { }'
     }
     'MUT-UIR2' {
-        # UI02：移除凹槽贴图缓存，模拟每次滑条重绘创建新 Texture2D。
+        # 移除圆角贴图缓存，模拟每次滑块重绘创建新 Texture2D。
         Backup 'Ui/RoundedTex.cs'
-        ReplaceExact 'Ui/RoundedTex.cs' '            if (WellCache.TryGetValue(key, out Texture2D hit) && hit != null)
-                return hit;' ''
-        ReplaceExact 'Ui/RoundedTex.cs' '            WellCache[key] = t;' ''
+        ReplaceExact 'Ui/RoundedTex.cs' '            Cache[key] = tex;' ''
     }
     'MUT-UIR3' {
         # UI03：预设保存/应用均漏掉相机缩放开关。
@@ -4850,12 +4852,24 @@ switch ($Which) {
     'MUT-RB2' {
         # RR10/F17 回退为 Update 后恢复的 null 让出，帧末边界丢失。
         Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
-        ReplaceAfter 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'private WaitForEndOfFrame WaitForBackpressure()' 'return new WaitForEndOfFrame();' 'return null;'
+        ReplaceAfter 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'private WaitForEndOfFrame WaitForBackpressure(' 'return new WaitForEndOfFrame();' 'return null;'
     }
     'MUT-RB3' {
         # RR10 只钉托管 delta，没有暂停原生 scaled 时间。
         Backup 'Features/VideoRender/Patches/VideoRenderPatches.cs'
         ReplaceExact 'Features/VideoRender/Patches/VideoRenderPatches.cs' '        Time.timeScale = 0f;' '        Time.timeScale = backpressureTimeScale;'
+    }
+    'MUT-RB09' {
+        Backup 'Features/VideoRender/Pipeline/RenderStageTiming.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderStageTiming.cs' 'waiting && !encoderQueue && now - started' 'waiting && now - started'
+    }
+    'MUT-RB10' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '!encoderQueue && backpressureTiming.ReadbackTimedOut(now)' 'false'
+    }
+    'MUT-RB11' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'private bool Flush()' 'backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());' ''
     }
     'MUT-RB4' {
         # RR10 队列恢复后仍以暂停状态安排下一捕获帧。
@@ -4983,7 +4997,132 @@ switch ($Which) {
     'MUT-SHU7' {
         # SU26 F26-short-container：恢复该交互的旧故障路径。
         Backup 'Ui/ModernSettingsWindow.cs'
-        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            float subHeight = Gui.SegmentTabsH + (failures > 0 ? 32f : 0f);' '            float subHeight = Gui.SegmentTabsH;'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                y += 32f;' '                y += 0f;'
+    }
+    'MUT-UI-SUBTAB-FILL' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                bool selected = i == OnGui.CurrentSubTab;' '                bool selected = i == OnGui.CurrentSubTab;
+                if (selected) Gui.Fill(tab, Gui.SelectionFace);'
+    }
+    'MUT-UI-SUBTAB-HOVER' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'var textStyle = GUI.enabled && Gui.Hover(tab) ? _subtabHover : _subtab;' 'var textStyle = _subtab;'
+    }
+    'MUT-UMM-RETURN' {
+        # 再次打开 UMM 时，它会重绘上次选中的模组设置页。
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' 'if (_visible && GUILayout.Button(Loc.T("ui.windowkey"), Gui.ButtonStyle))' 'if (_visible)'
+    }
+    'MUT-UI-SLIDER-UNIT' {
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' 'GUILayout.Label(UnitOf(fmt(now)), Gui.LabelStyle' 'GUILayout.Label("", Gui.LabelStyle'
+    }
+    'MUT-UI-ESCAPE' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (!_escapeHeld && !consumed && !OnGui.HandleEscape())' 'if (!OnGui.HandleEscape())'
+    }
+    'MUT-UI-WINDOW-STEP' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'float elapsed = (float)(now - _lastFadeTime);' 'float elapsed = (float)Math.Min(now - _lastFadeTime, 1.0 / 30.0);'
+    }
+    'MUT-UI-WINDOW-SAVE' {
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' 'if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.mod.Path, "Configs.json")))' 'if (true)'
+    }
+    'MUT-UI-RF-RENDER' {
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' '                if (Features.VideoRender.VideoRender.TryStartRender(
+                        Features.VideoRender.VideoRender.RenderRange.FromTimeline()))
+                    ModernSettingsWindow.CloseForRender();' '                Features.VideoRender.VideoRender.StartRender();'
+    }
+    'MUT-UI-RF-RENDER-PAINT' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceAfter 'Ui/ModernSettingsWindow.cs' 'private void OnGUI()' 'if (_closeForRender || VideoRender.CapturesWholeScreen) return;' 'if (VideoRender.CapturesWholeScreen) return;'
+    }
+    'MUT-UI-RF-HOTKEY' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'Settings.WindowButton = ints.Value<int?>("window_button") ?? Settings.WindowButton;' 'Settings.WindowButton = (ints.Value<int?>("window_button") ?? Settings.WindowButton) is 277 ? 289 : (ints.Value<int?>("window_button") ?? Settings.WindowButton);'
+    }
+    'MUT-UI-RF-FOCUS' {
+        Backup 'Ui/TextField.cs'
+        ReplaceExact 'Ui/TextField.cs' 'Editing && e.rawType == EventType.MouseDown' 'Editing && e.type == EventType.MouseDown'
+    }
+    'MUT-UI-RF-INK' {
+        Backup 'Ui/TextField.cs'
+        ReplaceExact 'Ui/TextField.cs' '                    _singleLine.normal.textColor = basis.normal.textColor;' ''
+    }
+    'MUT-UI-RF-SCROLL' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            AdvanceDetails(elapsed);' '            if (_autoScrollSelection && !OnMenuAnimationActive()) _autoScrollSelection = false;
+            AdvanceDetails(elapsed);'
+    }
+    'MUT-UI-RF-OPEN' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '(_awaitingCapture || _show >= 1f)' '(!_presented || _show >= 1f)'
+    }
+    'MUT-UI-RF-CLOSE' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                _closing = true;
+                OnGui.CancelPendingInteraction();' '                _closing = true;
+                OnGui.CommitText();
+                OnGui.CancelPendingInteraction();'
+    }
+    'MUT-UI-RF-DRAFT' {
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' '            if (!ModernSettingsWindow.IsOpen && !ModernSettingsWindow.IsClosing)
+                RefreshForModernWindow();' '            RefreshForModernWindow();'
+    }
+    'MUT-UI-RF-SLIDER' {
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' 'else if (!Gui.IsDim && sliderInput)' 'else if (!Gui.IsDim && sliderInput && !commit)'
+    }
+    'MUT-UI-RF-REOPEN' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (_open || VideoRender.CapturesWholeScreen) return;' 'if (_open) return;'
+    }
+    'MUT-UI-REPLAY-HEIGHT' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'Gui.ModernMode ? GUILayout.ExpandHeight(true) : GUILayout.Height(300f)' 'GUILayout.Height(300f)'
+    }
+    'MUT-UI-APPEARANCE' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'Appearance = AppearanceSettings.Export(),' 'Appearance = new JObject(),'
+    }
+    'MUT-UI-CLASSIC' {
+        Backup 'State/AppearanceSettings.cs'
+        ReplaceExact 'State/AppearanceSettings.cs' '            colors = Defaults;' '            colors = (uint[])colors.Clone();'
+    }
+    'MUT-UI-TREE-DEPTH' {
+        Backup 'Ui/SettingsMenuNode.cs'
+        ReplaceExact 'Ui/SettingsMenuNode.cs' 'if (expanded <= 0f) return;' 'if (depth > 1 || expanded <= 0f) return;'
+    }
+    'MUT-UI-TREE-REVERSE' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'out float phase) ? phase : 0f;' 'out float phase) ? (_expanded.Contains(node) ? phase : phase * phase) : 0f;'
+    }
+    'MUT-UI-SCROLL-CACHE' {
+        Backup 'Ui/Gui.cs'
+        ReplaceExact 'Ui/Gui.cs' '            if (_scrollSkin == null)' '            if (true)'
+    }
+    'MUT-UI-MENU-ELAPSED' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'float elapsed = Time.unscaledDeltaTime;' 'float elapsed = Math.Min(Time.unscaledDeltaTime, 1f / 30f);'
+    }
+    'MUT-UI-DETAIL-SYNC' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            _detailFrom = rowReveal;' '            _detailFrom = 1f;'
+    }
+    'MUT-UI-DETAIL-PAINT' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                    Gui.WindowOpacity *= reveal;' '                    Gui.WindowOpacity *= 1f;'
+    }
+    'MUT-UI-TREE-STAGGER' {
+        Backup 'Ui/SettingsMenuNode.cs'
+        ReplaceExact 'Ui/SettingsMenuNode.cs' 'float delayStep = Math.Min(0.075f, 0.36f / Math.Max(1, gaps));' 'float delayStep = 0f;'
+    }
+    'MUT-UI-MENU-ICONS' {
+        Backup 'SpectreReplay.csproj'
+        ReplaceExact 'SpectreReplay.csproj' 'SpectreReplay.MenuIcons.%(Filename)%(Extension)' 'MenuIcons.%(Filename)%(Extension)'
     }
     'MUT-SHU8' {
         # SU28 F28-dropdown：恢复该交互的旧故障路径。
@@ -5823,6 +5962,80 @@ switch ($Which) {
         Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
         ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'CursorTrackSampler.Sample(CursorTrack, frameSongPosition.Value,' 'CursorTrackSampler.Sample(CursorTrack, VideoRender.PinnedSongPosition,'
     }
+    'MUT-AP01' {
+        Backup 'Features/VideoRender/Pipeline/RenderPipelineBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPipelineBudget.cs' 'QueueCapacity = (int)Math.Max(2, Math.Min(preferredQueue, (slots - 4 - 2 * MaxInFlight) / 2));' 'QueueCapacity = 64;'
+    }
+    'MUT-AP02' {
+        Backup 'Features/VideoRender/Pipeline/RenderPipelineBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPipelineBudget.cs' 'if (bytesPerPixel != 4 && bytesPerPixel != 8 || hdr10 && bytesPerPixel != 8)' 'if (false)'
+    }
+    'MUT-AP03' {
+        Backup 'Features/VideoRender/Pipeline/RenderPipelineBudget.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderPipelineBudget.cs' 'LimitBytes = Math.Max(TargetBytes,' 'LimitBytes = Math.Min(TargetBytes,'
+    }
+    'MUT-AP04' {
+        Backup 'Features/VideoRender/Pipeline/RenderStageTiming.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderStageTiming.cs' '            samples++;' ''
+    }
+    'MUT-AP05' {
+        Backup 'Features/VideoRender/Pipeline/RenderStageTiming.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderStageTiming.cs' 'if (waiting && encoderQueue == forEncoder) return;' ''
+    }
+    'MUT-AP06' {
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'CopyTiming.Record(copyStarted, System.Diagnostics.Stopwatch.GetTimestamp());' ''
+    }
+    'MUT-AP07' {
+        Backup 'Features/VideoRender/Pipeline/FrameBufferOwnership.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/FrameBufferOwnership.cs' 'spareLimit = Math.Max(1, limit);' 'spareLimit = Math.Max(spareLimit, limit);'
+    }
+    'MUT-AP08' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'frames.SetSparePoolLimit(frames.Budget.SpareCapacity);' 'frames.SetSparePoolLimit(encoder.QueueCapacity + frames.MaxInFlight);'
+    }
+    'MUT-AP09' {
+        # 取消时仍在写入的操作不在累计中，必须标记为部分快照而非完整最终统计。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'scope=teardown_snapshot; incomplete_operations=excluded' 'scope=final'
+    }
+    'MUT-AP10' {
+        # Execute Begin with a real queue whose actual capacity disagrees with the shared plan.
+        Backup 'Features/VideoRender/Pipeline/VideoEncoder.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoEncoder.cs' 'QueueCapacity = Budget.QueueCapacity;' 'QueueCapacity = Math.Max(1, Budget.QueueCapacity - 1);'
+    }
+    'MUT-AP11' {
+        # The real resize path must dispose the old encoder before constructing its replacement.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'encoder, current => current.Dispose(), current => current.HasActiveWorker))' 'encoder, current => { }, current => current.HasActiveWorker))'
+    }
+    'MUT-AP12' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '+ "; readback={" + frames?.ReadbackTiming + "}; copy={" + frames?.CopyTiming + "}"' '+ "; readback={}; copy={}"'
+    }
+    'MUT-AP13' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        frames.Budget.EnsureCompatible(encoder.Budget);' ''
+    }
+    'MUT-AP14' {
+        # Restore independently sampled timing counters while writers are committing updates.
+        Backup 'Features/VideoRender/Pipeline/RenderStageTiming.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderStageTiming.cs' "        lock (gate)`n            return new Statistics(samples, totalTicks, maxTicks);" '        return new Statistics(samples, totalTicks, maxTicks);'
+    }
+    'MUT-AP15' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'if (!EncoderPreStartOwnership<VideoEncoder>.CanReplaceAfterDispose(' 'if (false && !EncoderPreStartOwnership<VideoEncoder>.CanReplaceAfterDispose('
+    }
+    'MUT-AP16' {
+        # Removing the assignment is equivalent: the frame source already starts with
+        # the same planned pool limit. Inject an actually wrong capacity instead.
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        frames.SetSparePoolLimit(frames.Budget.SpareCapacity);' '        frames.SetSparePoolLimit(1);'
+    }
+    'MUT-AP17' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            + "; readback_fifo_pending=" + (frames?.InFlight ?? 0)' ''
+    }
     default {
         throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-MUX3 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14）"
     }
@@ -5848,6 +6061,8 @@ if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
 $runArgs = @('--no-build', '-c', 'Release')
 if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
 elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
+elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }
+elseif ($Which -match '^MUT-UI-RF-') { $runArgs += @('--', '--shipping-ui') }
 elseif ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
 $out = & dotnet run @runArgs 2>&1
 $runExit = $LASTEXITCODE
@@ -5867,7 +6082,7 @@ if (($good.Count + $bad.Count) -eq 0) {
     $out | Select-Object -Last 15 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
     exit 2
 }
-if ($followupExpected.ContainsKey($Which) -and @($out | Where-Object { $_ -match 'fixture failed:' }).Count -gt 0) {
+if ($followupExpected.ContainsKey($Which) -and @($out | Where-Object { $_ -match 'fixture failed:|\berror CS\d+:' }).Count -gt 0) {
     Write-Host '✗ fixture 编译/执行异常，不能算作行为断言检出' -ForegroundColor Red
     exit 2
 }

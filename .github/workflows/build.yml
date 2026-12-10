@@ -214,6 +214,28 @@ jobs:
           name: ffmpeg-capability
           path: ffmpeg-encoders.txt
 
+      - name: Prepare release notes from CHANGELOG
+        shell: pwsh
+        run: |
+          $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw
+          $match = [regex]::Match($changelog, '(?ms)^## \[[0-9]+\.[0-9]+\.[0-9]+\].*?(?=^## \[|\z)')
+          if (-not $match.Success) { throw 'CHANGELOG.md 缺少数字版本标题' }
+          $tag = $env:RELEASE_TAG
+          $install = @"
+          安装 / Install：
+          1. 安装 [UnityModManager](https://www.nexusmods.com/site/mods/21)
+          2. 解压 ``SpectreReplay-$tag.zip``，把 ``SpectreReplay.dll`` 与 ``info.json``
+             放入 ``UnityModManager/ADOfAI/Mods/SpectreReplay/``
+             （``info.json`` 是 loader 发现模组的唯一依据，缺了它 DLL 不会被加载）
+          3. 视频渲染需要 ffmpeg：下载本页 ``ffmpeg.exe``（Windows x64），
+             放入 mod 目录、游戏根目录或 PATH 任一位置
+
+          "@
+          [System.IO.File]::WriteAllText(
+            (Join-Path $PWD 'release-notes.md'),
+            ($install.TrimEnd() + "`n`n" + $match.Value.TrimEnd() + "`n"),
+            [System.Text.UTF8Encoding]::new($false))
+
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
@@ -226,12 +248,6 @@ jobs:
           # 不写时 softprops 默认建成正式版，预发布 tag 会直接出现在
           # 所有用户的"最新版本"里——而它按定义还不是发布候选。
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
-          generate_release_notes: true
-          body: |
-            安装 / Install：
-            1. 安装 [UnityModManager](https://www.nexusmods.com/site/mods/21)
-            2. 解压 `SpectreReplay-${{ env.RELEASE_TAG }}.zip`，把 `SpectreReplay.dll` 与 `info.json`
-               放入 `UnityModManager/ADOfAI/Mods/SpectreReplay/`
-               （`info.json` 是 loader 发现模组的唯一依据，缺了它 DLL 不会被加载）
-            3. 视频渲染需要 ffmpeg：下载本页 `ffmpeg.exe`（Windows x64），
-               放入 mod 目录、游戏根目录或 PATH 任一位置
+          # 发布正文以 CHANGELOG.md 为准；自动生成说明会覆盖原有更新日志。
+          generate_release_notes: false
+          body_path: release-notes.md

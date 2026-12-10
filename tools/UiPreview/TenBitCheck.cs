@@ -17,6 +17,7 @@ internal static class TenBitCheck
         int total = 0, failed = 0;
         string fs = Read("Features/VideoRender/Pipeline/VideoFrameSource.cs");
         string enc = Read("Features/VideoRender/Pipeline/VideoEncoder.cs");
+        string budget = Read("Features/VideoRender/Pipeline/RenderPipelineBudget.cs");
         string job = Read("Features/VideoRender/Pipeline/VideoRenderJob.cs");
         string settings = Read("State/Settings.cs");
         string cfg = Read("State/ConfigManager.cs");
@@ -37,15 +38,18 @@ internal static class TenBitCheck
         Check(fs.Contains("RenderTextureFormat.ARGB64", StringComparison.Ordinal)
             && fs.Contains("GraphicsFormat.R16G16B16A16_UNorm", StringComparison.Ordinal),
             "② 采集用 ARGB64 + GraphicsFormat 回读");
-        Check(fs.Contains("if (bytesPerPixel == 8) limit = Math.Max(2, limit - 1);", StringComparison.Ordinal),
+        Check(budget.Contains("if (bytesPerPixel == 8) limit = Math.Max(2, limit - 1);", StringComparison.Ordinal)
+            && fs.Contains("internal int MaxInFlight => Budget.MaxInFlight;", StringComparison.Ordinal),
             "② MaxInFlight 先按像素，再对 10-bit 减一档");
         Check(fs.Contains("bytesPerPixel = (tenBit || hdr10) ? 8 : 4;", StringComparison.Ordinal)
-            && fs.Contains("frameBytes = Width * Height * bytesPerPixel;", StringComparison.Ordinal),
+            && fs.Contains("frameBytes = Budget.FrameBytes;", StringComparison.Ordinal)
+            && budget.Contains("long size = checked(pixels * bytesPerPixel);", StringComparison.Ordinal),
             "② 帧字节按 8/4 切换");
         Check(enc.Contains("\"rgba64le\"", StringComparison.Ordinal)
             && enc.Contains("\"yuv420p10le\"", StringComparison.Ordinal),
             "② ffmpeg 输入 rgba64le / 输出 yuv420p10le");
-        Check(enc.Contains("QueueCapacity = Math.Max(2, Math.Min(64, 268435456 / (width * height * (hdr10 ? 12 : bytesPerPixel))));", StringComparison.Ordinal),
+        Check(enc.Contains("QueueCapacity = Budget.QueueCapacity;", StringComparison.Ordinal)
+            && budget.Contains("long scratch = hdr10 ? checked(pixels * 12) : 0;", StringComparison.Ordinal),
             "② 队列容量按 bytesPerPixel/HDR10 限容");
         Check(enc.Contains("bool h264Hw = candidate == Codec.NvencH264 || candidate == Codec.QsvH264 || candidate == Codec.AmfH264;", StringComparison.Ordinal)
             && enc.Contains("if (tenBit && h264Hw)", StringComparison.Ordinal),

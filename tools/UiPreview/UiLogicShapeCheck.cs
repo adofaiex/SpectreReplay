@@ -247,7 +247,7 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "⑪b 开关必须有 hover 反馈",
                 "Ui\\Gui.cs",
-                s => MethodUsesHover(s, "Switch", "PillOffHover"));
+                s => MethodUsesHover(s, "SwitchAt", "Lighten(face, 0.12f)"));
             fail += Check(projectRoot,
                 "⑪c 输入框必须有 hover 反馈",
                 "Ui\\TextField.cs",
@@ -323,22 +323,15 @@ namespace UiPreview
                 "⑬c4 独立 IMGUI 窗口必须有开合与页切换动画",
                 "Ui\\\\ModernSettingsWindow.cs",
                 s => s.Contains("_show = Mathf.MoveTowards", StringComparison.Ordinal)
+                    && s.Contains("AdvanceWindowFade(Time.realtimeSinceStartupAsDouble)", StringComparison.Ordinal)
+                    && s.Contains("EventType.Repaint && !_presented", StringComparison.Ordinal)
                     && s.Contains("_pageT = Mathf.MoveTowards", StringComparison.Ordinal)
-                    // Win11 式开合：0.72→1.0 放大 + 从下方 22% 升起。
-                    && s.Contains("float animScale = 0.72f + 0.28f * ease;", StringComparison.Ordinal)
-                    && s.Contains("(1f - ease) * h * 0.22f", StringComparison.Ordinal)
-                    && s.Contains("_tabRailX = Mathf.Lerp(_tabRailX, selX, k);", StringComparison.Ordinal)
-                    && s.Contains("_tabRailW = Mathf.Lerp(_tabRailW, selW, k);", StringComparison.Ordinal)
-                    // 玻璃只在打开时抓一次；移动/缩放靠 UV 裁剪，不再重抓。
-                    && s.Contains("StartCoroutine(CaptureGlass(true))", StringComparison.Ordinal));
+                    && s.Contains("(1f - _pageT) * 6f", StringComparison.Ordinal)
+                    && s.Contains("StartCoroutine(CaptureGlass())", StringComparison.Ordinal));
             fail += Check(projectRoot,
-                "⑬c18 独立窗口投影必须走 9-slice 样式绘制",
+                "⑬c18 抓帧期间隐藏窗口，避免模糊自己的控件",
                 "Ui\\\\ModernSettingsWindow.cs",
-                s => s.Contains("private GUIStyle ModernShadowStyle()", StringComparison.Ordinal)
-                    && s.Contains("normal.background = RoundedTex.Shadow()", StringComparison.Ordinal)
-                    && s.Contains("border = new RectOffset(48, 48, 48, 48)", StringComparison.Ordinal)
-                    && s.Contains("ModernShadowStyle().Draw(", StringComparison.Ordinal)
-                    && s.Contains("false, false, false, false)", StringComparison.Ordinal));
+                s => (MethodBody(s, "OnGUI") ?? "").Contains("|| _awaitingCapture) return;", StringComparison.Ordinal));
             fail += Check(projectRoot,
                 "⑬c5 独立 IMGUI 窗口内容必须复用 OnGui.DrawPanel，不许复制页面状态机",
                 "Ui\\\\ModernSettingsWindow.cs",
@@ -352,7 +345,7 @@ namespace UiPreview
                 "Ui\\\\OnGui.cs",
                 s => CountOccurrences(s, "DrawPage();") == 1);
             fail += Check(projectRoot,
-                "⑬c10 玻璃背景必须在 LateUpdate 按像素方向裁剪、OnGUI 只整张画",
+                "⑬c10 帧末抓游戏合成画面，做高斯滤波再铺满窗口",
                 "Ui\\\\ModernSettingsWindow.cs",
                 // **不许把游戏相机重新渲染一遍当玻璃底。** 重渲染只有相机原始
                 // 输出：后处理、UI、backgroundFlash 之类按当前状态叠的效果全丢，
@@ -361,17 +354,18 @@ namespace UiPreview
                 s => s.Contains("ScreenCapture.CaptureScreenshotIntoRenderTexture(full)", StringComparison.Ordinal)
                     && !s.Contains("TryCaptureScene", StringComparison.Ordinal)
                     && !s.Contains("SceneCameras", StringComparison.Ordinal)
-                    // UV 换算挪进 LateUpdate（IMGUI 之外，按渲染像素方向算），
-                    // OnGUI 里只做整张 DrawTexture——方向不再依赖两套坐标系
-                    // 组合，镜像/翻转都无从谈起。裁剪只在窗口矩形变化时做，
-                    // LateUpdate 在渲染前，不会把半画的 UI 写进临时 RT。
-                    && s.Contains("private void DrawGlass()", StringComparison.Ordinal)
-                    && s.Contains("private void LateUpdate()", StringComparison.Ordinal)
-                    && s.Contains("Graphics.Blit(_glassFull, next, uvScale, uvOff)", StringComparison.Ordinal)
-                    && s.Contains("GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill,", StringComparison.Ordinal)
-                    && GlassCropTracksSourceAxes(s)
-                    && !s.Contains("_glassRecaptureFrame", StringComparison.Ordinal)
-                    && !s.Contains("DrawTextureWithTexCoords", StringComparison.Ordinal));
+                    && s.Contains("yield return new WaitForEndOfFrame()", StringComparison.Ordinal)
+                    && s.Contains("new Vector2(0.5f / w, 0.5f / h)", StringComparison.Ordinal)
+                    && s.Contains("pair < 4", StringComparison.Ordinal)
+                    && s.Contains("Graphics.Blit(reduced, scratch, Vector2.one, halfTexel);", StringComparison.Ordinal)
+                    && s.Contains("Graphics.Blit(scratch, reduced, Vector2.one, -halfTexel);", StringComparison.Ordinal)
+                    && !s.Contains(".ReadPixels(", StringComparison.Ordinal)
+                    && s.Contains("RenderTexture.ReleaseTemporary(_glass)", StringComparison.Ordinal)
+                    && s.Contains("new Vector2(1f, flip ? -1f : 1f)", StringComparison.Ordinal)
+                    && s.Contains("GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill, false)", StringComparison.Ordinal));
+            fail += Check(projectRoot, "全屏回放文件列表按剩余空间展开", "Pages/PlaybackPage.cs",
+                s => s.Contains("Gui.ModernMode ? GUILayout.ExpandHeight(true) : GUILayout.Height(300f)", StringComparison.Ordinal)
+                    && s.Contains("Gui.ScrollArea(\"playback.files\", listHeight", StringComparison.Ordinal));
             // 2026-11-06 用户报热键关窗后鼠标失效。
             //
             //    根因形状是“视觉已请求关闭，但 _open 要等动画结束才翻假”：
@@ -412,9 +406,9 @@ namespace UiPreview
                 s => s.Contains("internal static int Pos = 3;",
                     StringComparison.Ordinal));
             fail += Check(projectRoot,
-                "⑬c17 IMGUI 顶栏必须绘制品牌标记而不是白色占位方块",
+                "⑬c17 两种侧栏布局均按分类绘制内嵌图标，不画白色占位方块",
                 "Ui\\\\ModernSettingsWindow.cs",
-                s => BrandMarkDrawn(s));
+                MenuIconsDrawn);
             fail += Check(projectRoot,
                 "5d Menu 键兜底必须先探测 SkyHook，不能再无条件覆盖",
                 "Features\\Replay\\Runtime\\KeyViewerBridge.cs",
@@ -436,8 +430,7 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "⑬c8 窗口选中态不得换亮底",
                 "Ui\\\\ModernSettingsWindow.cs",
-                s => s.Contains("_style.focused.background = bg;", StringComparison.Ordinal)
-                    && s.Contains("_style.onFocused.background = bg;", StringComparison.Ordinal));
+                s => s.Contains("DrawFadingWindow, GUIContent.none, GUIStyle.none)", StringComparison.Ordinal));
             fail += Check(projectRoot,
                 "⑬c6 现代行必须交给 GUILayout 排布，避免固定高度截断/空白",
                 "Ui\\\\OnGui.cs",
@@ -735,43 +728,28 @@ namespace UiPreview
                 + Check(projectRoot,
                 "列表滚动区不强制显示水平滚动条",
                 "Ui\\Gui.cs",
-                s => s.Contains("BeginScrollView(pos, false, false, GUILayout.Height(height))", StringComparison.Ordinal));
-            // 横向滚动条的自定义外观（2026-11-07）：行内容比可视区宽时
-            // alwaysShowHorizontal=false 也会自动出条，不换装就是一条 Unity
-            // 默认灰条插在自绘 UI 里。判据收在 ScrollArea 方法体内：
-            // ModernScrollView 与它共用同一套换装代码形状，整文件搜会把
-            // 「换装加错了函数」也判绿（本轮真实踩过一次）。
+                s => (MethodBody(s, "ScrollArea") ?? "").Contains("BeginScrollView(pos, false, false, height)", StringComparison.Ordinal));
+            // 内容溢出时水平条也必须使用私有皮肤；只配置样式但 ScrollArea 不使用它仍应报错。
             fail += Check(projectRoot,
                 "横向滚动条必须与竖向同一套自绘外观（ScrollArea 进区换装、出区还原）",
                 "Ui\\Gui.cs",
                 s =>
                 {
-                    string body = MethodBody(s, "ScrollArea") ?? "";
-                    return s.Contains("_barH = new GUIStyle(GUI.skin.horizontalScrollbar)", StringComparison.Ordinal)
-                    && s.Contains("_barHThumb = new GUIStyle(GUI.skin.horizontalScrollbarThumb)", StringComparison.Ordinal)
-                        && body.Contains("GUI.skin.horizontalScrollbar = _barH;", StringComparison.Ordinal)
-                        && body.Contains("GUI.skin.horizontalScrollbarThumb = _barHThumb;", StringComparison.Ordinal)
-                        && body.Contains("GUI.skin.horizontalScrollbarLeftButton = _barBtn;", StringComparison.Ordinal)
-                        && body.Contains("GUI.skin.horizontalScrollbarRightButton = _barBtn;", StringComparison.Ordinal)
-                        && body.Contains("GUI.skin.horizontalScrollbar = barH;", StringComparison.Ordinal)
-                        && body.Contains("GUI.skin.horizontalScrollbarThumb = thumbH;", StringComparison.Ordinal);
+                    string setup = MethodBody(s, "UseScrollSkin") ?? "";
+                    return (MethodBody(s, "ScrollArea") ?? "").Contains("using (UseScrollSkin())", StringComparison.Ordinal)
+                        && setup.Contains("skin.horizontalScrollbar = _barH;", StringComparison.Ordinal)
+                        && setup.Contains("skin.horizontalScrollbarThumb = _barHThumb;", StringComparison.Ordinal)
+                        && setup.Contains("skin.horizontalScrollbarLeftButton = _barBtn;", StringComparison.Ordinal)
+                        && setup.Contains("skin.horizontalScrollbarRightButton = _barBtn;", StringComparison.Ordinal)
+                        && s.Contains("public void Dispose() => GUI.skin = _previous;", StringComparison.Ordinal);
                 });
-            // 开关像素（2026-11-08 用户报「开关像素太低」）：现代窗把界面包在
-            // GUI.matrix 里放大 ~1.15 倍，经典面板还要吃 UMM ScaleGUI；34×20
-            // 的 1:1 贴图非整数拉伸后圆角只剩一两像素可插值，看起来像台阶。
-            // 判据：两处开关都必须按超采样倍数取贴图。
             fail += Check(projectRoot,
-                "开关贴图必须超采样绘制（非整数 UI 缩放下 1:1 贴图会出像素台阶）",
+                "扁平开关共用主题颜色和绘制，滑块左右位置区分状态",
                 "Ui\\Gui.cs",
-                s => s.Contains("SwitchTexScale = 4;", StringComparison.Ordinal)
-                    && (MethodBody(s, "SwitchAt") ?? "").Contains(
-                        "34 * SwitchTexScale, 20 * SwitchTexScale", StringComparison.Ordinal)
-                    && (MethodBody(s, "SwitchAt") ?? "").Contains(
-                        "14 * SwitchTexScale, 14 * SwitchTexScale", StringComparison.Ordinal)
-                    && (MethodBody(s, "Switch") ?? "").Contains(
-                        "34 * SwitchTexScale, 20 * SwitchTexScale", StringComparison.Ordinal)
-                    && (MethodBody(s, "Switch") ?? "").Contains(
-                        "14 * SwitchTexScale, 14 * SwitchTexScale", StringComparison.Ordinal));
+                s => MethodBody(s, "SwitchAt") is string paint
+                    && paint.Contains("Mathf.Lerp(track.x + inset, track.xMax - inset - thumbWidth, k)", StringComparison.Ordinal)
+                    && paint.Contains("Fill(thumb, Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent, k))", StringComparison.Ordinal)
+                    && (MethodBody(s, "Switch") ?? "").Contains("SwitchAt(labelKey, hitArea, value)", StringComparison.Ordinal));
             // 去特效预设（2026-11-08 用户要求「多配置」）：白名单必须恰好覆盖
             // 26 个可预设项（25 个 bool + 缩放值）。少一个 = 导入静默漏项，
             // 多一个 = 有人把授权类开关（总开关/允许覆盖存盘）混了进来。
@@ -1952,13 +1930,9 @@ namespace UiPreview
                 && code.Contains("GUI.Window(0x53524D", StringComparison.Ordinal)
                 && code.Contains("Input.GetKeyDown((KeyCode)Settings.WindowButton)", StringComparison.Ordinal)
                 && code.Contains("Gui.ViewportOverride = area;", StringComparison.Ordinal)
-                && code.Contains("private void HandleDrag(Rect area)", StringComparison.Ordinal)
-                // 拖动写位升级为带边界 Clamp 的写法（负值会触发"未设置=居中"
-                // 哨兵，窗口拖到左/上边界时跳回中间）。判据钉 Clamp 调用本身。
-                && code.Contains("Settings.WindowX = Mathf.Clamp(", StringComparison.Ordinal)
-                // 尺寸调整把手（右下角）也是"独立窗口"形态的一部分。
-                && code.Contains("private void HandleResize(Rect area)", StringComparison.Ordinal)
-                && code.Contains("Settings.CommitSafe();", StringComparison.Ordinal)
+                && code.Contains("new Rect(0f, 0f, Screen.width / scale, Screen.height / scale)", StringComparison.Ordinal)
+                && code.Contains("DrawNavigation(new Rect(margin, top, left - margin", StringComparison.Ordinal)
+                && code.Contains("new Rect(left, top, area.width - left - margin", StringComparison.Ordinal)
                 && !code.Contains("UnityModManager.ModEntry", StringComparison.Ordinal);
         }
 
@@ -1970,16 +1944,9 @@ namespace UiPreview
 
             int closeFlag = setOpen.IndexOf("_open = false;", StringComparison.Ordinal);
             int closeClear = setOpen.IndexOf("UiInputBlock.Clear();", StringComparison.Ordinal);
-            int blockFlag = drawWindow.IndexOf("bool blockWindowInput = !_closing;", StringComparison.Ordinal);
-            int blockGate = drawWindow.IndexOf("if (blockWindowInput)", StringComparison.Ordinal);
-            int drawPlace = drawWindow.IndexOf("UiInputBlock.Place(", StringComparison.Ordinal);
-            int drawClear = drawWindow.IndexOf("UiInputBlock.Clear();", StringComparison.Ordinal);
             return closeFlag >= 0
                 && closeClear > closeFlag
-                && blockFlag >= 0
-                && blockGate > blockFlag
-                && drawPlace > blockGate
-                && drawClear > drawPlace;
+                && drawWindow.Contains("if (_open) BlockScreen();", StringComparison.Ordinal);
         }
 
         private static bool ToastCornerPositions(string code)
@@ -1997,18 +1964,8 @@ namespace UiPreview
 
         private static bool ModernBodyBackground(string code)
         {
-            return code.Contains(
-                    "private const float BodyBgAlpha = 0.52f;",
-                    StringComparison.Ordinal)
-                && code.Contains(
-                    "border = new RectOffset(8, 8, 8, 8),",
-                    StringComparison.Ordinal)
-                && code.Contains(
-                    "GUI.Box(Gui.Snap(body), GUIContent.none, BodyBgStyle());",
-                    StringComparison.Ordinal)
-                && code.Contains(
-                    "BodyBgAlpha * EaseOut(_show) * pageEase * subEase) * Gui.Tint;",
-                    StringComparison.Ordinal);
+            return code.Contains("Gui.Theme(AppearanceColor.Panel)", StringComparison.Ordinal)
+                && code.Contains("Gui.Fill(body, Panel);", StringComparison.Ordinal);
         }
 
         private static bool ToastLongTextFits(string code)
@@ -2026,17 +1983,15 @@ namespace UiPreview
                     StringComparison.Ordinal);
         }
 
-        private static bool BrandMarkDrawn(string code)
+        private static bool MenuIconsDrawn(string code)
         {
-            return code.Contains(
-                    "GUI.Box(Gui.Snap(mark), GUIContent.none, BrandMarkStyle());",
-                    StringComparison.Ordinal)
-                && code.Contains(
-                    "RoundedTex.Get(24, 24, 6,",
-                    StringComparison.Ordinal)
-                && code.Contains(
-                    "\"▶\", ModernMarkStyle()",
-                    StringComparison.Ordinal);
+            string flat = MethodBody(code, "DrawNavigation") ?? "";
+            string tree = MethodBody(code, "DrawMenuRows") ?? "";
+            string draw = MethodBody(code, "DrawMenuIcon") ?? "";
+            return flat.Contains("DrawMenuIcon(OnGui.Menu[i].Key,", StringComparison.Ordinal)
+                && tree.Contains("DrawMenuIcon(row.Node.Key,", StringComparison.Ordinal)
+                && draw.Contains("ImageConversion.LoadImage(icon,", StringComparison.Ordinal)
+                && draw.Contains("icon, ScaleMode.ScaleToFit)", StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -3044,21 +2999,6 @@ namespace UiPreview
         }
 
         /// <summary>
-        /// 玻璃裁剪的 Y 轴必须使用抓帧平台方向：
-        /// uvScale.y 为负、窗口顶边 offset 为 1-y/H。三段全钉，
-        /// 缺一边都会重新出现上下镜像/错位。
-        /// </summary>
-        private static bool GlassCropTracksSourceAxes(string code)
-        {
-            string body = MethodBody(code, "LateUpdate");
-            return body != null
-                && body.Contains("w / Screen.width", StringComparison.Ordinal)
-                && body.Contains("h / Screen.height * (flip ? -1f : 1f)", StringComparison.Ordinal)
-                && body.Contains("flip ? 1f - y / Screen.height", StringComparison.Ordinal)
-                && body.Contains(": 1f - (y + h) / Screen.height", StringComparison.Ordinal);
-        }
-
-        /// <summary>
         /// 滑条右侧的数值是否真的是**可编辑自绘输入框**。
         ///
         /// 判据落在 <c>RowSlider</c> 方法体内，不整文件搜：OnGui.cs 别处
@@ -3084,7 +3024,7 @@ namespace UiPreview
             string commit = MethodBody(code, "Commit");
             if (row == null || modern == null || draw == null || register == null || commit == null) return false;
             // 两种布局必须接到同一真实提交链，不能靠别处一个闲置 Draw/GetField 蒙混过关。
-            const string Call = "DrawSliderField(labelKey, field, value, now, min, max, fmt, onChange)";
+            const string Call = "DrawSliderField(labelKey, field, value, now, sliderInput, min, max, fmt, onChange)";
             return row.Contains(Call, StringComparison.Ordinal) && modern.Contains(Call, StringComparison.Ordinal)
                 && draw.Contains("RegisterSliderField(key, value, min, max, format, changed)", StringComparison.Ordinal)
                 && draw.Contains("TextField field = draft.Field;", StringComparison.Ordinal)

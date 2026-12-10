@@ -6,8 +6,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace UiPreview;
 
-// Execute the real button handler; rendering, the main-thread pump and the window
-// are boundary doubles. This checks the UI contract, not a Unity render session.
+// Execute the real button handler with render and window boundary doubles.
+// ShippingUiCheck exercises the real window's transition on Update.
 internal static class RenderWindowCheck
 {
     internal static int Run()
@@ -32,8 +32,6 @@ internal static class RenderWindowCheck
 
     private const string Fixture = """
 using System;
-using System.Collections.Generic;
-using SpectreReplay;
 using SpectreReplay.Pages;
 using SpectreReplay.Ui;
 using SpectreReplay.Features.VideoRender;
@@ -45,32 +43,32 @@ public static class RenderRepairFixture_RenderWindow
     {
         Reset();
         Pages.ClickStart();
-        MainThread.Drain();
+        ModernSettingsWindow.Update();
         bool accepted = ModernSettingsWindow.CloseCalls == 1 && VideoRender.StartCalls == 1;
 
         Reset();
         VideoRender.Accept = false;
         Pages.ClickStart();
-        MainThread.Drain();
-        bool refused = ModernSettingsWindow.CloseCalls == 0 && MainThread.Pending == 0
+        ModernSettingsWindow.Update();
+        bool refused = ModernSettingsWindow.CloseCalls == 0 && !ModernSettingsWindow.ClosePending
             && VideoRender.StartCalls == 1 && Debug.Errors == 0;
 
         Reset();
         Pages.ClickStart();
-        bool deferred = ModernSettingsWindow.CloseCalls == 0 && MainThread.Pending == 1;
-        MainThread.Drain();
+        bool deferred = ModernSettingsWindow.CloseCalls == 0 && ModernSettingsWindow.ClosePending;
+        ModernSettingsWindow.Update();
 
         Reset();
         VideoRender.Throw = true;
         bool escaped = false;
         try { Pages.ClickStart(); } catch { escaped = true; }
-        MainThread.Drain();
+        ModernSettingsWindow.Update();
         bool error = !escaped && Debug.Errors == 1 && ModernSettingsWindow.CloseCalls == 0
-            && MainThread.Pending == 0 && VideoRender.StartCalls == 1;
+            && !ModernSettingsWindow.ClosePending && VideoRender.StartCalls == 1;
 
         Reset();
         Pages.ClickStart();
-        MainThread.Drain();
+        ModernSettingsWindow.Update();
         bool range = VideoRender.TimelineReads == 1 && VideoRender.Received.Token == 73
             && VideoRender.StartCalls == 1;
 
@@ -85,7 +83,7 @@ public static class RenderRepairFixture_RenderWindow
 
     private static void Reset()
     {
-        MainThread.Queue.Clear();
+        ModernSettingsWindow.ClosePending = false;
         ModernSettingsWindow.CloseCalls = 0;
         VideoRender.Accept = true;
         VideoRender.Throw = false;
@@ -94,22 +92,21 @@ public static class RenderRepairFixture_RenderWindow
     }
 }
 
-namespace SpectreReplay
-{
-    internal static class MainThread
-    {
-        internal static readonly Queue<Action> Queue = new();
-        internal static int Pending => Queue.Count;
-        internal static void Defer(Action action) => Queue.Enqueue(action);
-        internal static void Drain() { while (Queue.Count > 0) Queue.Dequeue()(); }
-    }
-}
 namespace SpectreReplay.Ui
 {
     internal static class ModernSettingsWindow
     {
         internal static int CloseCalls;
+        internal static bool ClosePending;
+        internal static void CloseForRender() => ClosePending = true;
         internal static void Close() => CloseCalls++;
+
+        internal static void Update()
+        {
+            if (!ClosePending) return;
+            ClosePending = false;
+            Close();
+        }
     }
 }
 namespace SpectreReplay.Features.VideoRender

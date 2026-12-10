@@ -69,12 +69,14 @@ internal static class VideoRender
         // 捕获阶段预计剩余秒数；<0 = 暂不可估（捕获未开始/已进入收尾）
         internal double EtaSeconds = -1;
         internal double CaptureSeconds, DrainSeconds, MuxSeconds;
+        internal string PipelineSummary = "";
     }
 
     internal static Phase CurrentPhase { get; set; } = Phase.Idle;
     internal static Snapshot Current { get; } = new Snapshot();
     internal static VideoRenderJob Job { get; private set; }
     internal static bool Active => Job != null;
+    internal static bool CapturesWholeScreen => Job?.CapturesWholeScreen == true;
 
     // 后端中途失败 → CPU 重跑（只自动一次）。ForceCpuNextRun 只在 Launch 读取，
     // 新作业自己持有 hardware，后续 resize 重建不会偷偷回到硬件。
@@ -199,7 +201,8 @@ internal static class VideoRender
             + "s mux=" + Current.MuxSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
             + "s frames=" + Current.FramesDone + "/" + Current.FramesTotal
             + " result=" + Current.Result + " encoder=" + (Job?.ActualEncoder ?? Current.Encoder)
-            + " error=" + Current.Error;
+            + " error=" + Current.Error
+            + " pipeline=[" + (Job?.PipelineDiagnostics() ?? Current.PipelineSummary) + "]";
 
     internal static bool Installed;
 
@@ -352,6 +355,7 @@ internal static class VideoRender
         Current.Output = "";
         Current.Error = "";
         Current.Encoder = "";
+        Current.PipelineSummary = "";
         Current.Result = Outcome.None;
         Current.FramesDone = 0;
         Current.FramesTotal = 0;

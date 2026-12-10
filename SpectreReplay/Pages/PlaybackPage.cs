@@ -69,15 +69,9 @@ namespace SpectreReplay.Pages
                     OnGui.NoteText(Loc.F("playback.search.nomatch", _replaySearch.Text));
                     return;
                 }
-                // 列表外面套一层**固定高度**的滚动区。行是逐行铺开的，几十行
-                // 就是一两千像素：不封顶时整页会被顶得老长，列表下面的云备份
-                // 区块永远在屏幕之外。封顶后列表自己滚，整页长度就定住了。
-                // **这就是方案的全部**：列表在自己的框里滚，整页那一层仍交给
-                // UMM 自带的滚动条，一像素都不去改它的外观。
-                //
-                // 列表里有多少就画多少——「只显示了一部分」这件事已经不存在，
-                // 所以也不再有截断提示：那是条数上限的伴生文案，上限删了它就该走。
-                Gui.ScrollArea("playback.files", 300f, () =>
+                // 全屏文件页由列表自己滚动，搜索栏和页脚之间的空间全部交给文件行。
+                var listHeight = Gui.ModernMode ? GUILayout.ExpandHeight(true) : GUILayout.Height(300f);
+                Gui.ScrollArea("playback.files", listHeight, () =>
                 {
                     foreach (string path in listed)
                     {
@@ -313,7 +307,9 @@ namespace SpectreReplay.Pages
             // 查不到就判「露键名」。而这个键只是滚动位置的字典键，天生不需要翻译——
             // 改成一个不像键的名字，两边都不别扭。
             // （注释里也别写带引号的那个旧键名，同一个正则会连注释一起扫。）
-            Gui.ScrollArea("cloudReplayFiles", 180f, () =>
+            // 云备份页还有同步与恢复操作，列表最多占正文的一半。
+            float height = Gui.ModernMode ? Gui.SettingsBodyHeight * 0.5f : 180f;
+            Gui.ScrollArea("cloudReplayFiles", GUILayout.Height(height), () =>
             {
                 foreach (var entry in listed)
                 {
@@ -1366,7 +1362,7 @@ namespace SpectreReplay.Pages
                 // 高度固定 120（与贴图 H 一致，1:1 不缩放，柱子不会被拉糊）
                 Rect r = GUILayoutUtility.GetRect(1f, 120f, GUILayout.ExpandWidth(true));
                 Color old = GUI.color;
-                GUI.color = Color.white;
+                GUI.color = Gui.Tint;
                 GUI.DrawTexture(r, tex, ScaleMode.StretchToFill);
                 GUI.color = old;
                 Gui.Frame(r, Gui.LineCol);

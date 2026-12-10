@@ -35,7 +35,7 @@ namespace SpectreReplay.Pages
                 DrawRenderState();
             });
 
-            if (RenderOn && !Features.VideoRender.VideoRender.Active)
+            if (!Gui.ModernMode && RenderOn && !Features.VideoRender.VideoRender.Active)
             {
                 Gui.Section("render.start", Gui.Accent, () =>
                 {
@@ -43,7 +43,7 @@ namespace SpectreReplay.Pages
                     OnGui.Note("render.note.offline");
                 });
             }
-            else if (Features.VideoRender.VideoRender.Active)
+            else if (!Gui.ModernMode && Features.VideoRender.VideoRender.Active)
             {
                 Gui.Section("render.cancel", Gui.WarnCol, () =>
                 {
@@ -64,6 +64,41 @@ namespace SpectreReplay.Pages
 
             // 转换已有视频放在最后：它是"渲染完再做的事"，与渲染参数不是一类。
             DrawConvertSection();
+        }
+
+        // 独立窗口的操作栏始终可见，调完输出设置不必再切回启动分组。
+        internal static void DrawRenderFooter(Rect area)
+        {
+            bool running = Features.VideoRender.VideoRender.Active;
+            string action = Loc.T(running ? "render.cancel" : "render.start");
+            float w = Mathf.Min(area.width * 0.45f, Gui.ButtonW(action, Gui.PrimaryButtonStyle, 132f));
+            var button = new Rect(area.xMax - w, area.y + 4f, w, area.height - 8f);
+            string summary;
+            if (running)
+            {
+                var status = Features.VideoRender.VideoRender.Current;
+                summary = string.IsNullOrEmpty(status.Stage) ? Loc.T("render.active") : status.Stage;
+                if (status.FramesTotal > 0) summary += $"   {status.FramesDone} / {status.FramesTotal}";
+            }
+            else
+            {
+                bool screen = !RenderBga && RenderCaptureMode == 1;
+                var container = (VideoEncoder.OutContainer)(RenderOutputProfile == 1 ? 3 : RenderOutputFormat);
+                string format = VideoEncoder.ExtensionOf(container).TrimStart('.').ToUpperInvariant();
+                summary = $"{(screen ? Screen.width : RenderWidth)} × {(screen ? Screen.height : RenderHeight)}   ·   {RenderFps} fps   ·   {format}";
+            }
+            GUI.Label(new Rect(area.x, area.y, area.width - w - 8f, area.height), summary, Gui.LabelStyle);
+            bool enabled = GUI.enabled;
+            try
+            {
+                GUI.enabled = enabled && (running || (RenderOn && !RenderRecovery.Busy));
+                if (GUI.Button(button, action, Gui.PrimaryButtonStyle))
+                {
+                    if (running) Features.VideoRender.VideoRender.CancelRender();
+                    else StartRender();
+                }
+            }
+            finally { GUI.enabled = enabled; }
         }
 
         private static bool _recoveryScanned;
@@ -102,9 +137,9 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                if (!Features.VideoRender.VideoRender.TryStartRender(
-                        Features.VideoRender.VideoRender.RenderRange.FromTimeline())) return;
-                MainThread.Defer(ModernSettingsWindow.Close);
+                if (Features.VideoRender.VideoRender.TryStartRender(
+                        Features.VideoRender.VideoRender.RenderRange.FromTimeline()))
+                    ModernSettingsWindow.CloseForRender();
             }
             catch (Exception ex)
             {

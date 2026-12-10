@@ -8,6 +8,8 @@ internal static class ReadbackLifetimeCheck
 {
     internal static int Run()
         => RenderRepairCheck.RunFixture("ReadbackLifetime",
+            SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderPipelineBudget.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderStageTiming.cs"),
             SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/FrameBufferOwnership.cs"),
             SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/VideoFrameSource.cs"),
             SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Data/CursorSample.cs"),
@@ -16,7 +18,7 @@ internal static class ReadbackLifetimeCheck
             SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderFrameSchedule.cs"),
             RenderFrameTimingCheck.CursorJobSource(), Boundary, Fixture);
 
-    private const string Boundary = """
+    internal const string Boundary = """
 using System;
 using System.Collections.Generic;
 namespace UnityEngine
@@ -162,7 +164,7 @@ namespace SpectreReplay.Features.VideoRender
         public static void PinTimeline(double song) { Pinned = true; PinnedSongPosition = song; }
         public static bool TryReadPinnedPosition(out double song) { song = PinnedSongPosition; return Pinned; }
     }
-    internal sealed class VideoRenderJob { public int FramesTotal; }
+    internal sealed partial class VideoRenderJob { public int FramesTotal; public string PipelineSummary; }
 
     public static class RenderOverlayCapture
     {
@@ -215,6 +217,10 @@ public static class RenderRepairFixture_ReadbackLifetime
         AsyncGPUReadback.NextFrame(); // Encoding backpressure: native result is already disposed.
         Check(r, Take(source, 10, 0x31, out byte[] delayed) && source.SubstituteMissing == 0,
             "RF01 成功回读跨帧等待编码器后仍交付原像素，不变黑帧");
+        Check(r, source.Budget.FrameBytes == source.Width * source.Height * source.BytesPerPixel
+                && source.MaxInFlight == source.Budget.MaxInFlight && source.PeakInFlight == 1
+                && source.ReadbackTiming.Samples == 1 && source.CopyTiming.Samples == 1,
+            "AP06 完整帧源使用统一预算并实际记录完成回调与复制，不只检查声明");
         if (delayed != null) source.RecycleOrHold(delayed);
         source.Dispose();
 
