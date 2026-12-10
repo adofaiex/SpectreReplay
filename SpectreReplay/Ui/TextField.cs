@@ -228,9 +228,14 @@ namespace SpectreReplay.Ui
                 face = Gui.Theme(AppearanceColor.Input);
                 if (hot || Editing) face = Color.Lerp(face, new Color(1f, 1f, 1f, face.a), 0.16f);
             }
-            Gui.Fill(snapped, face);
-            Gui.Fill(new Rect(snapped.x, snapped.yMax - 2f, snapped.width, Editing ? 2f : 1f),
-                Editing ? Gui.SettingsAccent : Gui.FieldBorder);
+            Gui.FillRounded(snapped, face, Gui.ControlRadius);
+            if (snapped.width > Gui.ControlRadius * 2f)
+            {
+                float lineHeight = Editing ? 2f : 1f;
+                Gui.FillRounded(new Rect(snapped.x + Gui.ControlRadius, snapped.yMax - lineHeight - 2f,
+                        snapped.width - Gui.ControlRadius * 2f, lineHeight),
+                    Editing ? Gui.SettingsAccent : Gui.FieldBorder, lineHeight * 0.5f);
+            }
 
             // 占位文案与正文都要在裁剪里。Gui.LabelStyle 克隆自 GUI.skin.label，
             // 而 UMM 把 skin.label.clipping 改成了 Overflow（decompiled :3509），

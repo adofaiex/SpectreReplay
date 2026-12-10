@@ -1,6 +1,8 @@
 {
   "lang": "cs",
   "entries": {
+    "appearance.windowed.tip": "Zobrazí nastavení v plovoucím okně. Přetažením záhlaví okno přesunete a pravým dolním rohem změníte velikost.",
+    "appearance.windowed": "Režim v okně",
     "appearance.sidebargroups": "Rozbalovací postranní nabídka",
     "appearance.sidebargroups.tip": "Rozbalí skupiny pod kategorií vlevo. Po vypnutí se zobrazí nad obsahem.",
     "appearance.width.tip": "Procento šířky obrazovky s minimem pro ovládací prvky.",

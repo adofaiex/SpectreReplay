@@ -1,6 +1,8 @@
 {
   "lang": "ko",
   "entries": {
+    "appearance.windowed.tip": "설정을 떠 있는 창으로 표시합니다. 제목 표시줄을 드래그하여 이동하고 오른쪽 아래 모서리를 드래그하여 크기를 조절하세요.",
+    "appearance.windowed": "창 모드",
     "appearance.sidebargroups": "접이식 사이드 메뉴",
     "appearance.sidebargroups.tip": "왼쪽 분류 아래에 그룹을 펼칩니다. 끄면 본문 위에 표시합니다.",
     "appearance.width.tip": "화면 너비에 대한 비율입니다. 조작에 필요한 최소 너비는 유지됩니다.",

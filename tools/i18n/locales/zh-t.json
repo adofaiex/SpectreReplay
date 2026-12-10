@@ -1,6 +1,8 @@
 {
   "lang": "zh-t",
   "entries": {
+    "appearance.windowed.tip": "將設定顯示為浮動視窗。拖曳標題列移動，拖曳右下角調整大小。",
+    "appearance.windowed": "視窗模式",
     "appearance.sidebargroups": "側欄摺疊選單",
     "appearance.sidebargroups.tip": "在左側分類下展開群組。關閉後，群組會顯示在內容上方。",
     "appearance.width.tip": "依螢幕寬度調整，小視窗會保留控制項所需寬度。",

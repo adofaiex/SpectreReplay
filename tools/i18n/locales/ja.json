@@ -1,6 +1,8 @@
 {
   "lang": "ja",
   "entries": {
+    "appearance.windowed.tip": "設定をフローティングウィンドウで表示します。タイトルバーをドラッグして移動し、右下隅をドラッグしてサイズを変更できます。",
+    "appearance.windowed": "ウィンドウモード",
     "appearance.sidebargroups": "折りたたみ式サイドメニュー",
     "appearance.sidebargroups.tip": "左のカテゴリ内に項目を展開します。オフにすると内容の上に表示します。",
     "appearance.width.tip": "画面幅に対する割合です。操作に必要な最小幅が保たれます。",

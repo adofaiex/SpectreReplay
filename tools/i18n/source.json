@@ -1,4 +1,6 @@
 [
+ {"key":"appearance.windowed","zh":"窗口模式","en":"Windowed mode"},
+ {"key":"appearance.windowed.tip","zh":"将设置显示为浮动窗口。拖动标题栏移动，拖动右下角调整大小。","en":"Show settings in a floating window. Drag the title bar to move it and the bottom-right corner to resize it."},
  {"key":"appearance.sidebargroups","zh":"侧栏折叠菜单","en":"Collapsible sidebar menu"},
  {"key":"appearance.sidebargroups.tip","zh":"在左侧分类下展开分组。关闭后，分组显示在正文顶部。","en":"Expand groups under their category on the left. Turn off to show groups above the content."},
  {"key":"appearance.width.tip","zh":"按屏幕宽度调整，小窗口会保留控件所需的宽度。","en":"Percentage of screen width. Small windows keep enough room for controls."},

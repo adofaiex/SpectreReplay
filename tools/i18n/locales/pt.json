@@ -1,6 +1,8 @@
 {
   "lang": "pt",
   "entries": {
+    "appearance.windowed.tip": "Mostra as definições numa janela flutuante. Arraste a barra de título para mover e o canto inferior direito para redimensionar.",
+    "appearance.windowed": "Modo janela",
     "appearance.sidebargroups": "Menu lateral recolhível",
     "appearance.sidebargroups.tip": "Expanda os grupos sob a categoria à esquerda. Desative para exibi-los acima do conteúdo.",
     "appearance.width.tip": "Percentual da largura da tela, com espaço mínimo para os controles.",

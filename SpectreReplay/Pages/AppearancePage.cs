@@ -13,18 +13,22 @@ internal static partial class Pages
     {
         Gui.Section("appearance.layout", Gui.SettingsAccent, () =>
         {
+            OnGui.Row("appearance.windowed", AppearanceSettings.Windowed,
+                value => { AppearanceSettings.Windowed = value; Commit(); });
             OnGui.Row("appearance.sidebargroups", AppearanceSettings.SidebarGroups,
                 value => { AppearanceSettings.SidebarGroups = value; Commit(); });
             OnGui.RowSlider("appearance.width", AppearanceSettings.WidthPercent, AppearanceSettings.MinimumPercent, 100,
-                n => Mathf.RoundToInt(n) + " %", n => { AppearanceSettings.WidthPercent = Mathf.RoundToInt(n); Commit(); });
+                n => Mathf.RoundToInt(n) + " %", n => { AppearanceSettings.WidthPercent = Mathf.RoundToInt(n); Commit(); },
+                !AppearanceSettings.Windowed);
             OnGui.RowSlider("appearance.height", AppearanceSettings.HeightPercent, AppearanceSettings.MinimumPercent, 100,
-                n => Mathf.RoundToInt(n) + " %", n => { AppearanceSettings.HeightPercent = Mathf.RoundToInt(n); Commit(); });
+                n => Mathf.RoundToInt(n) + " %", n => { AppearanceSettings.HeightPercent = Mathf.RoundToInt(n); Commit(); },
+                !AppearanceSettings.Windowed);
             OnGui.Button("appearance.resetlayout", () =>
             {
                 OnGui.CommitText();
                 AppearanceSettings.WidthPercent = AppearanceSettings.HeightPercent = 100;
                 Commit();
-            }, false);
+            }, false, !AppearanceSettings.Windowed);
         });
         Gui.Section("appearance.palette", Gui.SettingsAccent, DrawPalette);
     }

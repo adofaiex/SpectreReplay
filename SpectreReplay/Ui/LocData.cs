@@ -1,4 +1,4 @@
-﻿// 界面文案数据：14 种语言 × 639 个键。
+﻿// 界面文案数据：14 种语言 × 641 个键。
 //
 // **本文件由 tools/i18n/gen-locdata.ps1 生成，不要手改。** 改文案请改 `tools/i18n/source.json`
 // 或 `tools/i18n/locales/<lang>.json` 后重新生成——手改会在下次生成时被覆盖，
@@ -20,6 +20,8 @@ namespace SpectreReplay.Ui
             {
                 ["zh"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "窗口模式",
+                    ["appearance.windowed.tip"] = "将设置显示为浮动窗口。拖动标题栏移动，拖动右下角调整大小。",
                     ["appearance.sidebargroups"] = "侧栏折叠菜单",
                     ["appearance.sidebargroups.tip"] = "在左侧分类下展开分组。关闭后，分组显示在正文顶部。",
                     ["appearance.width.tip"] = "按屏幕宽度调整，小窗口会保留控件所需的宽度。",
@@ -662,6 +664,8 @@ namespace SpectreReplay.Ui
                 },
                 ["zh-t"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "視窗模式",
+                    ["appearance.windowed.tip"] = "將設定顯示為浮動視窗。拖曳標題列移動，拖曳右下角調整大小。",
                     ["appearance.sidebargroups"] = "側欄摺疊選單",
                     ["appearance.sidebargroups.tip"] = "在左側分類下展開群組。關閉後，群組會顯示在內容上方。",
                     ["appearance.width.tip"] = "依螢幕寬度調整，小視窗會保留控制項所需寬度。",
@@ -1304,6 +1308,8 @@ namespace SpectreReplay.Ui
                 },
                 ["en"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Windowed mode",
+                    ["appearance.windowed.tip"] = "Show settings in a floating window. Drag the title bar to move it and the bottom-right corner to resize it.",
                     ["appearance.sidebargroups"] = "Collapsible sidebar menu",
                     ["appearance.sidebargroups.tip"] = "Expand groups under their category on the left. Turn off to show groups above the content.",
                     ["appearance.width.tip"] = "Percentage of screen width. Small windows keep enough room for controls.",
@@ -1946,6 +1952,8 @@ namespace SpectreReplay.Ui
                 },
                 ["ja"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "ウィンドウモード",
+                    ["appearance.windowed.tip"] = "設定をフローティングウィンドウで表示します。タイトルバーをドラッグして移動し、右下隅をドラッグしてサイズを変更できます。",
                     ["appearance.sidebargroups"] = "折りたたみ式サイドメニュー",
                     ["appearance.sidebargroups.tip"] = "左のカテゴリ内に項目を展開します。オフにすると内容の上に表示します。",
                     ["appearance.width.tip"] = "画面幅に対する割合です。操作に必要な最小幅が保たれます。",
@@ -2588,6 +2596,8 @@ namespace SpectreReplay.Ui
                 },
                 ["ko"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "창 모드",
+                    ["appearance.windowed.tip"] = "설정을 떠 있는 창으로 표시합니다. 제목 표시줄을 드래그하여 이동하고 오른쪽 아래 모서리를 드래그하여 크기를 조절하세요.",
                     ["appearance.sidebargroups"] = "접이식 사이드 메뉴",
                     ["appearance.sidebargroups.tip"] = "왼쪽 분류 아래에 그룹을 펼칩니다. 끄면 본문 위에 표시합니다.",
                     ["appearance.width.tip"] = "화면 너비에 대한 비율입니다. 조작에 필요한 최소 너비는 유지됩니다.",
@@ -3230,6 +3240,8 @@ namespace SpectreReplay.Ui
                 },
                 ["es"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Modo ventana",
+                    ["appearance.windowed.tip"] = "Muestra los ajustes en una ventana flotante. Arrastra la barra de título para moverla y la esquina inferior derecha para cambiar su tamaño.",
                     ["appearance.sidebargroups"] = "Menú lateral plegable",
                     ["appearance.sidebargroups.tip"] = "Despliega los grupos bajo su categoría a la izquierda. Desactívalo para verlos encima del contenido.",
                     ["appearance.width.tip"] = "Porcentaje del ancho de la pantalla, con espacio mínimo para los controles.",
@@ -3872,6 +3884,8 @@ namespace SpectreReplay.Ui
                 },
                 ["pt"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Modo janela",
+                    ["appearance.windowed.tip"] = "Mostra as definições numa janela flutuante. Arraste a barra de título para mover e o canto inferior direito para redimensionar.",
                     ["appearance.sidebargroups"] = "Menu lateral recolhível",
                     ["appearance.sidebargroups.tip"] = "Expanda os grupos sob a categoria à esquerda. Desative para exibi-los acima do conteúdo.",
                     ["appearance.width.tip"] = "Percentual da largura da tela, com espaço mínimo para os controles.",
@@ -4514,6 +4528,8 @@ namespace SpectreReplay.Ui
                 },
                 ["fr"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Mode fenêtré",
+                    ["appearance.windowed.tip"] = "Affiche les paramètres dans une fenêtre flottante. Faites glisser la barre de titre pour la déplacer et le coin inférieur droit pour la redimensionner.",
                     ["appearance.sidebargroups"] = "Menu latéral repliable",
                     ["appearance.sidebargroups.tip"] = "Dépliez les groupes dans la colonne de gauche. Désactivez cette option pour les afficher au-dessus du contenu.",
                     ["appearance.width.tip"] = "Pourcentage de la largeur de l’écran, avec un minimum pour les commandes.",
@@ -5156,6 +5172,8 @@ namespace SpectreReplay.Ui
                 },
                 ["de"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Fenstermodus",
+                    ["appearance.windowed.tip"] = "Zeigt die Einstellungen in einem frei beweglichen Fenster. Zum Verschieben die Titelleiste ziehen, zum Vergrößern oder Verkleinern die rechte untere Ecke.",
                     ["appearance.sidebargroups"] = "Einklappbares Seitenmenü",
                     ["appearance.sidebargroups.tip"] = "Gruppen links unter ihrer Kategorie aufklappen. Wenn ausgeschaltet, stehen sie über dem Inhalt.",
                     ["appearance.width.tip"] = "Anteil der Bildschirmbreite mit Mindestbreite für die Bedienelemente.",
@@ -5798,6 +5816,8 @@ namespace SpectreReplay.Ui
                 },
                 ["pl"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Tryb okienkowy",
+                    ["appearance.windowed.tip"] = "Wyświetla ustawienia w ruchomym oknie. Przeciągnij pasek tytułu, aby je przesunąć, a prawy dolny róg, aby zmienić rozmiar.",
                     ["appearance.sidebargroups"] = "Zwijane menu boczne",
                     ["appearance.sidebargroups.tip"] = "Rozwijaj grupy w kategoriach po lewej. Wyłącz, aby wyświetlać je nad treścią.",
                     ["appearance.width.tip"] = "Procent szerokości ekranu z zachowaniem miejsca na kontrolki.",
@@ -6440,6 +6460,8 @@ namespace SpectreReplay.Ui
                 },
                 ["cs"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Režim v okně",
+                    ["appearance.windowed.tip"] = "Zobrazí nastavení v plovoucím okně. Přetažením záhlaví okno přesunete a pravým dolním rohem změníte velikost.",
                     ["appearance.sidebargroups"] = "Rozbalovací postranní nabídka",
                     ["appearance.sidebargroups.tip"] = "Rozbalí skupiny pod kategorií vlevo. Po vypnutí se zobrazí nad obsahem.",
                     ["appearance.width.tip"] = "Procento šířky obrazovky s minimem pro ovládací prvky.",
@@ -7082,6 +7104,8 @@ namespace SpectreReplay.Ui
                 },
                 ["ro"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Mod fereastră",
+                    ["appearance.windowed.tip"] = "Afișează setările într-o fereastră flotantă. Trageți bara de titlu pentru a o muta și colțul din dreapta jos pentru a o redimensiona.",
                     ["appearance.sidebargroups"] = "Meniu lateral pliabil",
                     ["appearance.sidebargroups.tip"] = "Extinde grupurile sub categoria din stânga. Dezactivează pentru a le afișa deasupra conținutului.",
                     ["appearance.width.tip"] = "Procent din lățimea ecranului, cu spațiu minim pentru comenzi.",
@@ -7724,6 +7748,8 @@ namespace SpectreReplay.Ui
                 },
                 ["ru"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Оконный режим",
+                    ["appearance.windowed.tip"] = "Показывает настройки в плавающем окне. Перетаскивайте заголовок для перемещения и правый нижний угол для изменения размера.",
                     ["appearance.sidebargroups"] = "Сворачиваемое боковое меню",
                     ["appearance.sidebargroups.tip"] = "Раскрывает группы внутри категорий слева. Отключите, чтобы показывать их над содержимым.",
                     ["appearance.width.tip"] = "Доля ширины экрана с учётом места для элементов управления.",
@@ -8366,6 +8392,8 @@ namespace SpectreReplay.Ui
                 },
                 ["vi"] = new System.Collections.Generic.Dictionary<string, string>
                 {
+                    ["appearance.windowed"] = "Chế độ cửa sổ",
+                    ["appearance.windowed.tip"] = "Hiển thị cài đặt trong cửa sổ nổi. Kéo thanh tiêu đề để di chuyển và góc dưới bên phải để đổi kích thước.",
                     ["appearance.sidebargroups"] = "Menu bên có thể thu gọn",
                     ["appearance.sidebargroups.tip"] = "Mở các nhóm bên dưới danh mục ở cột trái. Tắt để hiện các nhóm phía trên nội dung.",
                     ["appearance.width.tip"] = "Tỷ lệ chiều rộng màn hình, có chừa đủ chỗ cho các nút điều khiển.",

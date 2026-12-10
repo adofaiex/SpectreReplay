@@ -13,6 +13,7 @@ internal static class AppearanceSettings
     internal const int MinimumPercent = 60;
     internal static int WidthPercent = 100, HeightPercent = 100;
     internal static bool SidebarGroups = true;
+    internal static bool Windowed;
     // 旧设置窗的玻璃底、正文底、卡片、文字、银白强调色及灰色控件，按 AppearanceColor 排列。
     private static readonly uint[] Defaults = { 0x1415198F, 0x090A0C85, 0x16171BFF,
         0xF2F5FAFF, 0xA3A8B8FF, 0xEDF2FAFF, 0x333640FF, 0x21242BFF, 0x22252DFF };
@@ -52,6 +53,7 @@ internal static class AppearanceSettings
     internal static JObject Export()
     {
         var json = new JObject { ["PaletteVersion"] = 1, ["WidthPercent"] = WidthPercent, ["HeightPercent"] = HeightPercent, ["SidebarGroups"] = SidebarGroups };
+        json["Windowed"] = Windowed;
         for (int i = 0; i < Palette.Length; i++) json[((AppearanceColor)i).ToString()] = Hex(Palette[i]);
         return json;
     }
@@ -71,6 +73,8 @@ internal static class AppearanceSettings
         int height = ReadPercent(section, "HeightPercent", HeightPercent);
         if (section["SidebarGroups"] is JToken layout && layout.Type != JTokenType.Boolean)
             throw new JsonException("Appearance.SidebarGroups");
+        if (section["Windowed"] is JToken windowed && windowed.Type != JTokenType.Boolean)
+            throw new JsonException("Appearance.Windowed");
         var colors = (uint[])Palette.Clone();
         bool completeLegacyPalette = section["PaletteVersion"] == null;
         for (int i = 0; i < colors.Length; i++)
@@ -87,6 +91,7 @@ internal static class AppearanceSettings
         WidthPercent = width;
         HeightPercent = height;
         SidebarGroups = section.Value<bool?>("SidebarGroups") ?? SidebarGroups;
+        Windowed = section.Value<bool?>("Windowed") ?? Windowed;
         for (int i = 0; i < colors.Length; i++) Set((AppearanceColor)i, colors[i]);
         return migrated;
     }

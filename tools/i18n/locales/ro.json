@@ -1,6 +1,8 @@
 {
   "lang": "ro",
   "entries": {
+    "appearance.windowed.tip": "Afișează setările într-o fereastră flotantă. Trageți bara de titlu pentru a o muta și colțul din dreapta jos pentru a o redimensiona.",
+    "appearance.windowed": "Mod fereastră",
     "appearance.sidebargroups": "Meniu lateral pliabil",
     "appearance.sidebargroups.tip": "Extinde grupurile sub categoria din stânga. Dezactivează pentru a le afișa deasupra conținutului.",
     "appearance.width.tip": "Procent din lățimea ecranului, cu spațiu minim pentru comenzi.",

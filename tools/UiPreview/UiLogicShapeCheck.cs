@@ -744,11 +744,13 @@ namespace UiPreview
                         && s.Contains("public void Dispose() => GUI.skin = _previous;", StringComparison.Ordinal);
                 });
             fail += Check(projectRoot,
-                "扁平开关共用主题颜色和绘制，滑块左右位置区分状态",
+                "胶囊开关共用主题配色，圆形滑块左右移动表示状态",
                 "Ui\\Gui.cs",
                 s => MethodBody(s, "SwitchAt") is string paint
-                    && paint.Contains("Mathf.Lerp(track.x + inset, track.xMax - inset - thumbWidth, k)", StringComparison.Ordinal)
-                    && paint.Contains("Fill(thumb, Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent, k))", StringComparison.Ordinal)
+                    && paint.Contains("Mathf.Lerp(track.x + inset, track.xMax - inset - diameter, k)", StringComparison.Ordinal)
+                    && paint.Contains("new Rect(x, track.y + inset, diameter, diameter)", StringComparison.Ordinal)
+                    && paint.Contains("FillRounded(track, hot ? Lighten(face, 0.12f) : face, track.height * 0.5f)", StringComparison.Ordinal)
+                    && paint.Contains("FillRounded(thumb, Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent, k), diameter * 0.5f)", StringComparison.Ordinal)
                     && (MethodBody(s, "Switch") ?? "").Contains("SwitchAt(labelKey, hitArea, value)", StringComparison.Ordinal));
             // 去特效预设（2026-11-08 用户要求「多配置」）：白名单必须恰好覆盖
             // 26 个可预设项（25 个 bool + 缩放值）。少一个 = 导入静默漏项，
@@ -1965,7 +1967,7 @@ namespace UiPreview
         private static bool ModernBodyBackground(string code)
         {
             return code.Contains("Gui.Theme(AppearanceColor.Panel)", StringComparison.Ordinal)
-                && code.Contains("Gui.Fill(body, Panel);", StringComparison.Ordinal);
+                && code.Contains("Gui.FillRounded(body, Panel, Gui.PanelRadius);", StringComparison.Ordinal);
         }
 
         private static bool ToastLongTextFits(string code)

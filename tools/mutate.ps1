@@ -290,7 +290,17 @@ $followupExpected = @{
     'MUT-UI-RF-INK' = 'UI-RF-INK'; 'MUT-UI-RF-SCROLL' = 'UI-RF-SCROLL'
     'MUT-UI-RF-OPEN' = 'UI-WINDOW-STEP'; 'MUT-UI-RF-CLOSE' = 'SU25'
     'MUT-UI-RF-DRAFT' = 'UI-RF-DRAFT'; 'MUT-UI-RF-SLIDER' = 'UI-RF-SLIDER'
-    'MUT-UI-RF-REOPEN' = 'UI-RF-REOPEN'
+    'MUT-UI-RF-REOPEN' = 'UI-RF-REOPEN'; 'MUT-UI-RF-DISCLOSURE' = 'UI-RF-DISCLOSURE'
+    'MUT-UI-RF-WINDOW-BOUNDS' = 'UI-WINDOW-BOUNDS'; 'MUT-UI-RF-WINDOW-GESTURE' = 'UI-WINDOW-GESTURE'
+    'MUT-UI-RF-WINDOW-BLOCK' = 'UI-WINDOW-BLOCK'
+    'MUT-UI-RF-WINDOW-POINTER' = 'UI-WINDOW-POINTER'; 'MUT-UI-RF-WINDOW-CALLBACK' = 'UI-WINDOW-INPUT-CAPTURE'
+    'MUT-UI-RF-WINDOW-LAYOUT' = 'UI-WINDOW-LAYOUT'
+    'MUT-UI-RF-WINDOW-LAYOUT-CAPTURE' = 'UI-WINDOW-INPUT-CAPTURE'
+    'MUT-UI-RF-WINDOW-INPUT-CAPTURE' = 'UI-WINDOW-INPUT-CAPTURE'
+    'MUT-UI-RF-WINDOW-FINAL-DELTA' = 'UI-WINDOW-INPUT-CAPTURE'
+    'MUT-UI-RF-WINDOW-CAPTURE' = 'UI-WINDOW-CAPTURE'; 'MUT-UI-RF-WINDOW-GLASS' = 'UI-WINDOW-GLASS'
+    'MUT-UI-RF-WINDOW-CROP' = 'UI-WINDOW-GLASS'; 'MUT-UI-RF-WINDOW-RELEASE' = 'UI-WINDOW-GLASS-RELEASE'
+    'MUT-UI-RF-WINDOW-SHADOW' = 'UI-WINDOW-SHADOW'
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
@@ -1139,9 +1149,9 @@ switch ($Which) {
         ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Gui.Theme(AppearanceColor.Panel)' 'Color.black'
     }
     'MUT-U96' {
-        # ⑬c13：去掉正文背景的 9-slice 边界——第二层圆角判据必须变红。
+        # ⑬c13：把正文背景恢复成直角。
         Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Gui.Fill(body, Panel);' 'Gui.Fill(body, Color.clear);'
+        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Gui.FillRounded(body, Panel, Gui.PanelRadius);' 'Gui.Fill(body, Panel);'
     }
     'MUT-U97' {
         # ⑬c14：长标题退回单行 CalcSize——Toast 文本截断判据必须变红。
@@ -3063,7 +3073,7 @@ switch ($Which) {
     'MUT-D48' {
         # 开启时滑块仍停在左端。
         Backup 'Ui\Gui.cs'
-        ReplaceExact 'Ui\Gui.cs' 'Mathf.Lerp(track.x + inset, track.xMax - inset - thumbWidth, k)' 'track.x + inset'
+        ReplaceExact 'Ui\Gui.cs' 'Mathf.Lerp(track.x + inset, track.xMax - inset - diameter, k)' 'track.x + inset'
     }
 
     'MUT-D49' {
@@ -5099,6 +5109,95 @@ switch ($Which) {
     'MUT-UI-TREE-REVERSE' {
         Backup 'Ui/ModernSettingsWindow.cs'
         ReplaceExact 'Ui/ModernSettingsWindow.cs' 'out float phase) ? phase : 0f;' 'out float phase) ? (_expanded.Contains(node) ? phase : phase * phase) : 0f;'
+    }
+    'MUT-UI-RF-DISCLOSURE' {
+        # 恢复缩放窗口内的额外旋转，导致箭头偏离滚动区域的行坐标。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                GUI.DrawTexture(rect, texture);' '                GUIUtility.RotateAroundPivot(45f, new Vector2(x, y)); GUI.DrawTexture(rect, texture);'
+    }
+    'MUT-UI-RF-WINDOW-BOUNDS' {
+        # 屏幕变化后，旧窗口的横坐标不再夹回屏幕内。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'Mathf.Clamp(x, WindowMargin, viewport.width - width - WindowMargin),' 'x,'
+    }
+    'MUT-UI-RF-WINDOW-GESTURE' {
+        # 只在失焦时结束手势，松手后窗口仍跟随鼠标。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (e.type == EventType.MouseUp) EndWindowGesture();' 'if (e.type == EventType.MouseUp) return;'
+    }
+    'MUT-UI-RF-WINDOW-BLOCK' {
+        # 窗口化后仍全屏挡输入，窗口外的游戏菜单会不可点击。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'UiInputBlock.Place(_windowed' 'UiInputBlock.Place(false'
+    }
+    'MUT-UI-WINDOW-CONFIG' {
+        # 窗口模式必须随配置保存，否则重启后会切回全屏。
+        Backup 'State/AppearanceSettings.cs'
+        ReplaceExact 'State/AppearanceSettings.cs' 'json["Windowed"] = Windowed;' 'json["Windowed"] = false;'
+    }
+    'MUT-UI-RF-WINDOW-POINTER' {
+        # 用屏幕上的窗口位置代替回调内的局部矩形，标题与缩放角命中错位。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (_windowed) HandleWindowGesture(area);' 'if (_windowed) HandleWindowGesture(_panelRect);'
+    }
+    'MUT-UI-RF-WINDOW-CALLBACK' {
+        # 正文先消费鼠标事件，后处理的窗口手势无法开始。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            if (_windowed) HandleWindowGesture(area);' ''
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            DrawBody(right);' '            DrawBody(right);
+            if (_windowed) HandleWindowGesture(area);'
+    }
+    'MUT-UI-RF-WINDOW-LAYOUT' {
+        # 切换模式跳过该次Layout，下一次Repaint访问未建立的布局树。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                EndWindowGesture();
+                CaptureBackdrop();' '                EndWindowGesture();
+                CaptureBackdrop();
+                return;'
+    }
+    'MUT-UI-RF-WINDOW-LAYOUT-CAPTURE' {
+        # 把 GUI 浮点窗口尺寸的细小差异误判成屏幕变化，切断拖动捕获。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (_layoutScreenWidth != Screen.width || _layoutScreenHeight != Screen.height)' 'if (_layoutScreenWidth != Screen.width || _layoutScreenHeight != Screen.height || _windowRect.width != Screen.width / scale || _windowRect.height != Screen.height / scale)'
+    }
+    'MUT-UI-RF-WINDOW-INPUT-CAPTURE' {
+        # 手势标志虽已设置，却未像旧窗一样真正捕获IMGUI鼠标。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                GUIUtility.hotControl = control;' ''
+    }
+    'MUT-UI-RF-WINDOW-FINAL-DELTA' {
+        # 只处理 MouseDrag 会丢掉松手那一帧的位移。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                MoveWindowGesture(e.mousePosition - _gestureMouse);' '                if (e.type == EventType.MouseDrag) MoveWindowGesture(e.mousePosition - _gestureMouse);'
+    }
+    'MUT-UI-RF-WINDOW-CAPTURE' {
+        # 窗口模式跳过背景捕获，复现没有模糊的旧路径。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (!_open || _instance != this) yield break;' 'if (_windowed || !_open || _instance != this) yield break;'
+    }
+    'MUT-UI-RF-WINDOW-GLASS' {
+        # 浮窗只画底色，未呈现已经捕获的模糊背景。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            DrawWindowGlass(area);' ''
+    }
+    'MUT-UI-RF-WINDOW-SHADOW' {
+        # 浮窗退回无投影样式，复现窗口贴在背景上的旧问题。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '_windowShadowStyle.normal.background = RoundedTex.Shadow();' '_windowShadowStyle.normal.background = null;'
+    }
+    'MUT-UI-RF-WINDOW-CROP' {
+        # 把整屏背景缩进窗口，背景不再与窗口位置对齐。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'Rect uv = WindowGlassUv(_panelRect, _windowRect);' 'Rect uv = new Rect(0f, 0f, 1f, 1f);'
+    }
+    'MUT-UI-RF-WINDOW-RELEASE' {
+        # 窗口关闭后遗失裁切纹理，无法归还临时池。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '        private void ReleaseGlass()
+        {
+            if (_windowGlass != null) RenderTexture.ReleaseTemporary(_windowGlass);' '        private void ReleaseGlass()
+        {
+            if (_windowGlass != null) _windowGlass = null;'
     }
     'MUT-UI-SCROLL-CACHE' {
         Backup 'Ui/Gui.cs'

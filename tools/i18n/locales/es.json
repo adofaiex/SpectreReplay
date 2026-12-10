@@ -1,6 +1,8 @@
 {
   "lang": "es",
   "entries": {
+    "appearance.windowed.tip": "Muestra los ajustes en una ventana flotante. Arrastra la barra de título para moverla y la esquina inferior derecha para cambiar su tamaño.",
+    "appearance.windowed": "Modo ventana",
     "appearance.sidebargroups": "Menú lateral plegable",
     "appearance.sidebargroups.tip": "Despliega los grupos bajo su categoría a la izquierda. Desactívalo para verlos encima del contenido.",
     "appearance.width.tip": "Porcentaje del ancho de la pantalla, con espacio mínimo para los controles.",

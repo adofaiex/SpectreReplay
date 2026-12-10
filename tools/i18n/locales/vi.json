@@ -1,6 +1,8 @@
 {
   "lang": "vi",
   "entries": {
+    "appearance.windowed.tip": "Hiển thị cài đặt trong cửa sổ nổi. Kéo thanh tiêu đề để di chuyển và góc dưới bên phải để đổi kích thước.",
+    "appearance.windowed": "Chế độ cửa sổ",
     "appearance.sidebargroups": "Menu bên có thể thu gọn",
     "appearance.sidebargroups.tip": "Mở các nhóm bên dưới danh mục ở cột trái. Tắt để hiện các nhóm phía trên nội dung.",
     "appearance.width.tip": "Tỷ lệ chiều rộng màn hình, có chừa đủ chỗ cho các nút điều khiển.",

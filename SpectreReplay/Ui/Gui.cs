@@ -78,6 +78,7 @@ namespace SpectreReplay.Ui
         internal const float ModernRowPadX = 14f;
         internal const float ModernRowPadY = 6f;
         internal const float SliderUnitW = 40f;
+        internal const int PanelRadius = 18, RowRadius = 12, ControlRadius = 9;
 
         private static int _dimDepth;
         private static readonly Color DimTint = new Color(0.62f, 0.62f, 0.62f, 1f);
@@ -206,7 +207,7 @@ namespace SpectreReplay.Ui
             _modernSection = new GUIStyle { padding = new RectOffset(4, 4, 0, 4) };
             _modernRow = new GUIStyle
             {
-                border = new RectOffset(4, 4, 4, 4),
+                border = new RectOffset(RowRadius + 1, RowRadius + 1, RowRadius + 1, RowRadius + 1),
                 padding = new RectOffset((int)ModernRowPadX, (int)ModernRowPadX, (int)ModernRowPadY, (int)ModernRowPadY),
             };
             _modernTitle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 17, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
@@ -247,11 +248,12 @@ namespace SpectreReplay.Ui
         private static readonly Color32[] FaceColors = new Color32[14];
         private static int _paletteRevision = -1;
 
-        private static Texture2D PaletteFace(int index, Color32 color)
+        private static Texture2D PaletteFace(int index, Color32 color, int radius = ControlRadius)
         {
             if (PaletteFaces[index] == null || !FaceColors[index].Equals(color))
             {
-                PaletteFaces[index] = RoundedTex.Build(16, 16, 3, color, true, true, true, true, PaletteFaces[index]);
+                int size = radius * 2 + 4;
+                PaletteFaces[index] = RoundedTex.Build(size, size, radius, color, true, true, true, true, PaletteFaces[index]);
                 FaceColors[index] = color;
             }
             return PaletteFaces[index];
@@ -270,8 +272,8 @@ namespace SpectreReplay.Ui
         {
             Color ink = Theme(AppearanceColor.Text), note = Theme(AppearanceColor.Description);
             Color row = Theme(AppearanceColor.Row);
-            _modernRow.normal.background = PaletteFace(0, row);
-            _modernRow.hover.background = PaletteFace(1, Lighten(row, 0.08f));
+            _modernRow.normal.background = PaletteFace(0, row, RowRadius);
+            _modernRow.hover.background = PaletteFace(1, Lighten(row, 0.08f), RowRadius);
             _modernTitle.normal.textColor = _label.normal.textColor = ink;
             _modernDesc.normal.textColor = _modernSubtitle.normal.textColor = note;
             TintButton(_btn, 2, ControlFace, ink);
@@ -463,7 +465,7 @@ namespace SpectreReplay.Ui
         /// </summary>
         private static GUIStyle MakeButton(GUIStyle basis, Color face, Color hover, Color text, bool bold)
         {
-            const int Size = 32, Radius = 3;
+            const int Size = 32, Radius = ControlRadius;
             var st = new GUIStyle(basis)
             {
                 alignment = TextAnchor.MiddleCenter,
@@ -538,6 +540,14 @@ namespace SpectreReplay.Ui
             GUI.color = c * Tint;
             GUI.DrawTexture(r, Texture2D.whiteTexture);
             GUI.color = old;
+        }
+
+        internal static void FillRounded(Rect rect, Color color, float radius)
+        {
+            if (Event.current == null || Event.current.type != EventType.Repaint || rect.width <= 0f || rect.height <= 0f)
+                return;
+            float corner = Mathf.Min(radius, Mathf.Min(rect.width, rect.height) * 0.5f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, color * Tint, 0f, corner);
         }
 
         /// <summary>四边描框（厚度 1px）。</summary>
@@ -697,12 +707,13 @@ namespace SpectreReplay.Ui
             Rect track = Snap(new Rect(hitArea.center.x - SwitchWidth / 2f,
                 hitArea.center.y - SwitchHeight / 2f, SwitchWidth, SwitchHeight));
             Color face = Color.Lerp(ControlFace, SelectionFace, k);
-            Fill(track, hot ? Lighten(face, 0.12f) : face);
+            FillRounded(track, hot ? Lighten(face, 0.12f) : face, track.height * 0.5f);
 
-            const float inset = 3f, thumbWidth = 14f;
-            float x = Mathf.Lerp(track.x + inset, track.xMax - inset - thumbWidth, k);
-            Rect thumb = Snap(new Rect(x, track.y + inset, thumbWidth, track.height - 2f * inset));
-            Fill(thumb, Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent, k));
+            const float inset = 3f;
+            float diameter = track.height - 2f * inset;
+            float x = Mathf.Lerp(track.x + inset, track.xMax - inset - diameter, k);
+            Rect thumb = Snap(new Rect(x, track.y + inset, diameter, diameter));
+            FillRounded(thumb, Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent, k), diameter * 0.5f);
         }
 
         // ── 内嵌滚动区 ────────────────────────────────────────

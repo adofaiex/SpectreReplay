@@ -1,6 +1,8 @@
 {
   "lang": "de",
   "entries": {
+    "appearance.windowed.tip": "Zeigt die Einstellungen in einem frei beweglichen Fenster. Zum Verschieben die Titelleiste ziehen, zum Vergrößern oder Verkleinern die rechte untere Ecke.",
+    "appearance.windowed": "Fenstermodus",
     "appearance.sidebargroups": "Einklappbares Seitenmenü",
     "appearance.sidebargroups.tip": "Gruppen links unter ihrer Kategorie aufklappen. Wenn ausgeschaltet, stehen sie über dem Inhalt.",
     "appearance.width.tip": "Anteil der Bildschirmbreite mit Mindestbreite für die Bedienelemente.",

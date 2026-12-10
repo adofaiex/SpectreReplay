@@ -250,11 +250,18 @@ public static class Fixture
             renderOptions &= ConfigManager.TryLoadConfigs(path, out e) && Settings.RenderSimulationFps == 240
                 && Settings.RenderFixedSeed && Settings.RenderSeed == -123;
             AppearanceSettings.WidthPercent = 77; AppearanceSettings.HeightPercent = 84;
+            AppearanceSettings.Windowed = true;
             AppearanceSettings.Set(AppearanceColor.Accent, 0x178FD888);
             bool appearance = ConfigManager.SaveConfigs(path);
             AppearanceSettings.ResetPalette(); AppearanceSettings.WidthPercent = AppearanceSettings.HeightPercent = 100;
+            AppearanceSettings.Windowed = false;
             appearance &= ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.WidthPercent == 77
-                && AppearanceSettings.HeightPercent == 84 && AppearanceSettings.Get(AppearanceColor.Accent) == 0x178FD888;
+                && AppearanceSettings.HeightPercent == 84 && AppearanceSettings.Get(AppearanceColor.Accent) == 0x178FD888
+                && AppearanceSettings.Windowed;
+            File.WriteAllText(path, """{"Appearance":{"Windowed":"true","WidthPercent":94}}""");
+            appearance &= !ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.Windowed && AppearanceSettings.WidthPercent == 77;
+            File.WriteAllText(path, """{"Appearance":{"SidebarGroups":true}}""");
+            appearance &= ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.Windowed;
             File.WriteAllText(path, """{"Appearance":{"WidthPercent":94,"Accent":"invalid"}}""");
             appearance &= !ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.WidthPercent == 77;
             return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette() };

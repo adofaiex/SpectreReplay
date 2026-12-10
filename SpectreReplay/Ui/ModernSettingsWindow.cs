@@ -7,7 +7,7 @@ using UnityEngine.TextCore.Text;
 
 namespace SpectreReplay.Ui
 {
-    /// <summary>游戏内全屏设置。业务页、文本草稿与 UMM 入口共用同一份状态。</summary>
+    /// <summary>游戏内设置，支持全屏与浮动窗口。业务页、文本草稿与 UMM 入口共用状态。</summary>
     internal sealed class ModernSettingsWindow : MonoBehaviour
     {
         private static ModernSettingsWindow _instance;
@@ -37,15 +37,32 @@ namespace SpectreReplay.Ui
         private bool _closeForRender;
         private bool _escapeHeld;
         private RenderTexture _glass;
+        private RenderTexture _windowGlass;
+        private Rect _glassUv;
         private GUISkin _textSkin, _hostSkin;
         private Font _textFont;
         private SystemLanguage? _textLanguage;
         private bool _warmGlyphs;
         private Rect _windowRect;
         private Rect _panelRect;
+        private const float DefaultWindowWidth = 960f, DefaultWindowHeight = 590f;
+        private const float MinimumWindowWidth = 680f, MinimumWindowHeight = 480f;
+        private const float WindowMargin = 8f, TitleHeight = 40f, ResizeSize = 28f;
+        private bool _windowed, _resizeWindow;
+        private int _windowGestureControl;
+        private int _windowGestureDiagnosticCount;
+        private float _scale;
+        private int _layoutScreenWidth, _layoutScreenHeight;
+        private Vector2 _gestureMouse;
+        private Vector2 _resizeStart;
         private GUIStyle _heading, _nav, _selected, _caption, _subtab, _subtabHover;
+        private GUIStyle _windowShadowStyle;
         private GUIStyle _treeLabel;
         private readonly Dictionary<string, Texture2D> _menuIcons = new Dictionary<string, Texture2D>();
+        private const float DisclosureSize = 12f;
+        private const int DisclosureSteps = 24;
+        private const int WindowGestureDiagnosticLimit = 24;
+        private readonly Texture2D[] _disclosureFrames = new Texture2D[DisclosureSteps + 1];
         private readonly Dictionary<int, int> _lastSubTabs = new Dictionary<int, int>();
         private readonly HashSet<SettingsMenuNode> _expanded = new HashSet<SettingsMenuNode>();
         private readonly Dictionary<SettingsMenuNode, float> _expandProgress = new Dictionary<SettingsMenuNode, float>();
@@ -93,9 +110,15 @@ namespace SpectreReplay.Ui
 
         private void OnDisable()
         {
+            EndWindowGesture();
             foreach (var icon in _menuIcons.Values)
                 if (icon != null) Destroy(icon);
             _menuIcons.Clear();
+            for (int i = 0; i < _disclosureFrames.Length; i++)
+            {
+                if (_disclosureFrames[i] != null) Destroy(_disclosureFrames[i]);
+                _disclosureFrames[i] = null;
+            }
             Gui.ReleaseScrollSkin();
             if (_textSkin != null) Destroy(_textSkin);
             _textSkin = _hostSkin = null;
@@ -135,18 +158,17 @@ namespace SpectreReplay.Ui
                 if (!_closing) OnGui.RefreshForModernWindow();
                 _closing = false;
                 if (!_followDetailRow) _pageT = 1f;
+                _windowed = AppearanceSettings.Windowed;
+                PrepareWindowLayout();
+                LogWindowOpened();
                 BlockScreen();
-                // 快速重开时复用仍在退场的底图，避免把自己的设置页拍进背景。
-                if (_glass == null && !_awaitingCapture)
-                {
-                    _awaitingCapture = true;
-                    StartCoroutine(CaptureGlass());
-                }
+                CaptureBackdrop();
             }
             else if (_open)
             {
                 _open = false;
                 _closing = true;
+                EndWindowGesture();
                 OnGui.CancelPendingInteraction();
                 UiInputBlock.Clear();
             }
@@ -154,11 +176,142 @@ namespace SpectreReplay.Ui
             _lastFadeTime = Time.realtimeSinceStartupAsDouble;
         }
 
-        private static void BlockScreen() => UiInputBlock.Place(new Rect(0f, 0f, Screen.width, Screen.height));
+        private void CaptureBackdrop()
+        {
+            // 快速重开时复用仍在退场的底图，避免把自己的设置页拍进背景。
+            if (_glass != null || _awaitingCapture) return;
+            _awaitingCapture = true;
+            StartCoroutine(CaptureGlass());
+        }
+
+        private void BlockScreen()
+        {
+            UiInputBlock.Place(_windowed
+                ? new Rect(_panelRect.x * _scale, _panelRect.y * _scale,
+                    _panelRect.width * _scale, _panelRect.height * _scale)
+                : new Rect(0f, 0f, Screen.width, Screen.height));
+        }
+
+        private static Rect FloatingRect(Rect viewport, float x, float y, float width, float height)
+        {
+            if (float.IsNaN(width) || float.IsInfinity(width)) width = DefaultWindowWidth;
+            if (float.IsNaN(height) || float.IsInfinity(height)) height = DefaultWindowHeight;
+            if (float.IsNaN(x) || float.IsInfinity(x)) x = -1f;
+            if (float.IsNaN(y) || float.IsInfinity(y)) y = -1f;
+            float availableWidth = viewport.width - 2f * WindowMargin;
+            float availableHeight = viewport.height - 2f * WindowMargin;
+            width = Mathf.Clamp(width > 0f ? width : DefaultWindowWidth, MinimumWindowWidth, availableWidth);
+            height = Mathf.Clamp(height > 0f ? height : DefaultWindowHeight, MinimumWindowHeight, availableHeight);
+            x = x >= 0f ? x : (viewport.width - width) / 2f;
+            y = y >= 0f ? y : (viewport.height - height) / 2f;
+            return new Rect(
+                Mathf.Clamp(x, WindowMargin, viewport.width - width - WindowMargin),
+                Mathf.Clamp(y, WindowMargin, viewport.height - height - WindowMargin),
+                width, height);
+        }
+
+        private static Rect ResizeGrip(Rect area)
+            => new Rect(area.xMax - ResizeSize - 3f, area.yMax - ResizeSize - 3f,
+                ResizeSize + 3f, ResizeSize + 3f);
+
+        private void HandleWindowGesture(Rect area)
+        {
+            int control = GUIUtility.GetControlID(FocusType.Passive);
+            if (!_open || !GUI.enabled) return;
+            var e = Event.current;
+            bool mouseEvent = e.type == EventType.MouseDown || e.type == EventType.MouseDrag || e.type == EventType.MouseUp;
+            if (mouseEvent)
+            {
+                LogWindowGestureDiagnostic("window callback event=" + e.type + "/" + e.rawType
+                    + " button=" + e.button + " local=" + e.mousePosition + " area=" + area
+                    + " control=" + control + " capture=" + _windowGestureControl
+                    + " hot=" + GUIUtility.hotControl + " mode=" + (_windowed ? "windowed" : "fullscreen"));
+            }
+            if (e.button != 0) return;
+
+            // Unity marks a release outside GUI.Window as Ignore while retaining MouseUp.
+            if (e.type == EventType.Ignore && e.rawType == EventType.MouseUp
+                && _windowGestureControl != 0 && GUIUtility.hotControl == _windowGestureControl)
+            {
+                MoveWindowGesture(e.mousePosition - _gestureMouse);
+                EndWindowGesture();
+                e.Use();
+                return;
+            }
+
+            if (e.type == EventType.MouseDown && _windowGestureControl == 0)
+            {
+                var title = new Rect(0f, 0f, area.width - TitleHeight - Gap, TitleHeight + Gap * 2f);
+                bool resize = ResizeGrip(area).Contains(e.mousePosition);
+                bool drag = title.Contains(e.mousePosition);
+                if (!resize && !drag) return;
+                OnGui.CommitText();
+                OnGui.CancelPendingInteraction();
+                _resizeWindow = resize;
+                _gestureMouse = e.mousePosition;
+                _resizeStart = area.size;
+                _windowGestureControl = control;
+                GUIUtility.hotControl = control;
+                LogWindowGestureDiagnostic("gesture started kind=" + (resize ? "resize" : "move")
+                    + " title=" + drag + " local=" + e.mousePosition
+                    + " control=" + control + " hot=" + GUIUtility.hotControl);
+            }
+            else
+            {
+                if (_windowGestureControl != control || GUIUtility.hotControl != control) return;
+                if (e.type != EventType.MouseDrag && e.type != EventType.MouseUp) return;
+                MoveWindowGesture(e.mousePosition - _gestureMouse);
+                if (e.type == EventType.MouseUp) EndWindowGesture();
+            }
+            e.Use();
+        }
+
+        private void MoveWindowGesture(Vector2 delta)
+        {
+            if (_resizeWindow)
+            {
+                // 左上角固定，局部位移始终相对按下时的尺寸。
+                float width = Mathf.Clamp(_resizeStart.x + delta.x, MinimumWindowWidth, _windowRect.width - _panelRect.x - WindowMargin);
+                float height = Mathf.Clamp(_resizeStart.y + delta.y, MinimumWindowHeight, _windowRect.height - _panelRect.y - WindowMargin);
+                if (width == _panelRect.width && height == _panelRect.height) return;
+                Settings.WindowX = _panelRect.x;
+                Settings.WindowY = _panelRect.y;
+                Settings.WindowWOverride = width;
+                Settings.WindowHOverride = height;
+            }
+            else
+            {
+                // 窗口移动后，Unity 会更新局部坐标原点。用当前窗口位置加位移，
+                // 并在写配置前夹住负坐标，避免把它当成「未设置，居中」。
+                float x = Mathf.Clamp(_panelRect.x + delta.x, WindowMargin, _windowRect.width - _panelRect.width - WindowMargin);
+                float y = Mathf.Clamp(_panelRect.y + delta.y, WindowMargin, _windowRect.height - _panelRect.height - WindowMargin);
+                if (x == _panelRect.x && y == _panelRect.y) return;
+                Settings.WindowX = x;
+                Settings.WindowY = y;
+            }
+            Settings.ConfigSavePending = true;
+        }
+
+        private void EndWindowGesture()
+        {
+            if (_windowGestureControl == 0) return;
+            LogWindowGestureDiagnostic("gesture ended kind=" + (_resizeWindow ? "resize" : "move")
+                + " control=" + _windowGestureControl + " hot=" + GUIUtility.hotControl
+                + " pendingSave=" + Settings.ConfigSavePending);
+            if (GUIUtility.hotControl == _windowGestureControl) GUIUtility.hotControl = 0;
+            _windowGestureControl = 0;
+            if (Settings.ConfigSavePending) Settings.CommitSafe();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) EndWindowGesture();
+        }
 
         private void Update()
         {
             if (_instance != this) return;
+            LogPhysicalPointerOnUpdate();
             if (_closeForRender || ((_open || _closing) && VideoRender.CapturesWholeScreen))
             {
                 SetOpen(false);
@@ -182,6 +335,43 @@ namespace SpectreReplay.Ui
             AdvanceWindowFade(Time.realtimeSinceStartupAsDouble);
             AdvanceNavigation();
             if (_closing && _show == 0f) FinishClose();
+        }
+
+        private void LogPhysicalPointerOnUpdate()
+        {
+            if (_open && _windowed && Input.GetMouseButtonDown(0))
+                LogWindowGestureDiagnostic("Update saw left-button down input=" + Input.mousePosition
+                    + " screen=" + Screen.width + "x" + Screen.height + " scale=" + _scale.ToString("R")
+                    + " panel=" + _panelRect + " capture=" + _windowGestureControl
+                    + " hot=" + GUIUtility.hotControl);
+        }
+
+        private void LogRootPointerEvent()
+        {
+            if (!_open || !_windowed) return;
+            var e = Event.current;
+            if (e.type != EventType.MouseDown && e.type != EventType.MouseDrag && e.type != EventType.MouseUp
+                && e.rawType != EventType.MouseDown && e.rawType != EventType.MouseDrag && e.rawType != EventType.MouseUp) return;
+            LogWindowGestureDiagnostic("root OnGUI event=" + e.type + "/" + e.rawType
+                + " mouse=" + e.mousePosition + " screen=" + Screen.width + "x" + Screen.height
+                + " panel=" + _panelRect + " scale=" + _scale.ToString("R")
+                + " capture=" + _windowGestureControl + " hot=" + GUIUtility.hotControl);
+        }
+
+        private void LogWindowGestureDiagnostic(string detail)
+        {
+            if (_windowGestureDiagnosticCount >= WindowGestureDiagnosticLimit) return;
+            _windowGestureDiagnosticCount++;
+            Debug.Log("[SpectreReplay] window gesture mvid="
+                + GetType().Assembly.ManifestModule.ModuleVersionId + " " + detail);
+        }
+
+        private void LogWindowOpened()
+        {
+            _windowGestureDiagnosticCount = 0;
+            LogWindowGestureDiagnostic("settings window opened mode=" + (_windowed ? "windowed" : "fullscreen")
+                + " screen=" + Screen.width + "x" + Screen.height + " scale=" + _scale.ToString("R")
+                + " panel=" + _panelRect);
         }
 
         private void FinishClose()
@@ -230,13 +420,15 @@ namespace SpectreReplay.Ui
         {
             if (_closeForRender || VideoRender.CapturesWholeScreen) return;
             if ((!_open && !_closing) || _awaitingCapture) return;
-            // 保留足够逻辑宽度给旧业务页中的键位表、路径和数值编辑框。
-            float scale = Mathf.Min(Mathf.Clamp(Screen.height / 900f, 0.75f, 1.8f), Screen.width / 620f, Screen.height / 520f);
-            if (scale <= 0f) return;
-            _windowRect = new Rect(0f, 0f, Screen.width / scale, Screen.height / scale);
-            float width = Mathf.Min(_windowRect.width, Mathf.Max(620f, _windowRect.width * AppearanceSettings.WidthPercent / 100f));
-            float height = Mathf.Min(_windowRect.height, Mathf.Max(480f, _windowRect.height * AppearanceSettings.HeightPercent / 100f));
-            _panelRect = new Rect((_windowRect.width - width) / 2f, (_windowRect.height - height) / 2f, width, height);
+            LogRootPointerEvent();
+            if (_open && Event.current.type == EventType.Layout && _windowed != AppearanceSettings.Windowed)
+            {
+                _windowed = AppearanceSettings.Windowed;
+                EndWindowGesture();
+                CaptureBackdrop();
+            }
+            PrepareWindowLayout();
+            if (_scale <= 0f) return;
             var matrix = GUI.matrix;
             var color = GUI.color;
             var skin = GUI.skin;
@@ -244,19 +436,24 @@ namespace SpectreReplay.Ui
             float previousOpacity = Gui.WindowOpacity;
             try
             {
-                GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+                GUI.matrix = Matrix4x4.Scale(new Vector3(_scale, _scale, 1f));
                 float opacity = Mathf.SmoothStep(0f, 1f, _show);
                 Gui.WindowOpacity = opacity;
                 GUI.enabled = enabled && (_open || Event.current.type == EventType.Repaint);
-                if (Event.current.type == EventType.Repaint)
+                if (!_windowed && Event.current.type == EventType.Repaint)
                 {
                     // 只呈现一个时间点。透明度用于面板和控件，背景中的运动物体不会出现两次。
                     GUI.color = Color.white;
                     if (_glass != null) GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill, false);
                     Gui.Fill(_windowRect, Scrim);
                 }
+                else if (_windowed && Event.current.type == EventType.Repaint)
+                {
+                    DrawWindowShadow(opacity);
+                }
                 GUI.color = Gui.Tint;
-                GUI.matrix *= Matrix4x4.Translate(new Vector3(0f, (1f - opacity) * 18f, 0f));
+                if (!_windowed)
+                    GUI.matrix *= Matrix4x4.Translate(new Vector3(0f, (1f - opacity) * 18f, 0f));
                 var e = Event.current;
                 bool escapeDown = _open && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape;
                 var textSkin = WindowSkin(skin);
@@ -277,6 +474,32 @@ namespace SpectreReplay.Ui
                 GUI.enabled = enabled;
                 GUI.color = color;
                 GUI.matrix = matrix;
+            }
+        }
+
+        private void PrepareWindowLayout()
+        {
+            // 保留足够逻辑宽度给旧业务页中的键位表、路径和数值编辑框。
+            float minWidth = _windowed ? MinimumWindowWidth + 2f * WindowMargin : 620f;
+            float minHeight = _windowed ? MinimumWindowHeight + 2f * WindowMargin : 520f;
+            float scale = Mathf.Min(Mathf.Clamp(Screen.height / 900f, 0.75f, 1.8f), Screen.width / minWidth, Screen.height / minHeight);
+            if (scale <= 0f) return;
+            if (_layoutScreenWidth != Screen.width || _layoutScreenHeight != Screen.height)
+                EndWindowGesture();
+            _layoutScreenWidth = Screen.width;
+            _layoutScreenHeight = Screen.height;
+            _scale = scale;
+            _windowRect = new Rect(0f, 0f, Screen.width / scale, Screen.height / scale);
+            if (_windowed)
+            {
+                _panelRect = FloatingRect(_windowRect, Settings.WindowX, Settings.WindowY,
+                    Settings.WindowWOverride, Settings.WindowHOverride);
+            }
+            else
+            {
+                float width = Mathf.Min(_windowRect.width, Mathf.Max(620f, _windowRect.width * AppearanceSettings.WidthPercent / 100f));
+                float height = Mathf.Min(_windowRect.height, Mathf.Max(480f, _windowRect.height * AppearanceSettings.HeightPercent / 100f));
+                _panelRect = new Rect((_windowRect.width - width) / 2f, (_windowRect.height - height) / 2f, width, height);
             }
         }
 
@@ -353,6 +576,9 @@ namespace SpectreReplay.Ui
             var area = new Rect(0, 0, _panelRect.width, _panelRect.height);
             Gui.ViewportOverride = area;
             if (_open) BlockScreen();
+            // 沿用旧窗的回调顺序。此处的鼠标坐标已由 GUI.Window 转为窗口局部坐标，
+            // 标题栏和缩放角先捕获，正文控件只处理剩余事件。
+            if (_windowed) HandleWindowGesture(area);
             _heading ??= TextStyle(38, Ink, FontStyle.Bold);
             _nav ??= TextStyle(18, Quiet);
             _selected ??= TextStyle(18, Ink, FontStyle.Bold);
@@ -368,16 +594,89 @@ namespace SpectreReplay.Ui
             float margin = Mathf.Clamp(area.width * 0.06f - 20f, 16f, 96f);
             float left = Mathf.Clamp(area.width * 0.32f - 60f, 128f, 440f);
             float top = Mathf.Clamp(area.height * 0.12f, 64f, 132f);
+            if (_windowed) DrawFloatingChrome(area);
             DrawNavigation(new Rect(margin, top, left - margin - Gap * 2, area.height - top));
             var right = new Rect(left, top, area.width - left - margin, area.height - top - Gap * 4);
             DrawBody(right);
         }
 
+        private void DrawFloatingChrome(Rect area)
+        {
+            DrawWindowGlass(area);
+            Gui.FillRounded(area, Scrim, Gui.PanelRadius);
+            var caption = new Rect(Gap * 2f, Gap, area.width - TitleHeight - Gap * 4f, TitleHeight);
+            var close = new Rect(area.xMax - TitleHeight - Gap, Gap, TitleHeight, TitleHeight);
+            var grip = ResizeGrip(area);
+            GUI.Label(caption, Loc.Brand, _caption);
+            if (GUI.Button(close, "×", Gui.QuietButtonStyle)) Close();
+            for (int i = 0; i < 3; i++)
+                Gui.Fill(new Rect(grip.xMax - 5f - i * 3f, grip.yMax - 4f, 2f, 2f + i * 3f), Quiet);
+
+        }
+
+        private void DrawWindowShadow(float opacity)
+        {
+            if (opacity <= 0f) return;
+            var style = WindowShadowStyle();
+            Color previous = GUI.color;
+            try
+            {
+                GUI.color = new Color(1f, 1f, 1f, opacity);
+                style.Draw(new Rect(_panelRect.x - 34f, _panelRect.y - 22f,
+                    _panelRect.width + 68f, _panelRect.height + 70f),
+                    false, false, false, false);
+            }
+            finally { GUI.color = previous; }
+        }
+
+        private GUIStyle WindowShadowStyle()
+        {
+            if (_windowShadowStyle != null) return _windowShadowStyle;
+            _windowShadowStyle = new GUIStyle
+            {
+                border = new RectOffset(48, 48, 48, 48),
+                margin = new RectOffset(0, 0, 0, 0),
+            };
+            _windowShadowStyle.normal.background = RoundedTex.Shadow();
+            return _windowShadowStyle;
+        }
+
+        private static Rect WindowGlassUv(Rect panel, Rect viewport)
+            => new Rect(panel.x / viewport.width, 1f - panel.yMax / viewport.height,
+                panel.width / viewport.width, panel.height / viewport.height);
+
+        private void DrawWindowGlass(Rect area)
+        {
+            if (_glass == null || Event.current.type != EventType.Repaint) return;
+            Rect uv = WindowGlassUv(_panelRect, _windowRect);
+            int width = Mathf.Max(1, Mathf.CeilToInt(uv.width * _glass.width));
+            int height = Mathf.Max(1, Mathf.CeilToInt(uv.height * _glass.height));
+            if (_windowGlass == null || _windowGlass.width != width || _windowGlass.height != height)
+            {
+                if (_windowGlass != null) RenderTexture.ReleaseTemporary(_windowGlass);
+                _windowGlass = null;
+                _windowGlass = RenderTexture.GetTemporary(width, height, 0, _glass.format);
+                _windowGlass.filterMode = FilterMode.Bilinear;
+                _windowGlass.wrapMode = TextureWrapMode.Clamp;
+                _glassUv = default;
+            }
+            if (uv != _glassUv)
+            {
+                var previous = RenderTexture.active;
+                try { Graphics.Blit(_glass, _windowGlass, uv.size, uv.position); }
+                finally { RenderTexture.active = previous; }
+                _glassUv = uv;
+            }
+            GUI.DrawTexture(area, _windowGlass, ScaleMode.StretchToFill, false, 0f,
+                Gui.Tint, 0f, Gui.PanelRadius);
+        }
+
         private void DrawNavigation(Rect rail)
         {
-            if (GUI.Button(new Rect(rail.x, rail.y - 56f, rail.width, 44f), "‹  " + Loc.T("ui.settings.back"), _nav)) Close();
+            if (!_windowed && GUI.Button(new Rect(rail.x, rail.y - 56f, rail.width, 44f), "‹  " + Loc.T("ui.settings.back"), _nav)) Close();
             GUI.Label(new Rect(rail.x, rail.y, rail.width, 60f), Loc.T("ui.settings.title"), _heading);
-            GUI.Label(new Rect(rail.x + 2f, rail.y + 56f, rail.width, 24f), "SpectreReplay", _caption);
+            if (!_windowed)
+                GUI.Label(new Rect(rail.x + 2f, rail.y + 56f, rail.width, 24f), Loc.Brand, _caption);
             _lastSubTabs[OnGui.CurrentTab] = OnGui.CurrentSubTab;
             if (AppearanceSettings.SidebarGroups)
             {
@@ -564,31 +863,56 @@ namespace SpectreReplay.Ui
             finally { GUI.color = previous; }
         }
 
-        private static void DrawDisclosure(float x, float y, float progress, float reveal)
+        private void DrawDisclosure(float x, float y, float progress, float reveal)
         {
             if (Event.current.type != EventType.Repaint) return;
-            var color = Quiet;
-            color.a *= reveal;
-            float angle = Mathf.SmoothStep(0f, Mathf.PI * 0.5f, progress);
-            var forward = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            var wing = new Vector2(-forward.y, forward.x) * 4f;
-            var pivot = new Vector2(x, y);
-            Vector2 tip = pivot + forward * 2f;
-            Vector2 back = pivot - forward * 2f;
-            DrawMenuSegment(back - wing, tip, color);
-            DrawMenuSegment(tip, back + wing, color);
-        }
-
-        private static void DrawMenuSegment(Vector2 start, Vector2 end, Color color)
-        {
-            Vector2 direction = end - start;
-            var matrix = GUI.matrix;
+            int frame = Mathf.RoundToInt(Mathf.SmoothStep(0f, DisclosureSteps, progress));
+            var texture = _disclosureFrames[frame];
+            if (texture == null)
+                _disclosureFrames[frame] = texture = BuildDisclosureFrame(frame);
+            // 旋转已在贴图内完成，滚动裁剪和窗口缩放只对整枚箭头应用一次。
+            var rect = new Rect(x - DisclosureSize / 2f, y - DisclosureSize / 2f, DisclosureSize, DisclosureSize);
+            var previous = GUI.color;
             try
             {
-                GUIUtility.RotateAroundPivot(Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg, start);
-                Gui.Fill(new Rect(start.x - 0.5f, start.y - 0.75f, direction.magnitude + 1f, 1.5f), color);
+                var color = previous * Quiet;
+                color.a *= reveal;
+                GUI.color = color;
+                GUI.DrawTexture(rect, texture);
             }
-            finally { GUI.matrix = matrix; }
+            finally { GUI.color = previous; }
+        }
+
+        private static Texture2D BuildDisclosureFrame(int frame)
+        {
+            const int density = 2;
+            const int size = (int)DisclosureSize * density;
+            float angle = frame * (Mathf.PI * 0.5f / DisclosureSteps);
+            float cos = Mathf.Cos(angle), sin = Mathf.Sin(angle);
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = (x + 0.5f - size / 2f) / density;
+                float dy = (size / 2f - y - 0.5f) / density;
+                // 反向旋转到朝右的箭头，再折叠上下两半，只计算到一段线的距离。
+                var point = new Vector2(cos * dx + sin * dy, Mathf.Abs(cos * dy - sin * dx));
+                var tip = new Vector2(2f, 0f);
+                var leg = new Vector2(-4f, 4f);
+                float along = Mathf.Clamp01(Vector2.Dot(point - tip, leg) / leg.sqrMagnitude);
+                float distance = (point - (tip + leg * along)).magnitude;
+                byte alpha = (byte)Mathf.RoundToInt(255f * Mathf.Clamp01((0.75f - distance) * density + 0.5f));
+                pixels[y * size + x] = new Color32(255, 255, 255, alpha);
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
         }
 
         private void SelectMenuRow(SettingsMenuNode.Row row)
@@ -702,7 +1026,7 @@ namespace SpectreReplay.Ui
             float top = DrawSubTabs(area);
             const float footer = 52f;
             Rect body = new Rect(area.x, top, area.width, area.yMax - top - footer - Gap);
-            Gui.Fill(body, Panel);
+            Gui.FillRounded(body, Panel, Gui.PanelRadius);
 
             float previousOpacity = Gui.WindowOpacity;
             Color previousColor = GUI.color;
@@ -848,6 +1172,8 @@ namespace SpectreReplay.Ui
 
         private void ReleaseGlass()
         {
+            if (_windowGlass != null) RenderTexture.ReleaseTemporary(_windowGlass);
+            _windowGlass = null;
             if (_glass == null) return;
             RenderTexture.ReleaseTemporary(_glass);
             _glass = null;

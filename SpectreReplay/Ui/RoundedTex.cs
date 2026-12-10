@@ -198,6 +198,28 @@ namespace SpectreReplay.Ui
         }
 
         /// <summary>
+        /// 窗口外圈的圆角软阴影。贴图只生成一个角，交给 GUIStyle 的 9-slice
+        /// 拉伸到窗口四周，避免大窗口把阴影拉成一条没有层次的黑边。
+        /// </summary>
+        internal static Texture2D Shadow(int half = 48, int blur = 34)
+        {
+            int size = Mathf.Max(2, half * 2);
+            var texture = NewTex(size, size);
+            var pixels = new Color[size * size];
+            float radius = blur + 8f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float distance = RoundSdf(x + 0.5f, y + 0.5f, size, radius) + blur;
+                    float alpha = Mathf.Clamp01(1f - distance / blur);
+                    pixels[y * size + x] = new Color(0f, 0f, 0f, alpha * alpha * 0.38f);
+                }
+            texture.SetPixels(pixels);
+            texture.Apply(false, false);
+            return texture;
+        }
+
+        /// <summary>
         /// 像素落在哪个圆角区域里；是圆角则输出该角的圆心。
         /// 返回 false = 不在任何圆角区域，照实心画。
         ///
