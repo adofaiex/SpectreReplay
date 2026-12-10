@@ -275,9 +275,12 @@ $followupExpected = @{
     'MUT-DPH9' = 'DPH09|DPH11'; 'MUT-DPH10' = 'DPH11'; 'MUT-DPH11' = 'DPH12'
     'MUT-DPH12' = 'DPH09'
     'MUT-DPH13' = 'DPH13|DPH14'; 'MUT-DPH14' = 'DPH15'; 'MUT-DPH15' = 'DPH16'
+    'MUT-RWC1' = 'RWC01'; 'MUT-RWC2' = 'RWC02'; 'MUT-RWC3' = 'RWC03'
+    'MUT-RWC4' = 'RWC04'; 'MUT-RWC5' = 'RWC05'
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
+        '^MUT-RWC' { 'all'; break }
         '^MUT-DPH' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
@@ -294,6 +297,31 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    'MUT-RWC1' {
+        # RWC01: accepted manual starts must close the native window.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' '                MainThread.Defer(ModernSettingsWindow.Close);' '                MainThread.Defer(() => { });'
+    }
+    'MUT-RWC2' {
+        # RWC02: a refused start must not enqueue a close.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' "                if (!Features.VideoRender.VideoRender.TryStartRender(`n                        Features.VideoRender.VideoRender.RenderRange.FromTimeline())) return;" "                Features.VideoRender.VideoRender.TryStartRender(`n                        Features.VideoRender.VideoRender.RenderRange.FromTimeline());"
+    }
+    'MUT-RWC3' {
+        # RWC03: do not close synchronously inside the IMGUI callback.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' '                MainThread.Defer(ModernSettingsWindow.Close);' '                ModernSettingsWindow.Close();'
+    }
+    'MUT-RWC4' {
+        # RWC04: keep startup exceptions inside the settings callback.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' '                Debug.LogError("[SpectreReplay] 启动渲染失败：" + ex);' '                throw new InvalidOperationException("render UI escaped", ex);'
+    }
+    'MUT-RWC5' {
+        # RWC05: keep the selected timeline range instead of silently rendering all.
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' '                        Features.VideoRender.VideoRender.RenderRange.FromTimeline())) return;' '                        default)) return;'
+    }
     'MUT-DPH1' {
         # DPH01/DPH02: remove the hide after successful playback, including the death restart.
         Backup 'Features/Compat/Patches/Patch_DecorationPlaceholders.cs'
@@ -5818,7 +5846,8 @@ if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
     exit 2
 }
 $runArgs = @('--no-build', '-c', 'Release')
-if ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
+if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
+elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
 elseif ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
 $out = & dotnet run @runArgs 2>&1
 $runExit = $LASTEXITCODE

@@ -102,7 +102,9 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                Features.VideoRender.VideoRender.StartRender();
+                if (!Features.VideoRender.VideoRender.TryStartRender(
+                        Features.VideoRender.VideoRender.RenderRange.FromTimeline())) return;
+                MainThread.Defer(ModernSettingsWindow.Close);
             }
             catch (Exception ex)
             {

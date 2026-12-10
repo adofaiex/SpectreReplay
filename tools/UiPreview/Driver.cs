@@ -176,6 +176,7 @@ namespace UiPreview
             total += AuditLifecycleCheck.Run();
             total += AuditAsyncCloudCheck.Run();
             total += RenderFeatureCheck.Run();
+            total += RenderWindowCheck.Run();
             total += RenderOutputCheck.Run();
             total += RenderPresetCheck.Run();
             total += RenderControlCheck.Run();
@@ -214,6 +215,8 @@ namespace UiPreview
 
         internal static int Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--render-window")
+                return RenderWindowCheck.Run();
             if (args.Length == 1 && args[0] == "--decoration-placeholders")
                 return DecorationPlaceholderCheck.Run();
             if (args.Length > 0 && args[0] == "--render-followup") return RunRenderFollowup("all");
