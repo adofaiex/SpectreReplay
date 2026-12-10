@@ -64,6 +64,7 @@ using System.Threading;
 using System.Linq;
 using UnityEngine;
 using Stopwatch = FixtureStopwatch;
+using SpectreReplay.Features.VideoRender;
 public sealed partial class EncoderSubject
 {
 """ + Members(enc, "PendingFrame", "SubmitStallTimeoutMs", "submitStallClock", "TrySubmit", "PumpLoop", "DrainPendingFrames") + "\n}\n"
@@ -160,7 +161,9 @@ using UnityEngine;
                 .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
                 .Select(p => MetadataReference.CreateFromFile(p));
             var compilation = CSharpCompilation.Create("ShippingRender_" + Guid.NewGuid().ToString("N"),
-                new[] { CSharpSyntaxTree.ParseText(source()) }, trusted,
+                new[] { CSharpSyntaxTree.ParseText(source()),
+                    CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderPipelineBudget.cs")),
+                    CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderStageTiming.cs")) }, trusted,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using var image = new MemoryStream();
             var emitted = compilation.Emit(image);
@@ -185,6 +188,7 @@ public static class UnscaledDeltaPin { public static void BeginBackpressureWait(
 public sealed class FixtureStopwatch
 {
     public static long Now;
+    public static long GetTimestamp() => Now;
     private readonly long start = Now;
     public static FixtureStopwatch StartNew() => new();
     public long ElapsedMilliseconds => Now - start;
@@ -204,6 +208,9 @@ public sealed partial class EncoderSubject
         public void Write(byte[] data, int offset, int length) { if (Fail) throw new System.IO.IOException("controlled stdin failure"); }
     }
     private bool hdr10;
+    private long observedQueuePeak;
+    private readonly RenderStageTiming PipeWriteTiming = new();
+    private RenderPipelineBudget Budget => RenderPipelineBudget.Create(width, height, hdr10 ? 8 : 4, hdr10);
     private int width = 1, height = 1;
     private int ConvertHdrFrame(byte[] src, int length, byte[] dst) => length;
     private readonly Pipe pipe = new();
@@ -212,6 +219,7 @@ public sealed partial class EncoderSubject
     private sealed class QueueBoundary
     {
         internal readonly Queue<PendingFrame> Items = new();
+        internal int Count => Items.Count;
         internal int LastWait;
         internal bool TryTake(out PendingFrame frame)
         {
@@ -282,6 +290,7 @@ public static class VideoRender
 public static class Debug { public static void LogWarning(object o) { } public static void LogException(Exception e) { } }
 public sealed partial class JobSubject
 {
+    private readonly RenderBackpressureTiming backpressureTiming = new();
     public readonly FramesBoundary frames = new();
     public readonly EncoderSubject encoder = new();
     private readonly Queue<int> captureRepeats = new();
@@ -292,6 +301,7 @@ public sealed partial class JobSubject
     private int failedReadbacks, delivered;
     private FixtureStopwatch captureClock;
     public int Delivered => delivered;
+    public long EncoderWaitCount => backpressureTiming.Encoder.Samples;
     public int OutputFrames => deliveredOutputFrames;
     public bool Owns(byte[] p) => ReferenceEquals(pendingPixels, p);
 }
@@ -332,6 +342,7 @@ public static class Fixture
         }
         catch { }
         Check(correct, "FIFO preserved across yields; accepted buffers recycled only by pump, exactly once");
+        Check(ordered.EncoderWaitCount == 2, "RB11 successful handoffs separate consecutive encoder stalls inside Flush");
         var repeated = new JobSubject(); repeated.encoder.Fill(); var repeatedPixels = repeated.frames.Add(4, 3);
         var repeatFeed = repeated.Feed0(); var repeatedOrder = new List<int>(); bool repeatOk = false;
         try

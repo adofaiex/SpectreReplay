@@ -58,6 +58,7 @@ internal static class CpuRetryCheck
         try
         {
             failed += RenderRepairCheck.RunFixture("RenderLifecycle", LifecycleSource(vr, job),
+                Read("Features/VideoRender/Pipeline/RenderStageTiming.cs"),
                 Read("Features/VideoRender/Control/RenderControlJobs.cs"),
                 Read("Features/VideoRender/Pipeline/EncoderPreStartOwnership.cs"), LifecycleFixture);
             total += 25;
@@ -382,6 +383,8 @@ namespace SpectreReplay.Features.VideoRender {
         private static void UnpinTimeline() { }
     }
     internal sealed partial class VideoRenderJob : UnityEngine.MonoBehaviour {
+        private readonly RenderBackpressureTiming backpressureTiming = new();
+        private string PipelineDiagnostics() => "fixture: not under test";
         private string encoderPath, controlJobId, endOutput, endError, tempDir;
         private VideoRender.RenderRange renderRange;
         private RenderEncodingSettings options;

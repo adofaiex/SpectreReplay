@@ -81,7 +81,7 @@ namespace SpectreReplay.Pages
             {
                 // 按任意键改键：等待期间 Esc 取消并独占 Esc（见 OnGui.RowHotkey）。
                 // 独立设置窗口的开关键也在这里：它不是 UMM 的固定入口，必须
-                // 可改，否则会和 Insert 系按键/其他模组冲突。
+                // 可改，避免和游戏按键或其他模组冲突。
                 OnGui.RowHotkey("ui.windowkey", () => Settings.WindowButton,
                     k => { Settings.WindowButton = k; Commit(); });
                 // 这两个键是**手动存这一局**的入口——没有它，练到一半的短局

@@ -40,10 +40,21 @@ namespace SpectreReplay.Ui
         /// </summary>
         private static GUIStyle _singleLine;
         private static GUIStyle _singleLineFor;
+        private static int _singleLinePaletteRevision;
 
         private static GUIStyle SingleLine(GUIStyle basis)
         {
-            if (_singleLine != null && _singleLineFor == basis) return _singleLine;
+            int paletteRevision = AppearanceSettings.Revision;
+            if (_singleLine != null && _singleLineFor == basis)
+            {
+                if (_singleLinePaletteRevision != paletteRevision)
+                {
+                    // 调色原地更新共用 LabelStyle，字色变更无需重建样式或文字度量。
+                    _singleLine.normal.textColor = basis.normal.textColor;
+                    _singleLinePaletteRevision = paletteRevision;
+                }
+                return _singleLine;
+            }
             _singleLine = new GUIStyle(basis)
             {
                 wordWrap = false,
@@ -56,6 +67,7 @@ namespace SpectreReplay.Ui
             _singleLine.fixedHeight = 0f;
             _singleLine.stretchHeight = false;
             _singleLineFor = basis;
+            _singleLinePaletteRevision = paletteRevision;
             return _singleLine;
         }
 
@@ -102,6 +114,14 @@ namespace SpectreReplay.Ui
 
             if (e != null)
             {
+                // 前面画的输入框可能已经吃掉这次点击。失焦仍用原始事件判断，
+                // 否则两个框同时保留草稿，关窗时后提交的旧值会覆盖新值。
+                if (Editing && e.rawType == EventType.MouseDown && e.button == 0 && !box.Contains(e.mousePosition))
+                {
+                    Editing = false;
+                    _dragging = false;
+                    committed = true;
+                }
                 switch (e.type)
                 {
                     case EventType.MouseDown:
@@ -130,13 +150,6 @@ namespace SpectreReplay.Ui
                                 _dragging = true;
                                 Touch();
                                 e.Use();
-                            }
-                            else if (Editing)
-                            {
-                                // 点别处 = 失焦 + 提交。**不 Use**（坑 3）。
-                                Editing = false;
-                                _dragging = false;
-                                committed = true;
                             }
                         }
                         break;
@@ -206,19 +219,23 @@ namespace SpectreReplay.Ui
             // 同一套语汇（悬停即提亮），否则整页只有按钮"活"着。
             // 禁用态不提亮：灰着还跟鼠标发亮会让人以为能点。
             bool hot = !Gui.IsDim && Gui.Hover(box);
-            // **输入框就是一块平的圆角面，没有凹槽、没有描边环。**
-            // 之前叠 Well3D（内阴影）+ 1px 圆角环，在 24px 高的细条里圆角半径
-            // 接近半高，整条被看成"胶囊"，外圈那道光就是环被 9-slice 拉伸后
-            // 的直边——用户看到的就是这个。
-            // 现在只画一层圆角填充：正常 = FieldBg，hover = FieldBgHover，
-            // 编辑中 = FieldBgHover（更亮一档，作为焦点反馈）。
             Rect snapped = Gui.Snap(box);
             Color face = Editing ? Gui.FieldBgHover
                 : (hot ? Gui.FieldBgHover : Gui.FieldBg);
-            // 半径 6：贴图只做 9-slice，圆角在任何宽高下都保持 6px，
-            // 不会随高度变成胶囊。
-            GUI.DrawTexture(snapped, RoundedTex.Get(48, 48, 6, face),
-                ScaleMode.StretchToFill, true, 0f, Color.white, 7f, 7f);
+            face.a = hot || Editing ? 0.76f : 0.56f;
+            if (Gui.ModernMode)
+            {
+                face = Gui.Theme(AppearanceColor.Input);
+                if (hot || Editing) face = Color.Lerp(face, new Color(1f, 1f, 1f, face.a), 0.16f);
+            }
+            Gui.FillRounded(snapped, face, Gui.ControlRadius);
+            if (snapped.width > Gui.ControlRadius * 2f)
+            {
+                float lineHeight = Editing ? 2f : 1f;
+                Gui.FillRounded(new Rect(snapped.x + Gui.ControlRadius, snapped.yMax - lineHeight - 2f,
+                        snapped.width - Gui.ControlRadius * 2f, lineHeight),
+                    Editing ? Gui.SettingsAccent : Gui.FieldBorder, lineHeight * 0.5f);
+            }
 
             // 占位文案与正文都要在裁剪里。Gui.LabelStyle 克隆自 GUI.skin.label，
             // 而 UMM 把 skin.label.clipping 改成了 Overflow（decompiled :3509），

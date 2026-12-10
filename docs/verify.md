@@ -1,5 +1,17 @@
 # 离线验证清单
 
+## 异步渲染流水线（2026-12-06）
+
+捕获窗口满或收尾排空时，作业在每次帧末先尝试交付 FIFO 队首。如果同一队首连续等待 5 秒后仍未就绪，作业报告 GPU 回读超时。编码队列满时使用编码器自己的提交超时，每次提交成功就结束该段 `encoder_wait`。完整离线检查的 RB09、RB10、RB11 覆盖慢编码后恢复、捕获及收尾的队首停滞、连续两次编码等待。
+
+- 当前路径仍是 Unity 主线程确定性推进 → 多帧 `AsyncGPUReadback` → FIFO 交付 → 非阻塞有界编码队列 → 后台 ffmpeg 管道写入；没有把 Unity 场景搬到线程池，也不是一边正常游玩一边独立渲染。
+- `RenderPipelineBudget` 同时规划在途帧、队列、空闲池，另预留 pending/pump/held/blackout 与 HDR 转换缓冲。8-bit 默认目标 512 MiB，16-bit/HDR 默认目标 768 MiB；若超大尺寸最小工作集高于目标，会在诊断中标记 `minimum_raised=True` 和实际计划上限。不声称限制 Unity RT、GPU staging、驱动、ffmpeg、音频或 GC 尚未回收对象的全进程内存。
+- 渲染页复制诊断/日志可见实际尺寸/每像素字节数/HDR 标识、`managed_buffers_mib`、`flight_peak`、`readback_fifo_pending`、`queue_peak_observed`、`readback`、`copy`、`pipe_write`、`readback_wait`、`encoder_wait`。`readback_fifo_pending` 是尚未从 FIFO 交付的回读帧数，包含已经完成但被较早帧阻塞的项，不等于 GPU 上仍在运行的 request 数。每个计时器在同一短锁内更新/读取 count、total、max，格式化不可变快照；不同计时阶段不构成全流水线同一时点的原子快照。回读延迟是提交至完成回调的 CPU 墙钟观测，不是 GPU profiler；管道写入包含 HDR 转换、重复帧和 ffmpeg 背压，不等于实际编码耗时。队列峰值为并发采样值，可能低估。退出记录标记为 `scope=teardown_snapshot; incomplete_operations=excluded`，取消时尚未结束的回读/写入不会计入，不应把零样本或偏低耗时解读为“没有阻塞”。
+- 专项：`dotnet run --project tools/UiPreview -- --render-pipeline`。执行真实容量/计时/池源码以及完整生产帧源（GPU/Unity 边界受控），覆盖位深/尺寸/溢出、计时竞争、重复轮询、乱序/过期回读与取消后晚到回调。AP08 仅为源码接线检查，不作为行为验收。
+- `RenderPipelineSetupCheck` 还执行生产编码器构造/`Begin()`、连续的作业初始化/尺寸重建/池设置片段及真实诊断/退出快照片段。覆盖 CleanCamera/WholeScreen、8-bit/16-bit/支持的 HDR 组合，断言实际队列和池容量、黑帧长度、重建后的预算身份一致；旧 worker 仍活跃时不得启动替代编码器，尺寸/位深/HDR 不符时明确失败。音频、图形、线程泵和进程启动边界受控，不是完整 `Phases`/`TearDown` 或真实 GPU/ffmpeg 集成测试。
+- `MUT-AP01`～`MUT-AP16` 必须命中对应断言（AP14 检查读取去锁，AP16 注入错误池容量）；10-bit 窗口变异 `MUT-10B5` 跟随预算 helper。删除作业里的池设置是等价变异，因为帧源构造时已按同一预算设置容量，不能靠源码接线变红冒充 AP10 行为检出。
+- 以上不能证明真实 GPU、音画同步或性能提升。实机验收需同谱面/同编码参数前后对照：1080p 与 4K、WholeScreen/CleanCamera、慢编码器、取消/切场景、帧序/帧数/时长/音画锚点和内存稳定性。代码已按用户请求部署到本机模组目录，但未启动游戏做实机视觉验收；不运行硬件矩阵或硬件 HDR 探针。
+
 跑一遍：
 
 ```powershell

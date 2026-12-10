@@ -55,8 +55,6 @@ namespace SpectreReplay.Ui
         }
 
         private static readonly Dictionary<Key, Texture2D> Cache = new Dictionary<Key, Texture2D>();
-        // Well3D 在滑条每次 Repaint 时调用，必须按颜色/半径缓存原生纹理。
-        private static readonly Dictionary<Key, Texture2D> WellCache = new Dictionary<Key, Texture2D>();
 
         private static int To8(float v) => Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
 
@@ -88,10 +86,10 @@ namespace SpectreReplay.Ui
             return tex;
         }
 
-        private static Texture2D Build(int w, int h, int r, Color c,
-            bool tl, bool tr, bool bl, bool br)
+        internal static Texture2D Build(int w, int h, int r, Color c,
+            bool tl, bool tr, bool bl, bool br, Texture2D target = null)
         {
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            var tex = target ?? new Texture2D(w, h, TextureFormat.RGBA32, false)
             {
                 hideFlags = HideFlags.HideAndDontSave,
                 filterMode = FilterMode.Bilinear,
@@ -199,81 +197,27 @@ namespace SpectreReplay.Ui
             return t;
         }
 
-        internal static Texture2D Card(Color fill, Color border, int r, int borderThickness)
-        {
-            int inner = r * 2 + 4, size = inner;
-            var t = NewTex(size, size);
-            var px = new Color[size * size];
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float d = RoundSdf(x + 0.5f, y + 0.5f, inner, r);
-                    float cover = Mathf.Clamp01(0.5f - d);
-                    Color c = borderThickness > 0
-                        ? Color.Lerp(border, fill, Mathf.Clamp01(-d - borderThickness + 0.5f))
-                        : fill;
-                    px[y * size + x] = new Color(c.r, c.g, c.b, c.a * cover);
-                }
-            t.SetPixels(px);
-            t.Apply(false, false);
-            return t;
-        }
-
         /// <summary>
-        /// 凹陷槽：顶部内侧阴影 + 底唇 1px 微光 + 边缘细线。用于输入框、
-        /// 滑条轨道——"陷进去"的面与浮起的卡是同一套光的两个方向。
-        /// </summary>
-        internal static Texture2D Well3D(Color fill, int r)
-        {
-            r = Mathf.Clamp(r, 0, 64);
-            int inner = r * 2 + 8, size = inner;
-            var key = new Key { W = size, H = size, R = r, Col = Pack(fill), Corners = 15 };
-            if (WellCache.TryGetValue(key, out Texture2D hit) && hit != null)
-                return hit;
-            var t = NewTex(size, size);
-            var px = new Color[size * size];
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float fx = x + 0.5f, fy = y + 0.5f;
-                    float d = RoundSdf(fx, fy, inner, r);
-                    float cover = Mathf.Clamp01(0.5f - d);
-                    float fromTop = inner - fy, fromBottom = fy;
-                    Color c = fill;
-                    float shade = Mathf.Clamp01(1f - fromTop / 4f) * 0.18f;
-                    c = Color.Lerp(c, Color.black, shade);
-                    if (d > -1.2f) c = Color.Lerp(c, new Color(0.165f, 0.165f, 0.176f), 0.6f);
-                    if (fromBottom < 1.6f && d < -0.2f)
-                        c = Color.Lerp(c, Color.white, 0.02f);
-                    px[y * size + x] = new Color(c.r, c.g, c.b, fill.a * cover);
-                }
-            t.SetPixels(px);
-            t.Apply(false, false);
-            WellCache[key] = t;
-            return t;
-        }
-
-        /// <summary>
-        /// 窗口投影：96x96 的圆角软阴影，模糊半径 34。画在窗口矩形**外面**
-        /// 一圈（左右各 34、上 22、下 48），窗口才不会像"贴在屏幕上的一张贴纸"。
+        /// 窗口外圈的圆角软阴影。贴图只生成一个角，交给 GUIStyle 的 9-slice
+        /// 拉伸到窗口四周，避免大窗口把阴影拉成一条没有层次的黑边。
         /// </summary>
         internal static Texture2D Shadow(int half = 48, int blur = 34)
         {
-            int n = half * 2;
-            var t = NewTex(n, n);
-            var px = new Color[n * n];
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++)
+            int size = Mathf.Max(2, half * 2);
+            var texture = NewTex(size, size);
+            var pixels = new Color[size * size];
+            float radius = blur + 8f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
                 {
-                    float d = RoundSdf(x + 0.5f, y + 0.5f, n, blur + 8) + blur;
-                    float a = Mathf.Clamp01(1f - d / blur);
-                    px[y * n + x] = new Color(0f, 0f, 0f, a * a * 0.38f);
+                    float distance = RoundSdf(x + 0.5f, y + 0.5f, size, radius) + blur;
+                    float alpha = Mathf.Clamp01(1f - distance / blur);
+                    pixels[y * size + x] = new Color(0f, 0f, 0f, alpha * alpha * 0.38f);
                 }
-            t.SetPixels(px);
-            t.Apply(false, false);
-            return t;
+            texture.SetPixels(pixels);
+            texture.Apply(false, false);
+            return texture;
         }
-
 
         /// <summary>
         /// 像素落在哪个圆角区域里；是圆角则输出该角的圆心。

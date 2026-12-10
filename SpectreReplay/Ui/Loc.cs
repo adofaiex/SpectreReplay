@@ -44,6 +44,9 @@ namespace SpectreReplay.Ui
 
         internal static string CurrentLanguage = "en";
 
+        // 仅在独立窗口首次布局时收集实际用到的文案；其他线程的通知不参与。
+        [System.ThreadStatic] internal static HashSet<uint> LayoutGlyphs;
+
         /// <summary>
         /// 按游戏的语言设置选界面语言。游戏把语言放在
         /// <c>RDString.language</c>（public static SystemLanguage）。
@@ -106,17 +109,26 @@ namespace SpectreReplay.Ui
             if (LocData.Languages.TryGetValue(CurrentLanguage, out var table)
                 && table.TryGetValue(key, out string val))
             {
-                return val;
+                return ForLayout(val);
             }
             if (LocData.Languages.TryGetValue("en", out var en) && en.TryGetValue(key, out string enVal))
             {
-                return enVal;
+                return ForLayout(enVal);
             }
             if (LocData.Languages.TryGetValue("zh", out var zh) && zh.TryGetValue(key, out string zhVal))
             {
-                return zhVal;
+                return ForLayout(zhVal);
             }
             return key;          // 全都漏了才露键名——那是真漏
+        }
+
+        private static string ForLayout(string text)
+        {
+            var glyphs = LayoutGlyphs;
+            if (glyphs != null)
+                foreach (char c in text)
+                    if (c >= 0x3000 && char.IsLetter(c)) glyphs.Add(c);
+            return text;
         }
 
         /// <summary>

@@ -30,7 +30,7 @@ internal static class ShippingCoreCheck
                 .GetRoot().DescendantNodes().OfType<FieldDeclarationSyntax>()
                 .Where(f => f.Declaration.Variables.Any(v => used.Contains(v.Identifier.ValueText)))
                 .Select(f => f.ToString()));
-            bool[] result = Execute(config, Source("State/AtomicFile.cs"), ConfigFixture.Replace("__FIELDS__", fields));
+            bool[] result = Execute(config, Source("State/AtomicFile.cs"), Source("State/AppearanceSettings.cs"), ConfigFixture.Replace("__FIELDS__", fields));
             string[] labels =
             {
                 "SC01 旧扁平RenderOn经完整真实载入/迁移后保持且持久化",
@@ -49,7 +49,9 @@ internal static class ShippingCoreCheck
                 "SC18 严格旧配置不写盘/改路径，启动迁移落盘失败仍保留已应用值",
                 "SC19 本次成功清除上次错误，配置保存输出可被验证",
                 "SC20 非空历史Colors只校验对象形状，载入/验证无副作用",
-                "OF15 真实配置缺键保留默认模拟/种子，已设值保存载入往返一致"
+                "OF15 真实配置缺键保留默认模拟/种子，已设值保存载入往返一致",
+                "UI-APPEARANCE 尺寸及独立 RGBA 经真实存取恢复，错误颜色不部分覆盖",
+                "UI-CLASSIC 默认和重置使用旧版灰白色；两套旧预设升级，自定义配色原样往返"
             };
             for (int i = 0; i < result.Length; i++) Check(result[i], labels[i]);
         }
@@ -108,6 +110,28 @@ public static class Fixture
         return Settings.RenderOn;
     }
     static string Snapshot() => string.Join("|", typeof(Settings).GetFields().Select(f => f.Name + ":" + Newtonsoft.Json.JsonConvert.SerializeObject(f.GetValue(null))));
+    static bool ClassicPalette()
+    {
+        var old = JObject.Parse("""{"Backdrop":"#090F1356","Panel":"#0F171D2E","Row":"#0E1C226C","Text":"#F4F6F6FF","Description":"#BFC7CDFF","Accent":"#8EB8E8FF","Selection":"#315477C4","Button":"#26394FA8","Input":"#363D458F","WidthPercent":77,"SidebarGroups":false}""");
+        AppearanceSettings.ResetPalette();
+        var classic = AppearanceSettings.Export();
+        bool ok = (string)classic["Accent"] == "#EDF2FAFF" && (string)classic["Row"] == "#16171BFF";
+        foreach (bool mint in new[] {false, true})
+        {
+            if (mint) { old["Accent"] = "#79E0CDFF"; old["Selection"] = "#2E6C65C4"; old["Button"] = "#23373CA8"; }
+            AppearanceSettings.Read(old, true);
+            var migrated = AppearanceSettings.Export();
+            ok &= Enum.GetNames(typeof(AppearanceColor)).All(key => JToken.DeepEquals(migrated[key], classic[key]))
+                && AppearanceSettings.WidthPercent == 77 && !AppearanceSettings.SidebarGroups;
+        }
+        old["Text"] = "#ABCDEF88";
+        AppearanceSettings.Read(old, true);
+        var custom = AppearanceSettings.Export();
+        ok &= Enum.GetNames(typeof(AppearanceColor)).All(key => JToken.DeepEquals(custom[key], old[key]));
+        custom["Text"] = "#F4F6F6FF"; // 新版中主动选回整套薄荷色，下次读取也要保留。
+        AppearanceSettings.Read(custom, true);
+        return ok && JObject.DeepEquals(AppearanceSettings.Export(), custom);
+    }
     public static bool[] Run()
     {
         string dir = Path.Combine(Path.GetTempPath(), "config-api-" + Guid.NewGuid().ToString("N"));
@@ -225,7 +249,22 @@ public static class Fixture
             Settings.RenderSimulationFps = 0; Settings.RenderFixedSeed = false; Settings.RenderSeed = 1;
             renderOptions &= ConfigManager.TryLoadConfigs(path, out e) && Settings.RenderSimulationFps == 240
                 && Settings.RenderFixedSeed && Settings.RenderSeed == -123;
-            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions };
+            AppearanceSettings.WidthPercent = 77; AppearanceSettings.HeightPercent = 84;
+            AppearanceSettings.Windowed = true;
+            AppearanceSettings.Set(AppearanceColor.Accent, 0x178FD888);
+            bool appearance = ConfigManager.SaveConfigs(path);
+            AppearanceSettings.ResetPalette(); AppearanceSettings.WidthPercent = AppearanceSettings.HeightPercent = 100;
+            AppearanceSettings.Windowed = false;
+            appearance &= ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.WidthPercent == 77
+                && AppearanceSettings.HeightPercent == 84 && AppearanceSettings.Get(AppearanceColor.Accent) == 0x178FD888
+                && AppearanceSettings.Windowed;
+            File.WriteAllText(path, """{"Appearance":{"Windowed":"true","WidthPercent":94}}""");
+            appearance &= !ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.Windowed && AppearanceSettings.WidthPercent == 77;
+            File.WriteAllText(path, """{"Appearance":{"SidebarGroups":true}}""");
+            appearance &= ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.Windowed;
+            File.WriteAllText(path, """{"Appearance":{"WidthPercent":94,"Accent":"invalid"}}""");
+            appearance &= !ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.WidthPercent == 77;
+            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette() };
         }
         finally { Directory.Delete(dir, true); }
     }

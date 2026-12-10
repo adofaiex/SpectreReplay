@@ -32,7 +32,7 @@ internal static class UiToolRepairCheck
             // 数值提交已收口到共享 helper；执行它及真实草稿状态，不能用桩替代提交逻辑。
             var onGui = CSharpSyntaxTree.ParseText(Read("Ui/OnGui.cs")).GetRoot()
                 .DescendantNodes().OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == "OnGui");
-            string[] names = { "ModernSlider", "DrawSliderField", "RegisterSliderField" };
+            string[] names = { "ModernSlider", "DrawSliderField", "RegisterSliderField", "NumberOf", "UnitOf" };
             var members = onGui.Members.Where(m => m is MethodDeclarationSyntax method && names.Contains(method.Identifier.ValueText)
                 || m is ClassDeclarationSyntax c && c.Identifier.ValueText == "SliderDraft"
                 || m is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => v.Identifier.ValueText is "_sliderDrafts" or "_fieldCommitters"));
@@ -40,17 +40,18 @@ internal static class UiToolRepairCheck
             var result = (bool[])type.GetMethod("Run").Invoke(null, null);
             Check(result[0], "UT01 数值提交只应用输入值且布局组全部闭合");
             Check(result[1], "UT02 数值回调异常仍闭合布局组");
+            Check(result[2], "UI-UNIT 滑条显示格式化单位，且单位不进入数值编辑框");
         }, "UT01/02 控件真源码执行");
         Execute(() =>
         {
             var tree = CSharpSyntaxTree.ParseText(Read("Ui/RoundedTex.cs")).GetRoot();
             var rounded = tree.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == "RoundedTex");
-            string[] names = { "To8", "Pack", "NewTex", "RoundSdf", "Well3D" };
+            string[] names = { "To8", "Pack", "Get", "Build", "CornerCenter" };
             var members = rounded.Members.Where(m => m is StructDeclarationSyntax s && s.Identifier.ValueText == "Key"
-                || m is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => v.Identifier.ValueText == "WellCache")
+                || m is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => v.Identifier.ValueText == "Cache")
                 || m is MethodDeclarationSyntax method && names.Contains(method.Identifier.ValueText));
             var type = Compile(TextureFixture.Replace("__MEMBERS__", string.Join("\n", members), StringComparison.Ordinal));
-            Check((bool)type.GetMethod("Run").Invoke(null, null), "UT03 相同槽纹理调用100次复用，颜色/半径独立缓存");
+            Check((bool)type.GetMethod("Run").Invoke(null, null), "UT03 圆形滑块纹理调用100次复用，颜色/半径独立缓存");
         }, "UT03 纹理真源码执行");
         Execute(() =>
         {
@@ -141,7 +142,6 @@ public static class Fixture
     static readonly TextField field = new TextField();
     static TextField GetField(string key) => field;
     static void SyncField(TextField value, string text) { }
-    static string NumberOf(string text) => text;
     static void DrawModernTextStack(string key) { }
     static bool TryParse(string text, out float value) => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     __METHOD__
@@ -149,13 +149,14 @@ public static class Fixture
     {
         field.Text = "30";
         var values = new List<float>();
-        ModernSlider("test", 10, 0, 100, n => n.ToString(CultureInfo.InvariantCulture), values.Add, true);
+        ModernSlider("test", 10, 0, 100, n => n.ToString(CultureInfo.InvariantCulture) + " fps", values.Add, true);
         bool normal = Gui.Depth == 0 && values.Count == 1 && values[0] == 30;
+        bool unit = GUILayout.LastLabel == "fps" && field.Text == "30";
         Gui.Depth = 0;
         bool callbackThrew = false;
         try { ModernSlider("test", 10, 0, 100, n => n.ToString(), n => throw new Exception("callback"), true); }
         catch (Exception ex) when (ex.Message == "callback") { callbackThrew = true; }
-        return new[] {normal, callbackThrew && Gui.Depth == 0};
+        return new[] {normal, callbackThrew && Gui.Depth == 0, unit && GUILayout.LastLabel == ""};
     }
 }
 class TextField { public string Text; public bool Editing; public bool Draw(Rect r, object style, string label, out bool canceled) { canceled = false; return true; } }
@@ -165,18 +166,22 @@ static class Gui
     public static int Depth;
     public static bool IsDim;
     public static object ModernDescStyle, LabelStyle;
-    public static float ModernLabelW, ModernValueW;
+    public static float ModernLabelW, ModernValueW, SliderUnitW;
     public static void Dim(bool dim, Action draw) => draw();
     public static void BeginModernRow() => Depth++;
     public static void EndModernRow() => Depth--;
-    public static float Slider(Rect r, float value, float min, float max) => 20;
+    public static float Slider(Rect r, float value, float min, float max, out bool sliderInput)
+    { sliderInput = false; return value; }
 }
 static class GUILayout
 {
     public static void Space(float n) { }
     public static void BeginHorizontal() => Gui.Depth++;
     public static void EndHorizontal() => Gui.Depth--;
-    public static void Label(string text, object style, params object[] options) { }
+    public static void BeginVertical(params object[] options) => Gui.Depth++;
+    public static void EndVertical() => Gui.Depth--;
+    public static string LastLabel;
+    public static void Label(string text, object style, params object[] options) => LastLabel = text;
     public static object Width(float v) => null;
     public static object Height(float v) => null;
     public static object ExpandWidth(bool v) => null;
@@ -197,11 +202,11 @@ public static class Fixture
     __MEMBERS__
     public static bool Run()
     {
-        Color fill = new Color(0.2f, 0.3f, 0.4f, 1f);
-        var first = Well3D(fill, 4);
+        var first = Get(16, 16, 8, Color.white);
         bool same = true;
-        for (int i=0;i<100;i++) same &= ReferenceEquals(first, Well3D(fill,4));
-        return same && !ReferenceEquals(first, Well3D(Color.black,4)) && !ReferenceEquals(first,Well3D(fill,5)) && Texture2D.Created == 3;
+        for (int i=0;i<100;i++) same &= ReferenceEquals(first, Get(16, 16, 8, Color.white));
+        return same && !ReferenceEquals(first, Get(16, 16, 8, Color.black))
+            && !ReferenceEquals(first, Get(16, 16, 4, Color.white)) && Texture2D.Created == 3;
     }
 }
 class Texture2D
@@ -229,6 +234,8 @@ struct Color
 static class Mathf
 {
     public static int Clamp(int v,int a,int b) => Math.Clamp(v,a,b);
+    public static int Min(int a,int b) => Math.Min(a,b);
+    public static float Sqrt(float value) => MathF.Sqrt(value);
     public static int RoundToInt(float v) => (int)MathF.Round(v);
     public static float Clamp01(float v) => Math.Clamp(v,0,1);
 }
