@@ -202,6 +202,17 @@ internal static class ShippingUiCheck
         }, new[] { "UI-RF-HOTKEY 保存的 Insert、F8 和其他键可重载，缺键时使用 F8" });
         Execute(() =>
         {
+            string update = Method("Ui/ModernSettingsWindow.cs", "Update").Body.ToString();
+            string capture = Class("Ui/OnGui.cs", "OnGui").Members.OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "CaptureKey").Body.ToString();
+            return new[] { update.Contains("OnGui.CapturingTarget == 0", StringComparison.Ordinal)
+                && capture.Contains("k.ToString().StartsWith(\"Mouse\", StringComparison.Ordinal)", StringComparison.Ordinal) };
+        }, new[] { "UI-RF-HOTKEY-CAPTURE 改键捕获优先于窗口热键，所有鼠标键都被排除" });
+        Execute(() => new[] { Method("Ui/ModernSettingsWindow.cs", "DrawNavigation").Body.ToString()
+            .Contains("Gui.FillRounded(tab, HoverFill, Gui.RowRadius)", StringComparison.Ordinal) },
+            new[] { "UI-MENU-HOVER-ROUND 左侧一级菜单悬停底色使用圆角绘制" });
+        Execute(() =>
+        {
             string[] names = { "SingleLine", "Draw" };
             var field = Class("Ui/TextField.cs", "TextField");
             var members = field.Members.Where(member =>
@@ -741,6 +752,7 @@ static class UiInputBlock { public static void Clear() { } }
 static class OnGui
 {
     public static int Saves;
+    public static int CapturingTarget;
     public static void FlushConfig(bool onlyPending) => Saves++;
     public static void CommitText() { }
     public static void RefreshForModernWindow() { }

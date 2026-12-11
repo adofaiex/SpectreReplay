@@ -921,8 +921,9 @@ namespace SpectreReplay.Ui
             }
             foreach (KeyCode k in (KeyCode[])Enum.GetValues(typeof(KeyCode)))
             {
-                // 鼠标键不适合当保存键：分不清左中右，而且点哪都触发
-                if (k == KeyCode.Mouse0 || k == KeyCode.Mouse1 || k == KeyCode.Mouse2)
+                // 鼠标键不适合当保存键：分不清左中右，而且点哪都触发。
+                // 排除完整的 Mouse* 集合，侧键也不能绕过这条限制。
+                if (k.ToString().StartsWith("Mouse", StringComparison.Ordinal))
                 {
                     continue;
                 }

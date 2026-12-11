@@ -287,6 +287,8 @@ $followupExpected = @{
     'MUT-RB09' = 'RB09'; 'MUT-RB10' = 'RB10'; 'MUT-RB11' = 'RB11'
     'MUT-UI-RF-RENDER' = 'UI-RF-RENDER'; 'MUT-UI-RF-RENDER-PAINT' = 'UI-RF-RENDER'
     'MUT-UI-RF-HOTKEY' = 'UI-RF-HOTKEY'; 'MUT-UI-RF-FOCUS' = 'UI-RF-FOCUS'
+    'MUT-UI-RF-HOTKEY-CAPTURE' = 'UI-RF-HOTKEY-CAPTURE'
+    'MUT-UI-RF-MENU-HOVER' = 'UI-MENU-HOVER-ROUND'
     'MUT-UI-RF-INK' = 'UI-RF-INK'; 'MUT-UI-RF-SCROLL' = 'UI-RF-SCROLL'
     'MUT-UI-RF-OPEN' = 'UI-WINDOW-STEP'; 'MUT-UI-RF-CLOSE' = 'SU25'
     'MUT-UI-RF-DRAFT' = 'UI-RF-DRAFT'; 'MUT-UI-RF-SLIDER' = 'UI-RF-SLIDER'
@@ -5052,6 +5054,14 @@ switch ($Which) {
     'MUT-UI-RF-HOTKEY' {
         Backup 'State/ConfigManager.cs'
         ReplaceExact 'State/ConfigManager.cs' 'Settings.WindowButton = ints.Value<int?>("window_button") ?? Settings.WindowButton;' 'Settings.WindowButton = (ints.Value<int?>("window_button") ?? Settings.WindowButton) is 277 ? 289 : (ints.Value<int?>("window_button") ?? Settings.WindowButton);'
+    }
+    'MUT-UI-RF-HOTKEY-CAPTURE' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'OnGui.CapturingTarget == 0' 'true'
+    }
+    'MUT-UI-RF-MENU-HOVER' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'Gui.FillRounded(tab, HoverFill, Gui.RowRadius)' 'Gui.Fill(tab, HoverFill)'
     }
     'MUT-UI-RF-FOCUS' {
         Backup 'Ui/TextField.cs'

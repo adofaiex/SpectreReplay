@@ -318,7 +318,8 @@ namespace SpectreReplay.Ui
                 _show = 0f;
                 _closeForRender = false;
             }
-            else if (Input.GetKeyDown((KeyCode)Settings.WindowButton)) Toggle();
+            else if (OnGui.CapturingTarget == 0
+                && Input.GetKeyDown((KeyCode)Settings.WindowButton)) Toggle();
             if (Input.GetKeyUp(KeyCode.Escape) || !Application.isFocused) _escapeHeld = false;
             if (!_open && !_closing)
             {
@@ -691,7 +692,7 @@ namespace SpectreReplay.Ui
             {
                 var tab = new Rect(rail.x, y + i * 48f, rail.width, 44f);
                 bool active = i == OnGui.CurrentTab;
-                if (tab.Contains(Event.current.mousePosition)) Gui.Fill(tab, HoverFill);
+                if (tab.Contains(Event.current.mousePosition)) Gui.FillRounded(tab, HoverFill, Gui.RowRadius);
                 if (active) Gui.Fill(new Rect(tab.x + 4f, tab.center.y - 8f, 2f, 16f), Accent);
                 float size = MenuIconSize(tab.width);
                 DrawMenuIcon(OnGui.Menu[i].Key, tab.x + 20f, tab.center.y, size, active);
