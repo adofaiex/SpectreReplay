@@ -30,7 +30,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
     // 颜色全部改用 Gui 的调色板：时间轴是浮在游戏上的第二块界面，
     // 它和独立设置窗口出现在同一屏时，两套蓝/灰各说各话就是玩家说的
     // "没有对齐颜色"。这里只做映射，不再自造色值。
-    private static readonly Color PanelColor      = WithAlpha(Gui.CardBg, 0.94f);
+    private static readonly Color PanelColor      = WithAlpha(Gui.CardBg, 0.58f);
     private static readonly Color PanelBorderColor = Gui.LineCol;
     private static readonly Color TrackColor       = new(1f, 1f, 1f, 0.06f);
     private static readonly Color TrackHoverColor  = new(1f, 1f, 1f, 0.11f);
@@ -57,6 +57,10 @@ internal sealed class TimelineOverlay : MonoBehaviour
 
     private Canvas _canvas;
     private RectTransform _root;
+    private RawImage _panelGlass;
+    private RenderTexture _glassTexture;
+    private bool _capturingGlass;
+    private readonly Vector3[] _worldCorners = new Vector3[4];
     private RectTransform _track;
     private RectTransform _ruler;
     private RectTransform _titleBar;
@@ -118,6 +122,8 @@ internal sealed class TimelineOverlay : MonoBehaviour
     private void OnDestroy()
     {
         TimelineController.SetInputCaptured(false);
+        if (_glassTexture != null) RenderTexture.ReleaseTemporary(_glassTexture);
+        _glassTexture = null;
         if (_instance == this) _instance = null;
     }
 
@@ -149,11 +155,38 @@ internal sealed class TimelineOverlay : MonoBehaviour
         _root.sizeDelta = new Vector2(960f, PanelHeight);
         LoadPanelPosition();
 
-        // ── 面板（圆角 + 描边）────────────────────────────────
-        _panelBg = _root.gameObject.AddComponent<Image>();
+        // ── 面板（投影 + 模糊玻璃 + 圆角底 + 描边）────────────────
+        var shadowImg = CreateImage("PanelShadow", _root);
+        Texture2D shadowTex = RoundedTex.Shadow();
+        shadowImg.sprite = Sprite.Create(shadowTex, new Rect(0f, 0f, shadowTex.width, shadowTex.height),
+            new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(48f, 48f, 48f, 48f));
+        shadowImg.type = Image.Type.Sliced;
+        shadowImg.color = new Color(1f, 1f, 1f, 0.9f);
+        shadowImg.raycastTarget = false;
+        Stretch(shadowImg.rectTransform);
+        shadowImg.rectTransform.offsetMin = new Vector2(-34f, -48f);
+        shadowImg.rectTransform.offsetMax = new Vector2(34f, 22f);
+
+        var glassMaskImg = CreateImage("PanelGlassMask", _root);
+        RoundedSprite.ApplyFill(glassMaskImg, PanelRadius);
+        glassMaskImg.color = Color.white;
+        glassMaskImg.raycastTarget = false;
+        Stretch(glassMaskImg.rectTransform);
+        var mask = glassMaskImg.gameObject.AddComponent<Mask>();
+        mask.showMaskGraphic = false;
+
+        var glassGo = new GameObject("PanelGlass", typeof(RectTransform), typeof(RawImage));
+        glassGo.transform.SetParent(glassMaskImg.transform, false);
+        _panelGlass = glassGo.GetComponent<RawImage>();
+        _panelGlass.color = Color.white;
+        _panelGlass.raycastTarget = false;
+        Stretch(_panelGlass.rectTransform);
+
+        _panelBg = CreateImage("PanelBg", _root);
         RoundedSprite.ApplyFill(_panelBg, PanelRadius);
         _panelBg.color = PanelColor;
         _panelBg.raycastTarget = false;
+        Stretch(_panelBg.rectTransform);
 
         _panelBorder = CreateImage("PanelBorder", _root);
         RoundedSprite.ApplyOutline(_panelBorder, PanelRadius);
@@ -512,6 +545,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
 
     private void UpdateVisuals(ReplayTimelineState state)
     {
+        UpdateTimelineGlass();
         float w = Mathf.Max(1f, _track.rect.width);
         float h = _track.rect.height;
 
@@ -601,6 +635,69 @@ internal sealed class TimelineOverlay : MonoBehaviour
             }
         }
         _markers.SetMarkers(_markerRects, MarkerColor);
+    }
+
+    private void UpdateTimelineGlass()
+    {
+        if (_panelGlass == null || _root == null) return;
+        bool updatedLive = false;
+        try
+        {
+            var cam = scrCamera.instance != null ? scrCamera.instance.camobj : null;
+            var rt = cam != null ? cam.targetTexture : null;
+            if (rt != null)
+            {
+                Toast.BlurInto(rt, ref _glassTexture, false);
+                updatedLive = _glassTexture != null;
+            }
+        }
+        catch { }
+
+        if (!updatedLive && _glassTexture == null && !_capturingGlass)
+        {
+            _capturingGlass = true;
+            StartCoroutine(CaptureFallbackGlass());
+        }
+
+        if (_glassTexture != null)
+        {
+            _panelGlass.enabled = true;
+            _panelGlass.texture = _glassTexture;
+            _root.GetWorldCorners(_worldCorners);
+            float sw = Mathf.Max(1f, Screen.width), sh = Mathf.Max(1f, Screen.height);
+            _panelGlass.uvRect = new Rect(
+                Mathf.Clamp01(_worldCorners[0].x / sw),
+                Mathf.Clamp01(_worldCorners[0].y / sh),
+                Mathf.Clamp((_worldCorners[2].x - _worldCorners[0].x) / sw, 0.001f, 1f),
+                Mathf.Clamp((_worldCorners[2].y - _worldCorners[0].y) / sh, 0.001f, 1f));
+        }
+        else
+        {
+            _panelGlass.enabled = false;
+        }
+    }
+
+    private System.Collections.IEnumerator CaptureFallbackGlass()
+    {
+        bool wasActive = _root != null && _root.gameObject.activeSelf;
+        if (wasActive) _root.gameObject.SetActive(false);
+        yield return new WaitForEndOfFrame();
+        RenderTexture full = null;
+        try
+        {
+            full = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            full.filterMode = FilterMode.Bilinear;
+            full.wrapMode = TextureWrapMode.Clamp;
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
+            Toast.BlurInto(full, ref _glassTexture, SystemInfo.graphicsUVStartsAtTop);
+        }
+        catch { }
+        finally
+        {
+            if (full != null) RenderTexture.ReleaseTemporary(full);
+            if (_root != null && wasActive) _root.gameObject.SetActive(true);
+            _capturingGlass = false;
+        }
     }
 
     private void UpdateRuler(ReplayTimelineState state, float width)

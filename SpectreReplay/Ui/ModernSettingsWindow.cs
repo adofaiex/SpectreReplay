@@ -14,6 +14,7 @@ namespace SpectreReplay.Ui
         private static bool _open, _closing;
         internal static bool IsOpen => _open;
         internal static bool IsClosing => _closing;
+        internal static RenderTexture CurrentGlass => _instance != null ? _instance._glass : null;
 
         private static Color Ink => Gui.Theme(AppearanceColor.Text);
         private static Color Quiet => Gui.Theme(AppearanceColor.Description);

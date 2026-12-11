@@ -74,10 +74,11 @@ SpectreReplay is a UnityModManager mod (mod id `com.spectre.replay`). While you 
 
 ### Settings interface
 
-- **Fully self-drawn controls.** Every control is drawn by the mod itself — rounded panels with nine-slice textures, custom sliders, toggles and text fields — so it looks the same regardless of the game's UI scaling.
-- **Standalone layered window.** The panel opens on top of gameplay as a rounded, layered IMGUI window with a soft nine-slice drop shadow. Drag the header to move it, resize it from the lower-right handle, and it remembers both between runs. The opening hotkey is rebindable; `Esc` closes the window.
-- **Hover explanations.** Each option explains itself on hover, including the input the game must have enabled for that option to do anything.
-- **Five pages** (Recording, Playback, Video Render, Effects, About), opened with a hotkey, and the interface follows the game's language — all **14 languages** the game ships with (Simplified/Traditional Chinese, English, Japanese, Korean, Spanish, Portuguese, French, German, Polish, Czech, Romanian, Russian, Vietnamese).
+- **Fully self-drawn controls.** Every control is drawn by the mod itself — rounded glass panels, nine-slice textures, animated dropdown menus, custom sliders, capsule switches and animated text fields — so it looks consistent regardless of the game's UI scaling.
+- **Fullscreen or floating windowed mode with frosted glass.** Switch between fullscreen layout (with adjustable width/height percentages) and a movable, resizable floating window, both backed by a GPU-blurred game backdrop and a nine-slice soft drop shadow. The replay timeline overlay and toast notification cards share the same blurred glass and soft shadow treatment.
+- **Collapsible tree sidebar & custom palette.** Navigate with an animated collapsible tree sidebar or a flat sidebar with sliding top sub-tabs, and customize all nine theme color roles (with HEX and RGBA controls) on the Appearance page.
+- **Six pages & 14-language switcher** (Recording, Playback, Video Render, Effects, About, Appearance). By default the interface and notifications follow the game's language, or you can manually switch to any of the **14 supported languages** (Simplified/Traditional Chinese, English, Japanese, Korean, Spanish, Portuguese, French, German, Polish, Czech, Romanian, Russian, Vietnamese) under *Appearance → Language*.
+- **Hover explanations.** Each option explains itself on hover with a rounded, animated tooltip that stays within the active viewport.
 - **Toast duration and placement are adjustable.** Choose any screen corner or centre; the default is top-left. Long titles and details wrap and the card grows to fit them, so messages are not cut off. Duration lives on the About page (1–10 s, default 3 s). Every message the mod raises scales with it; the few that are worth reading twice (failure reasons often run to two lines) get 2 seconds on top, so they stretch with the setting instead of being pinned by a hard-coded number.
 
 ## How it works
