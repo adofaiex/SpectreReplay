@@ -50,9 +50,9 @@ namespace SpectreReplay.Pages
                     v => { Settings.CrossEraAccuracy = v; Commit(); });
             });
 
-            var files = ReplayList();
             Gui.Section("playback.files", Gui.Accent, () =>
             {
+                var files = ReplayList();
                 if (files.Count == 0)
                 {
                     OnGui.Note("playback.empty");
@@ -96,7 +96,7 @@ namespace SpectreReplay.Pages
                         Gui.ClickableLabel(Path.GetFileNameWithoutExtension(path),
                             loaded || ReplayInfoPanel.IsOpen(captured),
                             "playback.info.tip",
-                            () => ReplayInfoPanel.Toggle(captured), 30f);
+                            () => ReplayInfoPanel.Toggle(captured), 26f);
                         // 宽度按文案实测：写死常量在英文/西语下会把字裁掉
                         // （Gui.ButtonW 的注释里记了那次事故）。
                         string replayLabel = Loc.T(loaded ? "playback.unload" : "playback.replay");
@@ -153,15 +153,15 @@ namespace SpectreReplay.Pages
         /// </summary>
         private static void DrawSearchRow(TextField field)
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T("playback.search"), Gui.LabelStyle, GUILayout.Width(Gui.LabelW));
-            Rect box = GUILayoutUtility.GetRect(Gui.CtrlW, 24f,
-                GUILayout.Width(Gui.CtrlW), GUILayout.Height(24f));
+            GUILayout.BeginHorizontal(GUILayout.Height(28f));
+            GUILayout.Label(Loc.T("playback.search"), Gui.LabelStyle, GUILayout.Width(Gui.LabelW), GUILayout.Height(28f));
+            Rect box = GUILayoutUtility.GetRect(Gui.CtrlW, 28f,
+                GUILayout.Width(Gui.CtrlW), GUILayout.Height(28f));
             Gui.Tip(box, "playback.search.tip");
             string clearLabel = Loc.T("playback.search.clear");
             if (GUILayout.Button(clearLabel, Gui.ButtonStyle,
                     GUILayout.Width(Gui.ButtonW(clearLabel, Gui.ButtonStyle, 90f)),
-                    GUILayout.Height(24f)))
+                    GUILayout.Height(28f)))
             {
                 ClearSearch(field);
             }

@@ -289,6 +289,8 @@ $followupExpected = @{
     'MUT-UI-RF-HOTKEY' = 'UI-RF-HOTKEY'; 'MUT-UI-RF-FOCUS' = 'UI-RF-FOCUS'
     'MUT-UI-RF-HOTKEY-CAPTURE' = 'UI-RF-HOTKEY-CAPTURE'
     'MUT-UI-RF-MENU-HOVER' = 'UI-MENU-HOVER-ROUND'
+    'MUT-UI-RF-ROW-GLASS' = 'UI-ROW-GLASS'
+    'MUT-UI-RF-REPLAY-PERF' = 'UI-REPLAY-LIST-PERF'
     'MUT-UI-RF-INK' = 'UI-RF-INK'; 'MUT-UI-RF-SCROLL' = 'UI-RF-SCROLL'
     'MUT-UI-RF-OPEN' = 'UI-WINDOW-STEP'; 'MUT-UI-RF-CLOSE' = 'SU25'
     'MUT-UI-RF-DRAFT' = 'UI-RF-DRAFT'; 'MUT-UI-RF-SLIDER' = 'UI-RF-SLIDER'
@@ -5062,6 +5064,14 @@ switch ($Which) {
     'MUT-UI-RF-MENU-HOVER' {
         Backup 'Ui/ModernSettingsWindow.cs'
         ReplaceExact 'Ui/ModernSettingsWindow.cs' 'Gui.FillRounded(tab, HoverFill, Gui.RowRadius)' 'Gui.Fill(tab, HoverFill)'
+    }
+    'MUT-UI-RF-ROW-GLASS' {
+        Backup 'Ui/Gui.cs'
+        ReplaceExact 'Ui/Gui.cs' 'row.a *= 0.58f;' 'row.a *= 1f;'
+    }
+    'MUT-UI-RF-REPLAY-PERF' {
+        Backup 'Ui/Gui.cs'
+        ReplaceExact 'Ui/Gui.cs' 'if (e != null && e.type == EventType.Repaint) WarmTextGlyphs(text);' ''
     }
     'MUT-UI-RF-FOCUS' {
         Backup 'Ui/TextField.cs'

@@ -54,7 +54,7 @@ namespace SpectreReplay.Ui
             new("page.effects", "effects.master", "effects.presets", "effects.visual", "effects.decor", "effects.track",
                 "effects.planet", "effects.audio", "effects.gameplay"),
             new("page.about", "subtab.about.info"),
-            new("page.appearance", "appearance.layout", "appearance.palette"),
+            new("page.appearance", "appearance.layout", "appearance.palette", "appearance.language"),
         };
         private static readonly string[] TabKeys = System.Array.ConvertAll(Menu, node => node.Key);
         private static readonly string[][] SubTabKeys = System.Array.ConvertAll(Menu, node => new List<string>(node.LeafKeys()).ToArray());
@@ -732,6 +732,10 @@ namespace SpectreReplay.Ui
                 GUILayout.Space(6f);
                 string modernShown = current >= 0 && current < options.Length ? options[current] : "—";
                 bool inline = Gui.FitsInlineOptions(options);
+                int modernSeq = _openSeq++;
+                bool isOpen = !inline && _openRow == modernSeq && enabled;
+                float anim = inline ? 0f : Gui.StepDropdownAnim(labelKey, isOpen);
+                float menuW = inline ? 0f : Gui.DropdownWidth(options);
                 if (inline)
                 {
                     for (int i = 0; i < options.Length; i++)
@@ -741,29 +745,24 @@ namespace SpectreReplay.Ui
                             && enabled && i != current) onChange(i);
                     }
                 }
-                else if (GUILayout.Button(modernShown, Gui.ButtonStyle,
-                        GUILayout.Width(Gui.ModernDropdownW), GUILayout.Height(32f)) && enabled)
-                    _openRow = _openRow == _openSeq ? -1 : _openSeq;
-                int modernSeq = _openSeq++;
+                else if (Gui.DropdownTrigger(modernShown, menuW, anim) && enabled)
+                    _openRow = isOpen ? -1 : modernSeq;
                 GUILayout.EndHorizontal();
-                if (!inline && _openRow == modernSeq && enabled)
+                if (!inline && anim > 0.001f && enabled)
                 {
-                    GUILayout.Space(4f);
+                    GUILayout.Space(Mathf.Round(6f * anim));
                     GUILayout.BeginHorizontal();
                     GUILayout.FlexibleSpace();
-                    GUILayout.BeginVertical(GUILayout.Width(Gui.ModernDropdownListW));
+                    Gui.BeginDropdownMenu(menuW, anim);
                     for (int i = 0; i < options.Length; i++)
                     {
-                        if (i > 0) GUILayout.Space(4f);
-                        if (GUILayout.Button(options[i], i == current
-                                ? Gui.AccentButtonStyle : Gui.ButtonStyle,
-                                GUILayout.Height(26f)) && enabled)
+                        if (Gui.DropdownOption(options[i], i == current, anim) && isOpen && enabled)
                         {
                             _openRow = -1;
                             if (i != current) onChange(i);
                         }
                     }
-                    GUILayout.EndVertical();
+                    Gui.EndDropdownMenu();
                     GUILayout.EndHorizontal();
                 }
                 Gui.EndModernRow();
@@ -1024,14 +1023,14 @@ namespace SpectreReplay.Ui
             // （对照表是两列格子，逐行各量各的会左右错位）。写死 74 时长键名
             // （VkName 会出「PrintScreen」）与等待按键的提示词都会超宽折行，
             // 两行文字塞进 24px 高的按钮就被拦腰裁掉。
-            Rect f = GUILayoutUtility.GetRect(slotW, 24f, GUILayout.Width(slotW), GUILayout.Height(24f));
+            Rect f = GUILayoutUtility.GetRect(slotW, 26f, GUILayout.Width(slotW), GUILayout.Height(26f));
             if (GUI.Button(f, waitingFrom ? Loc.T("ui.presskey") : VkName(from),
                     waitingFrom ? Gui.AccentButtonStyle : Gui.ButtonStyle))
             {
                 onStartCapture(true);
             }
-            GUILayout.Label("→", Gui.LabelStyle, GUILayout.Width(ArrowW));
-            Rect t = GUILayoutUtility.GetRect(slotW, 24f, GUILayout.Width(slotW), GUILayout.Height(24f));
+            GUILayout.Label("→", Gui.LabelStyle, GUILayout.Width(ArrowW), GUILayout.Height(26f));
+            Rect t = GUILayoutUtility.GetRect(slotW, 26f, GUILayout.Width(slotW), GUILayout.Height(26f));
             if (GUI.Button(t, waitingTo ? Loc.T("ui.presskey") : VkName(to),
                     waitingTo ? Gui.AccentButtonStyle : Gui.ButtonStyle))
             {
@@ -1043,13 +1042,13 @@ namespace SpectreReplay.Ui
             // 与 Gui.ButtonW 注释里记的是同一课。
             string clearLabel = Loc.T("ui.keymap.clear");
             if (GUILayout.Button(clearLabel, Gui.QuietButtonStyle,
-                    GUILayout.Width(Gui.ButtonW(clearLabel, Gui.QuietButtonStyle, 56f)), GUILayout.Height(22f)))
+                    GUILayout.Width(Gui.ButtonW(clearLabel, Gui.QuietButtonStyle, 56f)), GUILayout.Height(26f)))
             {
                 onClear();
             }
             string deleteLabel = Loc.T("ui.keymap.delete");
             if (GUILayout.Button(deleteLabel, Gui.QuietButtonStyle,
-                    GUILayout.Width(Gui.ButtonW(deleteLabel, Gui.QuietButtonStyle, 56f)), GUILayout.Height(22f)))
+                    GUILayout.Width(Gui.ButtonW(deleteLabel, Gui.QuietButtonStyle, 56f)), GUILayout.Height(26f)))
             {
                 onDelete();
             }

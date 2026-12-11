@@ -695,6 +695,12 @@ public static class LocalizationManager
 
     internal static void GetLanguages()
     {
+        if (!string.IsNullOrEmpty(SpectreReplay.Ui.Loc.OverrideLanguage)
+            && languageData.ContainsKey(SpectreReplay.Ui.Loc.OverrideLanguage))
+        {
+            currentLanguage = SpectreReplay.Ui.Loc.OverrideLanguage;
+            return;
+        }
         if (langlist.TryGetValue(RDString.language, out var code))
             currentLanguage = code;
     }

@@ -43,6 +43,38 @@ namespace SpectreReplay.Ui
             };
 
         internal static string CurrentLanguage = "en";
+        internal static string OverrideLanguage = "";
+
+        internal static readonly string[] LanguageCodes =
+        {
+            "", "zh", "zh-t", "en", "ko", "ja", "es", "pt", "fr", "de", "pl", "cs", "ro", "ru", "vi",
+        };
+
+        internal static string[] LanguageOptionLabels()
+        {
+            _ = T("appearance.language.self");
+            var labels = new string[LanguageCodes.Length];
+            labels[0] = T("appearance.language.auto");
+            for (int i = 1; i < LanguageCodes.Length; i++)
+            {
+                string code = LanguageCodes[i];
+                labels[i] = LocData.Languages.TryGetValue(code, out var table)
+                    && table.TryGetValue("appearance.language.self", out string name)
+                    ? ForLayout(name) : code;
+            }
+            return labels;
+        }
+
+        internal static int SelectedLanguageIndex()
+        {
+            if (string.IsNullOrEmpty(OverrideLanguage)) return 0;
+            for (int i = 1; i < LanguageCodes.Length; i++)
+            {
+                if (string.Equals(LanguageCodes[i], OverrideLanguage, System.StringComparison.Ordinal))
+                    return i;
+            }
+            return 0;
+        }
 
         // 仅在独立窗口首次布局时收集实际用到的文案；其他线程的通知不参与。
         [System.ThreadStatic] internal static HashSet<uint> LayoutGlyphs;
@@ -57,6 +89,11 @@ namespace SpectreReplay.Ui
         /// </summary>
         internal static void RefreshLanguage()
         {
+            if (!string.IsNullOrEmpty(OverrideLanguage) && LocData.Languages.ContainsKey(OverrideLanguage))
+            {
+                CurrentLanguage = OverrideLanguage;
+                return;
+            }
             try
             {
                 if (CodeByLanguage.TryGetValue(RDString.language, out string code))

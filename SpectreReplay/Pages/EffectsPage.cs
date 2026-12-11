@@ -92,8 +92,8 @@ namespace SpectreReplay.Pages
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(Loc.T("effects.preset.name"), Gui.LabelStyle,
                     GUILayout.Width(Gui.LabelW));
-                Rect nameBox = GUILayoutUtility.GetRect(Gui.CtrlW, 24f,
-                    GUILayout.Width(Gui.CtrlW), GUILayout.Height(24f));
+                Rect nameBox = GUILayoutUtility.GetRect(Gui.CtrlW, 28f,
+                    GUILayout.Width(Gui.CtrlW), GUILayout.Height(28f));
                 GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
                 bool canceled;

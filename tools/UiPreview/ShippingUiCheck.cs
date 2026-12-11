@@ -208,9 +208,57 @@ internal static class ShippingUiCheck
             return new[] { update.Contains("OnGui.CapturingTarget == 0", StringComparison.Ordinal)
                 && capture.Contains("k.ToString().StartsWith(\"Mouse\", StringComparison.Ordinal)", StringComparison.Ordinal) };
         }, new[] { "UI-RF-HOTKEY-CAPTURE 改键捕获优先于窗口热键，所有鼠标键都被排除" });
-        Execute(() => new[] { Method("Ui/ModernSettingsWindow.cs", "DrawNavigation").Body.ToString()
-            .Contains("Gui.FillRounded(tab, HoverFill, Gui.RowRadius)", StringComparison.Ordinal) },
-            new[] { "UI-MENU-HOVER-ROUND 左侧一级菜单悬停底色使用圆角绘制" });
+        Execute(() =>
+        {
+            string nav = Method("Ui/ModernSettingsWindow.cs", "DrawNavigation").Body.ToString();
+            string rows = Method("Ui/ModernSettingsWindow.cs", "DrawMenuRows").Body.ToString();
+            string sub = Method("Ui/ModernSettingsWindow.cs", "DrawSubTabs").Body.ToString();
+            return new[] { nav.Contains("Gui.FillRounded(tab, HoverFill, Gui.RowRadius)", StringComparison.Ordinal)
+                && nav.Contains("_navRailY = _navRailY < 0f ? activeY : Mathf.Lerp(_navRailY, activeY, k);", StringComparison.Ordinal)
+                && rows.Contains("Gui.FillRounded(hit, hover, Gui.RowRadius)", StringComparison.Ordinal)
+                && rows.Contains("_treeRootRailY = Mathf.Lerp(_treeRootRailY, rootTargetY, k);", StringComparison.Ordinal)
+                && rows.Contains("_treeLeafRailY = Mathf.Lerp(_treeLeafRailY, leafTargetY, k);", StringComparison.Ordinal)
+                && sub.Contains("_subRailX = Mathf.Lerp(_subRailX, selX, k);", StringComparison.Ordinal)
+                && sub.Contains("_subRailW = Mathf.Lerp(_subRailW, selW, k);", StringComparison.Ordinal) };
+        }, new[] { "UI-MENU-HOVER-ROUND 左侧平铺/树形菜单与顶部二级页签横线均平滑滑动" });
+        Execute(() =>
+        {
+            string panel = Class("Ui/ModernSettingsWindow.cs", "ModernSettingsWindow").Members.OfType<PropertyDeclarationSyntax>()
+                .Single(property => property.Identifier.ValueText == "Panel").ToString();
+            string appearance = Class("Ui/Gui.cs", "Gui").Members.OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "ApplyAppearance").Body.ToString();
+            string makeButton = Class("Ui/Gui.cs", "Gui").Members.OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "MakeButton").Body.ToString();
+            string viewport = Class("Ui/Gui.cs", "Gui").Members.OfType<PropertyDeclarationSyntax>()
+                .Single(property => property.Identifier.ValueText == "CurrentViewport").ToString();
+            return new[] { panel.Contains("color.a *= 0.55f;", StringComparison.Ordinal)
+                && appearance.Contains("row.a *= 0.58f;", StringComparison.Ordinal)
+                && appearance.Contains("rowHover.a *= 0.68f;", StringComparison.Ordinal)
+                && makeButton.Contains("fontSize = 13,", StringComparison.Ordinal)
+                && makeButton.Contains("margin = new RectOffset(4, 4, 0, 0),", StringComparison.Ordinal)
+                && viewport.Contains("clip.width > ViewportOverride.Value.width", StringComparison.Ordinal) };
+        }, new[] { "UI-ROW-GLASS 正文容器与功能行卡片均按半透明玻璃层衰减不透明度且按钮显式固定字号" });
+        Execute(() =>
+        {
+            string replayList = Class("Pages/Pages.cs", "Pages").Members.OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "ReplayList").Body.ToString();
+            string clickable = Class("Ui/Gui.cs", "Gui").Members.OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "ClickableLabel").Body.ToString();
+            string paint = Class("Ui/TextField.cs", "TextField").Members.OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "Paint").Body.ToString();
+            return new[] { replayList.Contains("dirInfo.GetFiles(", StringComparison.Ordinal)
+                && !replayList.Contains("File.GetLastWriteTimeUtc(", StringComparison.Ordinal)
+                && clickable.Contains("GUI.Button(r, GUIContent.none, GUIStyle.none);", StringComparison.Ordinal)
+                && clickable.Contains("WarmTextGlyphs(text);", StringComparison.Ordinal)
+                && paint.Contains("float usableH = Mathf.Max(1f, inner.height - 3f);", StringComparison.Ordinal)
+                && paint.Contains("float phY = (usableH - phLine) * 0.5f;", StringComparison.Ordinal)
+                && paint.Contains("_hoverAnim = Mathf.MoveTowards(_hoverAnim", StringComparison.Ordinal)
+                && paint.Contains("_focusAnim = Mathf.MoveTowards(_focusAnim", StringComparison.Ordinal)
+                && paint.Contains("_placeholderAnim = Mathf.MoveTowards(_placeholderAnim", StringComparison.Ordinal)
+                && paint.Contains("float phX = (1f - phEase) * 8f + hoverEase * 2f;", StringComparison.Ordinal)
+                && paint.Contains("if (a != b && focusEase > 0.001f)", StringComparison.Ordinal)
+                && paint.Contains("float focusW = Mathf.Max(2f, fullW * focusEase);", StringComparison.Ordinal) };
+        }, new[] { "UI-REPLAY-LIST-PERF 回放文件列表复用目录元数据排序并裁剪视口外文本与预热字形" });
         Execute(() =>
         {
             string[] names = { "SingleLine", "Draw" };
@@ -1098,7 +1146,7 @@ static class UiInputBlock { public static void Clear() { } }
 class ModEntry { }
 static class ModernSettingsWindow { public static int Opens; public static bool IsOpen, IsClosing; public static void OpenFromUmm() => Opens++; }
 enum KeyCode { Escape }
-static class Mathf { public static bool Approximately(float a, float b) => Math.Abs(a-b) < 0.00001; public static float Clamp(float v, float a, float b) => Math.Clamp(v,a,b); public static int Clamp(int v, int a, int b) => Math.Clamp(v,a,b); }
+static class Mathf { public static bool Approximately(float a, float b) => Math.Abs(a-b) < 0.00001; public static float Clamp(float v, float a, float b) => Math.Clamp(v,a,b); public static int Clamp(int v, int a, int b) => Math.Clamp(v,a,b); public static float Round(float v) => (float)Math.Round(v); }
 class GUIStyle { }
 struct Rect { public float x,y,width,height; public float xMax => x+width; public Rect(float x,float y,float w,float h) { this.x=x;this.y=y;width=w;height=h; } }
 static class Gui
@@ -1114,6 +1162,12 @@ static class Gui
     public static void Tip(Rect r,string s) { }
     public static void BeginModernRow() { }
     public static bool FitsInlineOptions(string[] options) => false;
+    public static float StepDropdownAnim(string key, bool open) => open ? 1f : 0f;
+    public static float DropdownWidth(string[] options) => ModernDropdownListW;
+    public static bool DropdownTrigger(string text, float width, float anim) => GUILayout.NextHit();
+    public static void BeginDropdownMenu(float width, float anim) { }
+    public static bool DropdownOption(string text, bool selected, float anim) => GUILayout.NextHit();
+    public static void EndDropdownMenu() { }
     public static void EndModernRow() { }
     public static float ButtonW(string text,GUIStyle style,float w) => w;
 }
@@ -1156,6 +1210,8 @@ public class Fixture
     object Accent, Panel; Style _subtab = new(), _selected = new(), _caption = new();
     Style _subtabHover = new() { Bold = true };
     float _pageT=1f, DetailReveal, rowsOffset, rowsOpacity, rowsGuiAlpha;
+    float _subRailX=-1f, _subRailW=-1f, _subRailY=-1f;
+    int _subRailTab=-1;
     bool throwInPage;
     void ResetPage() { }
     void DrawPageContents(Rect body, float offset)
@@ -1233,11 +1289,13 @@ public class Fixture
     }
 }
 struct Rect { public float x,y,width,height; public float xMax=>x+width; public float yMax=>y+height; public Rect(float x,float y,float w,float h) { this.x=x;this.y=y;width=w;height=h; } public bool Contains((float x,float y) p)=>p.x>=x && p.x<xMax && p.y>=y && p.y<yMax; }
-class Event { public static Event current=new(); public (float x,float y) mousePosition; public bool isMouse; public void Use(){} }
+enum EventType { Layout, Repaint }
+class Event { public static Event current=new(); public EventType type=EventType.Repaint; public (float x,float y) mousePosition; public bool isMouse; public void Use(){} }
+static class Time { public static float unscaledDeltaTime=2f; }
 struct Color { public float a; }
 class GUIContent { public string text; public GUIContent(string s){text=s;} }
 class Style { public bool Bold; public (float x,float y) CalcSize(GUIContent c)=>(c.text.Length*(Bold ? 11 : 10),20); }
-static class Mathf { public static float Min(float a,float b)=>Math.Min(a,b); }
+static class Mathf { public static float Min(float a,float b)=>Math.Min(a,b); public static float Exp(float v)=>(float)Math.Exp(v); public static float Lerp(float a,float b,float t)=>a+(b-a)*Math.Clamp(t,0f,1f); }
 static class Loc { public static string T(string s)=>s; public static string F(string key,string value)=>value; }
 static class Settings { public static int WindowButton; }
 namespace Pages { static class Pages { public static void DrawRenderFooter(Rect bar){} } }

@@ -197,12 +197,16 @@ namespace SpectreReplay.Ui
             return t;
         }
 
+        private static Texture2D _shadow;
+        private static int _shadowHalf, _shadowBlur;
+
         /// <summary>
         /// 窗口外圈的圆角软阴影。贴图只生成一个角，交给 GUIStyle 的 9-slice
         /// 拉伸到窗口四周，避免大窗口把阴影拉成一条没有层次的黑边。
         /// </summary>
         internal static Texture2D Shadow(int half = 48, int blur = 34)
         {
+            if (_shadow != null && _shadowHalf == half && _shadowBlur == blur) return _shadow;
             int size = Mathf.Max(2, half * 2);
             var texture = NewTex(size, size);
             var pixels = new Color[size * size];
@@ -216,6 +220,9 @@ namespace SpectreReplay.Ui
                 }
             texture.SetPixels(pixels);
             texture.Apply(false, false);
+            _shadow = texture;
+            _shadowHalf = half;
+            _shadowBlur = blur;
             return texture;
         }
 

@@ -44,10 +44,10 @@ namespace SpectreReplay.Ui
         // 会被误当成"已填好的真路径"。压暗到能读但不抢眼。
         internal static readonly Color FieldHint = new Color(0.48f, 0.51f, 0.58f, 1f);
         // 自绘滑条：轨道凹槽 + 滑块。滑块要比轨道亮得多才抓得住眼睛。
-        internal static readonly Color SliderTrack = new Color(0.21f, 0.22f, 0.25f, 1f);
+        internal static readonly Color SliderTrack = new Color(1f, 1f, 1f, 0.18f);
         internal static readonly Color SliderThumb = new Color(0.93f, 0.95f, 0.98f, 1f);
 
-        internal static readonly Color SliderTrackHover = new Color(0.12f, 0.13f, 0.16f, 1f);
+        internal static readonly Color SliderTrackHover = new Color(1f, 1f, 1f, 0.28f);
         internal static readonly Color SliderThumbHover = new Color(1f, 1f, 1f, 1f);
         internal static readonly Color FieldBgHover = new Color(0.28f, 0.32f, 0.35f, 1f);
         internal static readonly Color FieldBorderHover = new Color(1f, 1f, 1f, 0.40f);
@@ -145,7 +145,11 @@ namespace SpectreReplay.Ui
         private static GUIStyle _label, _labelC, _bold, _boldC, _h1, _h2, _small, _smallC, _note, _pad, _modernSection, _modernRow, _btn, _btnPrimary, _btnQuiet, _btnAccent, _tipStyle;
         private static GUIStyle _boldWrap, _smallWrap;
         private static GUIStyle _modernTitle, _modernDesc, _modernSubtitle, _modernTab, _modernTabOn, _modernSeg, _modernSegOn;
+        private static GUIStyle _dropdownMenu;
+        private static Color _SavedDropdownColor;
         private static readonly Dictionary<string, float> _switchAnim = new Dictionary<string, float>();
+        private static readonly Dictionary<string, float> _dropdownAnim = new Dictionary<string, float>();
+        private static readonly Texture2D[] _dropdownChevrons = new Texture2D[9];
         private static readonly Dictionary<string, Vector2> _segmentAnim = new Dictionary<string, Vector2>();
 
         // 内层滚动区专用的滚动条样式：竖向 / 横向各一套轨道与滑块，
@@ -210,6 +214,12 @@ namespace SpectreReplay.Ui
                 border = new RectOffset(RowRadius + 1, RowRadius + 1, RowRadius + 1, RowRadius + 1),
                 padding = new RectOffset((int)ModernRowPadX, (int)ModernRowPadX, (int)ModernRowPadY, (int)ModernRowPadY),
             };
+            _dropdownMenu = new GUIStyle
+            {
+                border = new RectOffset(ControlRadius + 1, ControlRadius + 1, ControlRadius + 1, ControlRadius + 1),
+                padding = new RectOffset(4, 4, 4, 4),
+                margin = new RectOffset(4, 4, 0, 0),
+            };
             _modernTitle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 17, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
             _modernDesc = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.UpperLeft, clipping = TextClipping.Clip, wordWrap = true };
             _modernTitle.normal.textColor = TextCol;
@@ -272,8 +282,19 @@ namespace SpectreReplay.Ui
         {
             Color ink = Theme(AppearanceColor.Text), note = Theme(AppearanceColor.Description);
             Color row = Theme(AppearanceColor.Row);
+            Color rowHover = Lighten(row, 0.08f);
+            row.a *= 0.58f;
+            rowHover.a *= 0.68f;
             _modernRow.normal.background = PaletteFace(0, row, RowRadius);
-            _modernRow.hover.background = PaletteFace(1, Lighten(row, 0.08f), RowRadius);
+            _modernRow.hover.background = PaletteFace(1, rowHover, RowRadius);
+            Color menuBg = Darken(Theme(AppearanceColor.Row), 0.03f);
+            menuBg.a = 0.88f;
+            _dropdownMenu.normal.background = RoundedTex.Get(ControlRadius * 2 + 4, ControlRadius * 2 + 4, ControlRadius, menuBg);
+            _label.fontSize = _labelC.fontSize = _bold.fontSize = _boldC.fontSize = _boldWrap.fontSize = _note.fontSize = _tipStyle.fontSize = 14;
+            _small.fontSize = _smallC.fontSize = _smallWrap.fontSize = 12;
+            var zeroOffset = new RectOffset(0, 0, 0, 0);
+            _label.padding = _labelC.padding = _bold.padding = _boldC.padding = _small.padding = _smallC.padding = _smallWrap.padding = _boldWrap.padding = _note.padding = zeroOffset;
+            _label.margin = _labelC.margin = _bold.margin = _boldC.margin = _small.margin = _smallC.margin = _smallWrap.margin = _boldWrap.margin = _note.margin = zeroOffset;
             _modernTitle.normal.textColor = _label.normal.textColor = ink;
             _modernDesc.normal.textColor = _modernSubtitle.normal.textColor = note;
             TintButton(_btn, 2, ControlFace, ink);
@@ -470,6 +491,8 @@ namespace SpectreReplay.Ui
             {
                 alignment = TextAnchor.MiddleCenter,
                 fontStyle = bold ? FontStyle.Bold : FontStyle.Normal,
+                fontSize = 13,
+                margin = new RectOffset(4, 4, 0, 0),
                 // 让文字与圆角之间留出呼吸，否则贴边看起来像被裁掉
                 padding = new RectOffset(13, 13, 5, 5),
                 // 按钮文字也裁在矩形里：内建 button 皮肤自己没被 UMM 动过
@@ -680,6 +703,146 @@ namespace SpectreReplay.Ui
             return width <= ModernDropdownW + 8f;
         }
 
+        internal static float DropdownWidth(string[] options)
+        {
+            Ensure();
+            float width = ModernDropdownListW;
+            if (options != null)
+            {
+                for (int i = 0; i < options.Length; i++)
+                {
+                    if (!string.IsNullOrEmpty(options[i]))
+                        width = Mathf.Max(width, _bold.CalcSize(new GUIContent(options[i])).x + 38f);
+                }
+            }
+            return Mathf.Min(320f, Mathf.Ceil(width));
+        }
+
+        internal static float StepDropdownAnim(string key, bool open)
+        {
+            if (string.IsNullOrEmpty(key)) return open ? 1f : 0f;
+            _dropdownAnim.TryGetValue(key, out float current);
+            float target = open ? 1f : 0f;
+            if (Event.current != null && Event.current.type == EventType.Layout)
+            {
+                float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
+                current = Mathf.MoveTowards(current, target, dt / 0.16f);
+                if (open && current <= 0f) current = 0.04f;
+                _dropdownAnim[key] = current;
+            }
+            else if (open && current <= 0f)
+            {
+                current = 0.04f;
+                _dropdownAnim[key] = current;
+            }
+            return Mathf.SmoothStep(0f, 1f, current);
+        }
+
+        internal static bool DropdownTrigger(string text, float width, float anim)
+        {
+            Ensure();
+            Rect r = GUILayoutUtility.GetRect(width, 32f, _btn, GUILayout.Width(width), GUILayout.Height(32f));
+            bool hot = !IsDim && Hover(r);
+            if (Event.current != null && Event.current.type == EventType.Repaint)
+            {
+                Color face = Color.Lerp(ControlFace, SelectionFace, anim * 0.85f);
+                if (hot) face = Lighten(face, 0.10f);
+                FillRounded(r, face, ControlRadius);
+                Rect labelRect = new Rect(r.x + 12f, r.y, Mathf.Max(1f, r.width - 34f), r.height);
+                Text(labelRect, text ?? "", Theme(AppearanceColor.Text), _label);
+                Color chevronColor = Color.Lerp(Theme(AppearanceColor.Description), SettingsAccent,
+                    Mathf.Max(anim, hot ? 0.65f : 0f));
+                DrawDropdownChevron(r.xMax - 15f, r.center.y, anim, chevronColor);
+            }
+            return !IsDim && GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
+
+        private static void DrawDropdownChevron(float centerX, float centerY, float anim, Color color)
+        {
+            int index = Mathf.Clamp(Mathf.RoundToInt(anim * (_dropdownChevrons.Length - 1)), 0, _dropdownChevrons.Length - 1);
+            var tex = _dropdownChevrons[index];
+            if (tex == null)
+            {
+                const int size = 24, density = 2;
+                float flip = 1f - 2f * (index / (float)(_dropdownChevrons.Length - 1));
+                var pixels = new Color32[size * size];
+                var tip = new Vector2(0f, -2f * flip);
+                var leg = new Vector2(4f, 4f * flip);
+                float lenSq = Mathf.Max(0.001f, leg.sqrMagnitude);
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = Mathf.Abs((x + 0.5f - size * 0.5f) / density);
+                    float dy = (y + 0.5f - size * 0.5f) / density;
+                    var pt = new Vector2(dx, dy);
+                    float along = Mathf.Clamp01(Vector2.Dot(pt - tip, leg) / lenSq);
+                    float dist = (pt - (tip + leg * along)).magnitude;
+                    byte a = (byte)Mathf.RoundToInt(255f * Mathf.Clamp01((0.75f - dist) * density + 0.5f));
+                    pixels[y * size + x] = new Color32(255, 255, 255, a);
+                }
+                tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+                {
+                    hideFlags = HideFlags.HideAndDontSave,
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                };
+                tex.SetPixels32(pixels);
+                tex.Apply(false, false);
+                _dropdownChevrons[index] = tex;
+            }
+            Color prev = GUI.color;
+            GUI.color = color * Tint;
+            GUI.DrawTexture(new Rect(centerX - 6f, centerY - 6f, 12f, 12f), tex);
+            GUI.color = prev;
+        }
+
+        internal static void BeginDropdownMenu(float width, float anim)
+        {
+            Ensure();
+            _SavedDropdownColor = GUI.color;
+            GUI.color = new Color(_SavedDropdownColor.r, _SavedDropdownColor.g, _SavedDropdownColor.b,
+                _SavedDropdownColor.a * anim);
+            GUILayout.BeginVertical(_dropdownMenu, GUILayout.Width(width));
+        }
+
+        internal static bool DropdownOption(string text, bool selected, float anim)
+        {
+            Ensure();
+            float h = Mathf.Max(2f, Mathf.Round(28f * anim));
+            Rect r = GUILayoutUtility.GetRect(1f, h, GUILayout.ExpandWidth(true), GUILayout.Height(h));
+            bool hot = !IsDim && anim > 0.7f && Hover(r);
+            if (Event.current != null && Event.current.type == EventType.Repaint)
+            {
+                Rect pill = new Rect(r.x + 2f, r.y + 1f, Mathf.Max(1f, r.width - 4f), Mathf.Max(1f, r.height - 2f));
+                if (selected)
+                {
+                    Color sel = SelectionFace;
+                    sel.a *= 0.85f * anim;
+                    if (hot) sel = Lighten(sel, 0.08f);
+                    FillRounded(pill, sel, ControlRadius - 2);
+                    float barH = Mathf.Max(2f, 14f * anim);
+                    Color barCol = SettingsAccent;
+                    barCol.a *= anim;
+                    Fill(new Rect(r.x + 6f, r.center.y - barH * 0.5f, 2f, barH), barCol);
+                }
+                else if (hot)
+                {
+                    FillRounded(pill, new Color(1f, 1f, 1f, 0.08f * anim), ControlRadius - 2);
+                }
+                Color ink = selected || hot ? Theme(AppearanceColor.Text) : Theme(AppearanceColor.Description);
+                ink.a *= anim;
+                Text(new Rect(r.x + 14f, r.y, Mathf.Max(1f, r.width - 20f), r.height),
+                    text ?? "", ink, selected ? _bold : _label);
+            }
+            return !IsDim && GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
+
+        internal static void EndDropdownMenu()
+        {
+            GUILayout.EndVertical();
+            GUI.color = _SavedDropdownColor;
+        }
+
         internal static void EndModernRow()
         {
             GUILayout.EndVertical();
@@ -788,13 +951,72 @@ namespace SpectreReplay.Ui
         /// 重复触发（一个点击删两份回放那种）。这里让 GUI.Button 负责命中，
         /// 只是把它的外观换成文字。</para>
         /// </summary>
+        private static UnityEngine.TextCore.Text.FontAsset _dynamicAtlas;
+        private static Font _dynamicAtlasFont;
+        private static readonly HashSet<uint> _warmedGlyphs = new HashSet<uint>();
+        private static readonly List<uint> _pendingGlyphs = new List<uint>();
+
+        private static void WarmTextGlyphs(string text)
+        {
+            if (string.IsNullOrEmpty(text) || _font == null) return;
+            if (_dynamicAtlasFont != _font)
+            {
+                _dynamicAtlasFont = _font;
+                _dynamicAtlas = null;
+                _warmedGlyphs.Clear();
+                try
+                {
+                    foreach (var atlas in Resources.FindObjectsOfTypeAll<UnityEngine.TextCore.Text.FontAsset>())
+                    {
+                        if (atlas.atlasPopulationMode == UnityEngine.TextCore.Text.AtlasPopulationMode.Dynamic
+                            && atlas.sourceFontFile == _font)
+                        {
+                            _dynamicAtlas = atlas;
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            }
+            if (_dynamicAtlas == null) return;
+            _pendingGlyphs.Clear();
+            for (int i = 0; i < text.Length; i++)
+            {
+                char hi = text[i];
+                uint code;
+                if (char.IsHighSurrogate(hi) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                    code = (uint)char.ConvertToUtf32(hi, text[++i]);
+                else if (!char.IsSurrogate(hi))
+                    code = hi;
+                else
+                    continue;
+                if (_warmedGlyphs.Add(code)) _pendingGlyphs.Add(code);
+            }
+            if (_pendingGlyphs.Count > 0)
+            {
+                try { _dynamicAtlas.TryAddCharacters(_pendingGlyphs.ToArray()); }
+                catch { }
+            }
+        }
+
         internal static void ClickableLabel(string text, bool active, string tipKey, Action onClick,
             float height = 20f)
         {
             Ensure();
             Rect r = GUILayoutUtility.GetRect(1f, height, GUILayout.ExpandWidth(true),
                 GUILayout.Height(height));
-            bool hot = r.Contains(Event.current != null ? Event.current.mousePosition : new Vector2(-1f, -1f));
+            Event e = Event.current;
+            string scrollKey = OnGui.CurrentTab == 1 && OnGui.CurrentSubTab == 2
+                ? "cloudReplayFiles" : "playback.files";
+            if (e != null && e.type == EventType.Repaint && SettingsBodyHeight > 0f
+                && _scrollPos.TryGetValue(scrollKey, out Vector2 scroll)
+                && (r.yMax < scroll.y - 60f || r.y > scroll.y + SettingsBodyHeight + 60f))
+            {
+                GUI.Button(r, GUIContent.none, GUIStyle.none);
+                return;
+            }
+            if (e != null && e.type == EventType.Repaint) WarmTextGlyphs(text);
+            bool hot = r.Contains(e != null ? e.mousePosition : new Vector2(-1f, -1f));
             Tip(r, tipKey);
             Color old = GUI.color;
             if (hot) GUI.color = SettingsAccent * Tint;
@@ -820,8 +1042,8 @@ namespace SpectreReplay.Ui
         internal static void KeyValueNarrow(string labelKey, string value, Color valueColor)
         {
             Ensure();
-            GUILayout.Label(Loc.T(labelKey), _small, GUILayout.Width(LabelWNarrow));
-            Text(GUILayoutUtility.GetRect(1f, 18f, GUILayout.ExpandWidth(true)),
+            GUILayout.Label(Loc.T(labelKey), _small, GUILayout.Width(LabelWNarrow), GUILayout.Height(20f));
+            Text(GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true), GUILayout.Height(20f)),
                 value ?? "", valueColor, _label);
         }
 
@@ -879,13 +1101,12 @@ namespace SpectreReplay.Ui
         {
             Ensure();
             Rect r = GUILayoutUtility.GetRect(1f, 18f, GUILayout.ExpandWidth(true));
-            Fill(r, new Color(1f, 1f, 1f, 0.10f));
+            FillRounded(r, new Color(1f, 1f, 1f, 0.12f), r.height * 0.5f);
             float w = r.width * Mathf.Clamp01(fill);
             if (w > 0f)
             {
-                Fill(new Rect(r.x, r.y, w, r.height), Accent);
+                FillRounded(new Rect(r.x, r.y, w, r.height), SettingsAccent, r.height * 0.5f);
             }
-            Frame(r, LineCol);
             if (!string.IsNullOrEmpty(caption))
             {
                 Text(r, caption, TextCol, _smallC);
@@ -909,6 +1130,9 @@ namespace SpectreReplay.Ui
         /// 与原生版的一个行为差异：**点击轨道会直接跳到该位置**（原生也这样），
         /// 而不是只能拖滑块——轨道的命中区比滑块大得多，玩家直觉就是点哪到哪。
         /// </summary>
+        private static float _sliderDragStartScreenX, _sliderDragStartK;
+        private static readonly Dictionary<int, Vector2> _sliderAnim = new Dictionary<int, Vector2>();
+
         internal static float Slider(Rect track, float value, float min, float max, out bool sliderInput)
         {
             sliderInput = false;
@@ -932,6 +1156,7 @@ namespace SpectreReplay.Ui
             // GetControlID 仍在上面取了：本来就没进 switch，不会抢占 hotControl。
             if (!IsDim && GUI.enabled)
             {
+                float scaleX = GUI.matrix.m00 > 0.001f ? GUI.matrix.m00 : 1f;
                 switch (e.GetTypeForControl(id))
                 {
                     case EventType.MouseDown:
@@ -939,6 +1164,8 @@ namespace SpectreReplay.Ui
                         {
                             GUIUtility.hotControl = id;
                             k = Mathf.Clamp01((e.mousePosition.x - bar.x - Thumb * 0.5f) / span);
+                            _sliderDragStartScreenX = Input.mousePosition.x / scaleX;
+                            _sliderDragStartK = k;
                             sliderInput = true;
                             e.Use();
                         }
@@ -946,7 +1173,8 @@ namespace SpectreReplay.Ui
                     case EventType.MouseDrag:
                         if (GUIUtility.hotControl == id)
                         {
-                            k = Mathf.Clamp01((e.mousePosition.x - bar.x - Thumb * 0.5f) / span);
+                            float curScreenX = Input.mousePosition.x / scaleX;
+                            k = Mathf.Clamp01(_sliderDragStartK + (curScreenX - _sliderDragStartScreenX) / span);
                             sliderInput = true;
                             e.Use();
                         }
@@ -965,16 +1193,34 @@ namespace SpectreReplay.Ui
             {
                 // 圆形滑块与胶囊轨道使用设置页自己的强调色，不借用 UMM 皮肤贴图。
                 bool hot = !IsDim && (Hover(track) || GUIUtility.hotControl == id);
+                bool dragging = !IsDim && GUIUtility.hotControl == id;
+                _sliderAnim.TryGetValue(id, out Vector2 anim);
+                float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
+                anim.x = Mathf.MoveTowards(anim.x, hot ? 1f : 0f, dt / 0.12f);
+                anim.y = Mathf.MoveTowards(anim.y, dragging ? 1f : 0f, dt / 0.10f);
+                _sliderAnim[id] = anim;
+                float hoverEase = Mathf.SmoothStep(0f, 1f, anim.x);
+                float dragEase = Mathf.SmoothStep(0f, 1f, anim.y);
+
                 float center = bar.x + Thumb * 0.5f + span * k;
                 float centerY = track.center.y;
                 float railStart = bar.x + Thumb * 0.5f;
                 float railEnd = bar.xMax - Thumb * 0.5f;
-                DrawSliderCapsule(railStart, railEnd, centerY, 4f, hot ? SliderTrackHover : SliderTrack);
+                DrawSliderCapsule(railStart, railEnd, centerY, 4f,
+                    Color.Lerp(SliderTrack, hot ? SliderTrackHover : SliderTrack, hoverEase));
                 DrawSliderCapsule(railStart, center, centerY, 4f, SettingsAccent);
-                if (hot)
-                    DrawSliderCircle(center, centerY, 20f, new Color(SettingsAccent.r, SettingsAccent.g, SettingsAccent.b, 0.20f));
-                DrawSliderCircle(center, centerY, Thumb, SettingsAccent);
-                DrawSliderCircle(center, centerY, 5f, hot ? SliderThumbHover : SliderThumb);
+                if (hoverEase > 0.001f)
+                {
+                    float haloSize = Mathf.Lerp(Thumb, 22f, hoverEase);
+                    DrawSliderCircle(center, centerY, haloSize,
+                        new Color(SettingsAccent.r, SettingsAccent.g, SettingsAccent.b, 0.20f * hoverEase));
+                }
+                float thumbSize = Mathf.Lerp(Thumb, 15.5f, hoverEase);
+                DrawSliderCircle(center, centerY, thumbSize, SettingsAccent);
+                float innerTarget = Mathf.Lerp(Mathf.Lerp(6f, 8f, hoverEase), 4.5f, dragEase);
+                Color innerDot = SettingsAccent.grayscale > 0.45f
+                    ? OnAccent : (hot ? SliderThumbHover : SliderThumb);
+                DrawSliderCircle(center, centerY, innerTarget, innerDot);
             }
 
             return min + k * (max - min);
@@ -982,11 +1228,8 @@ namespace SpectreReplay.Ui
 
         private static void DrawSliderCapsule(float start, float end, float centerY, float height, Color color)
         {
-            float radius = Mathf.Min(height * 0.5f, Mathf.Max(0f, end - start) * 0.5f);
-            if (end < start) return;
-            Fill(new Rect(start + radius, centerY - radius, Mathf.Max(0f, end - start - radius * 2f), radius * 2f), color);
-            DrawSliderCircle(start + radius, centerY, radius * 2f, color);
-            DrawSliderCircle(end - radius, centerY, radius * 2f, color);
+            if (end <= start || height <= 0f) return;
+            FillRounded(new Rect(start, centerY - height * 0.5f, end - start, height), color, height * 0.5f);
         }
 
         private static void DrawSliderCircle(float centerX, float centerY, float size, Color color)
@@ -996,8 +1239,8 @@ namespace SpectreReplay.Ui
             try
             {
                 GUI.color = color * Tint;
-                GUI.DrawTexture(Snap(new Rect(centerX - size * 0.5f, centerY - size * 0.5f, size, size)),
-                    RoundedTex.Get(16, 16, 8, Color.white), ScaleMode.StretchToFill, true);
+                GUI.DrawTexture(new Rect(centerX - size * 0.5f, centerY - size * 0.5f, size, size),
+                    RoundedTex.Get(32, 32, 16, Color.white), ScaleMode.StretchToFill, true);
             }
             finally { GUI.color = previous; }
         }
@@ -1057,14 +1300,20 @@ namespace SpectreReplay.Ui
 
                         // 先画底与框，再叠文字——顺序反了文字会被盖掉。
                         bool hot = !IsDim && Hover(cell);
-                        // **选中态用 Accent 的浅一档，不是 Lighten(Accent)**：整组只画
-                        // 一排小格子时，"选中"必须与"悬停"能被一眼区分。两者若都只是
-                        // 提亮 Accent，鼠标扫过去的那一格会看起来像已选中。
-                        Fill(cell, on ? (hot ? Lighten(Accent, 0.12f) : Accent)
-                                    : (hot ? BtnHover : BtnFace));
-                        Frame(cell, on ? new Color(0.55f, 0.82f, 1f, 0.9f)
-                                    : new Color(1f, 1f, 1f, hot ? 0.34f : 0.22f));
-                        Text(cell, key, on ? OnAccent : TextCol, _smallC);
+                        string chipKey = "chip." + key;
+                        float target = on ? 1f : 0f;
+                        if (!_switchAnim.TryGetValue(chipKey, out float chipT)) chipT = target;
+                        if (Event.current != null && Event.current.type == EventType.Repaint)
+                        {
+                            chipT = Mathf.MoveTowards(chipT, target, Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f) / 0.14f);
+                            _switchAnim[chipKey] = chipT;
+                        }
+                        float ease = Mathf.SmoothStep(0f, 1f, chipT);
+                        Color baseFace = Color.Lerp(ControlFace, SettingsAccent, ease);
+                        if (hot) baseFace = Lighten(baseFace, 0.10f);
+                        FillRounded(cell, baseFace, ControlRadius - 2);
+                        Color textCol = Color.Lerp(TextCol, OnAccent, ease);
+                        Text(cell, key, textCol, _smallC);
 
                         // 说明按**格**登记（不是整组一条）：玩家悬停的是具体哪个键，
                         // 一条整组说明回答不了"Print 和 SysReq 有什么区别"。
@@ -1100,8 +1349,7 @@ namespace SpectreReplay.Ui
         /// <summary>胶囊徽章：半透明底 + 同色描边 + 同色文字。</summary>
         internal static void Badge(Rect r, string s, Color c)
         {
-            Fill(r, new Color(c.r, c.g, c.b, 0.16f));
-            Frame(r, new Color(c.r, c.g, c.b, 0.55f));
+            FillRounded(r, new Color(c.r, c.g, c.b, 0.22f), r.height * 0.5f);
             Text(r, s, c, _smallC);
         }
 
@@ -1212,7 +1460,7 @@ namespace SpectreReplay.Ui
         internal static Rect ButtonRect(string label, GUIStyle style, float minWidth, float height)
         {
             float w = ButtonW(label, style, minWidth);
-            return GUILayoutUtility.GetRect(w, height, GUILayout.Width(w), GUILayout.Height(height));
+            return GUILayoutUtility.GetRect(w, height, style ?? _btn, GUILayout.Width(w), GUILayout.Height(height));
         }
 
         internal static void Tip(Rect r, string labelKey)
@@ -1296,10 +1544,24 @@ namespace SpectreReplay.Ui
         /// </summary>
         internal static Rect? ViewportOverride;
 
-        internal static Rect CurrentViewport => ViewportOverride ?? Viewport();
+        internal static Rect CurrentViewport
+        {
+            get
+            {
+                Rect clip = Viewport();
+                if (ViewportOverride.HasValue
+                    && (clip.width <= 0f || clip.width > ViewportOverride.Value.width))
+                {
+                    return ViewportOverride.Value;
+                }
+                return clip;
+            }
+        }
 
         private static PropertyInfo _guiClipProp;
         private static bool _guiClipProbed;
+        private static float _tipAlpha;
+        private static string _lastTipKey;
 
         /// <summary>
         /// 画当前登记的说明框。**必须在整页画完之后调用**（见 <see cref="Tip"/>）。
@@ -1313,12 +1575,14 @@ namespace SpectreReplay.Ui
         /// </summary>
         internal static void DrawTooltip()
         {
-            if (_tipKey == null || Event.current == null)
+            if (Event.current == null || Event.current.type != EventType.Repaint)
             {
                 return;
             }
-            if (Event.current.type != EventType.Repaint)
+            if (_tipKey == null)
             {
+                _tipAlpha = 0f;
+                _lastTipKey = null;
                 return;
             }
             string key = _tipKey + ".tip";
@@ -1326,8 +1590,17 @@ namespace SpectreReplay.Ui
             // Loc.T 查不到时返回键名本身：那是"没写说明"，不是说明内容
             if (string.IsNullOrEmpty(text) || text == key)
             {
+                _tipAlpha = 0f;
+                _lastTipKey = null;
                 return;
             }
+            if (_lastTipKey != _tipKey)
+            {
+                _lastTipKey = _tipKey;
+                _tipAlpha = Mathf.Min(_tipAlpha, 0.35f);
+            }
+            _tipAlpha = Mathf.MoveTowards(_tipAlpha, 1f, Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f) / 0.12f);
+            float ease = Mathf.SmoothStep(0f, 1f, _tipAlpha);
 
             Ensure();
             Rect view = CurrentViewport;
@@ -1364,12 +1637,18 @@ namespace SpectreReplay.Ui
             y = Mathf.Clamp(y, view.yMin + 8f,
                 Mathf.Max(view.yMin + 8f, view.yMax - h - 8f));
 
-            Rect box = new Rect(x, y, w, h);
+            Rect box = new Rect(x, y + (1f - ease) * 4f, w, h);
             // 底色近乎不透明：说明框盖在别的行文字上，半透明会让两层字叠起来
-            Fill(box, TipBg);
-            Frame(box, TipBorder);
+            Color borderCol = TipBorder;
+            borderCol.a *= ease;
+            Color bgCol = TipBg;
+            bgCol.a *= ease;
+            Color textCol = TextCol;
+            textCol.a *= ease;
+            FillRounded(box, borderCol, ControlRadius);
+            FillRounded(new Rect(box.x + 1f, box.y + 1f, box.width - 2f, box.height - 2f), bgCol, ControlRadius - 1f);
             Text(new Rect(box.x + PadX, box.y + PadY, inner, h - PadY * 2f),
-                text, TextCol, _tipStyle);
+                text, textCol, _tipStyle);
         }
     }
 }

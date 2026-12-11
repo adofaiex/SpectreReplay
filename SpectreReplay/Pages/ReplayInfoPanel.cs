@@ -30,6 +30,8 @@ namespace SpectreReplay.Pages
     {
         /// <summary>展开位：当前展开详情的文件路径（空 = 都收着）。</summary>
         internal static string OpenPath = "";
+        private static string _closingPath = "";
+        private static float _openAnim;
 
         /// <summary>缓存：换展开位或文件变了才重读。读一份要解密+解码，不能每帧做。</summary>
         private static ReplayFileInfo _cache;
@@ -60,19 +62,22 @@ namespace SpectreReplay.Pages
 
         internal static bool IsOpen(string path)
             => !string.IsNullOrEmpty(path)
-            && string.Equals(path, OpenPath, StringComparison.OrdinalIgnoreCase);
+            && (string.Equals(path, OpenPath, StringComparison.OrdinalIgnoreCase)
+                || (_openAnim > 0.001f && string.Equals(path, _closingPath, StringComparison.OrdinalIgnoreCase)));
 
         /// <summary>点一下切换：已展开的就收起，否则展开这一份。</summary>
         internal static void Toggle(string path)
         {
-            if (IsOpen(path))
+            if (!string.IsNullOrEmpty(OpenPath)
+                && string.Equals(path, OpenPath, StringComparison.OrdinalIgnoreCase))
             {
+                _closingPath = OpenPath;
                 OpenPath = "";
-                _cache = null;
-                _cachePath = "";
                 return;
             }
             OpenPath = path ?? "";
+            _closingPath = "";
+            _openAnim = 0.04f;
             _cache = null;
             _cachePath = "";
         }
@@ -80,7 +85,12 @@ namespace SpectreReplay.Pages
         /// <summary>删掉文件后调用：若正展开的是它，收起来。</summary>
         internal static void Forget(string path)
         {
-            if (IsOpen(path)) Toggle(path);
+            if (IsOpen(path))
+            {
+                OpenPath = "";
+                _closingPath = "";
+                _openAnim = 0f;
+            }
             if (_cache != null && string.Equals(_cachePath, path, StringComparison.OrdinalIgnoreCase))
             {
                 _cache = null;
@@ -285,10 +295,35 @@ namespace SpectreReplay.Pages
 
         private static void DrawBody(ReplayFileInfo info)
         {
+            bool expanding = !string.IsNullOrEmpty(OpenPath);
+            if (Event.current != null && Event.current.type == EventType.Layout)
+            {
+                float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
+                _openAnim = Mathf.MoveTowards(_openAnim, expanding ? 1f : 0f, dt / 0.18f);
+                if (!expanding && _openAnim <= 0.001f)
+                {
+                    _closingPath = "";
+                    _cache = null;
+                    _cachePath = "";
+                }
+            }
+            float ease = Mathf.SmoothStep(0f, 1f, _openAnim);
+            float prevOpacity = Gui.WindowOpacity;
+            Color prevColor = GUI.color;
             // 展开段整体往左缩进，让它明显隶属上面那一行
             GUILayout.BeginHorizontal();
             GUILayout.Space(14f);
-            GUILayout.BeginVertical();
+            bool modernCard = Gui.ModernMode;
+            if (modernCard)
+            {
+                Gui.WindowOpacity *= ease;
+                GUI.color = Gui.Tint;
+                Gui.BeginModernRow();
+            }
+            else
+            {
+                GUILayout.BeginVertical();
+            }
             try
             {
                 if (!info.Ok)
@@ -298,16 +333,21 @@ namespace SpectreReplay.Pages
                     return;
                 }
                 DrawTitle(info);
+                GUILayout.Space(4f * ease);
                 DrawFacts(info);
                 DrawStats(info);
                 DrawJudgments(info);
+                GUILayout.Space(4f * ease);
                 DrawFileLine(info);
             }
             finally
             {
                 // finally：中途 return 也必须配对，否则布局栈失衡会把后面整页画错。
-                GUILayout.EndVertical();
+                if (modernCard) Gui.EndModernRow();
+                else GUILayout.EndVertical();
                 GUILayout.EndHorizontal();
+                GUI.color = prevColor;
+                Gui.WindowOpacity = prevOpacity;
             }
         }
 
@@ -385,9 +425,10 @@ namespace SpectreReplay.Pages
         {
             if (info.JudgmentCounts == null) return;
             bool any = false;
+            float chipH = Mathf.Max(18f, Gui.SmallStyle.lineHeight + 4f);
             GUILayout.BeginHorizontal();
             GUILayout.Label(Loc.T("playback.info.judgments"), Gui.SmallStyle,
-                GUILayout.Width(Gui.LabelWNarrow));
+                GUILayout.Width(Gui.LabelWNarrow), GUILayout.Height(chipH));
             for (int row = 0; row < ReplayFileInfo.JudgmentRowCount; row++)
             {
                 if (!info.JudgmentRowVisual(row, out string key, out int count,

@@ -20,7 +20,17 @@ namespace SpectreReplay.Ui
         private static Color Accent => Gui.SettingsAccent;
         private static readonly Color HoverFill = new Color(1f, 1f, 1f, 0.08f);
         private static Color Scrim => Gui.Theme(AppearanceColor.Backdrop);
-        private static Color Panel => Gui.Theme(AppearanceColor.Panel);
+        // 正文容器只做一层轻薄的玻璃分隔。直接使用配色里的 Panel alpha
+        // 会在模糊背景上压出一整块接近纯黑的矩形，反而盖掉窗口的层次。
+        private static Color Panel
+        {
+            get
+            {
+                Color color = Gui.Theme(AppearanceColor.Panel);
+                color.a *= 0.55f;
+                return color;
+            }
+        }
         private const float Gap = 8f;
         private const float SubRow = 40f;
         private const float MenuSlide = 8f;
@@ -58,6 +68,10 @@ namespace SpectreReplay.Ui
         private GUIStyle _heading, _nav, _selected, _caption, _subtab, _subtabHover;
         private GUIStyle _windowShadowStyle;
         private GUIStyle _treeLabel;
+        private float _navRailY = -1f;
+        private float _treeRootRailY = -1f, _treeLeafRailY = -1f, _treeLeafRailX = -1f;
+        private float _subRailX = -1f, _subRailW = -1f, _subRailY = -1f;
+        private int _subRailTab = -1;
         private readonly Dictionary<string, Texture2D> _menuIcons = new Dictionary<string, Texture2D>();
         private const float DisclosureSize = 12f;
         private const int DisclosureSteps = 24;
@@ -393,8 +407,13 @@ namespace SpectreReplay.Ui
 
         private GUISkin WindowSkin(GUISkin host)
         {
-            if (!RDString.initialized || !RDString.isCJK) return host;
+            if (!RDString.initialized) return host;
             var language = RDString.language;
+            if (Loc.CurrentLanguage == "zh") language = SystemLanguage.ChineseSimplified;
+            else if (Loc.CurrentLanguage == "zh-t") language = SystemLanguage.ChineseTraditional;
+            else if (Loc.CurrentLanguage == "ja") language = SystemLanguage.Japanese;
+            else if (Loc.CurrentLanguage == "ko") language = SystemLanguage.Korean;
+            else if (!RDString.isCJK) language = SystemLanguage.ChineseSimplified;
             if (_textLanguage != language)
             {
                 _textLanguage = language;
@@ -688,12 +707,17 @@ namespace SpectreReplay.Ui
             _followDetailRow = false;
             _navPage = -1;
             float y = rail.y + Mathf.Clamp(rail.height * 0.24f, 104f, 172f);
+            float activeY = y + OnGui.CurrentTab * 48f + 14f;
+            if (Event.current.type == EventType.Repaint)
+            {
+                float k = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
+                _navRailY = _navRailY < 0f ? activeY : Mathf.Lerp(_navRailY, activeY, k);
+            }
             for (int i = 0; i < OnGui.TabCount; i++)
             {
                 var tab = new Rect(rail.x, y + i * 48f, rail.width, 44f);
                 bool active = i == OnGui.CurrentTab;
                 if (tab.Contains(Event.current.mousePosition)) Gui.FillRounded(tab, HoverFill, Gui.RowRadius);
-                if (active) Gui.Fill(new Rect(tab.x + 4f, tab.center.y - 8f, 2f, 16f), Accent);
                 float size = MenuIconSize(tab.width);
                 DrawMenuIcon(OnGui.Menu[i].Key, tab.x + 20f, tab.center.y, size, active);
                 float textX = tab.x + 24f + size;
@@ -705,6 +729,7 @@ namespace SpectreReplay.Ui
                     ResetPage();
                 }
             }
+            Gui.Fill(new Rect(rail.x + 4f, _navRailY < 0f ? activeY : _navRailY, 2f, 16f), Accent);
         }
 
         private void DrawMenuTree(Rect view)
@@ -762,6 +787,8 @@ namespace SpectreReplay.Ui
         private void DrawMenuRows(int page, int leaf, float width)
         {
             float y = 0f;
+            float rootTargetX = 0f, rootTargetY = -1f;
+            float leafTargetX = 0f, leafTargetY = -1f, leafReveal = 0f;
             for (int i = 0; i < _menuRows.Count; i++)
             {
                 var row = _menuRows[i];
@@ -773,18 +800,29 @@ namespace SpectreReplay.Ui
                 bool activePath = row.Depth > 0 && !row.Node.IsLeaf && row.Contains(page, leaf);
                 bool hot = row.Reveal > 0.8f && hit.Contains(Event.current.mousePosition);
                 float inset = TreeIndent(width, row.Depth);
-                Color marker = Accent;
-                marker.a *= row.Reveal;
-                if (activeRoot || activeLeaf || hot)
+                if (activeRoot)
                 {
-                    float markerX = row.Depth == 0 ? (width < 120f ? 0f : inset) : inset + 3f;
-                    Gui.Fill(new Rect(markerX, hit.center.y - 8f, 2f, 16f), marker);
+                    rootTargetX = width < 120f ? 0f : inset;
+                    rootTargetY = hit.center.y - 8f;
+                }
+                if (activeLeaf)
+                {
+                    leafTargetX = inset + 3f;
+                    leafTargetY = hit.center.y - 8f;
+                    leafReveal = row.Reveal;
+                }
+                if (hot)
+                {
+                    Color hover = HoverFill;
+                    hover.a *= row.Reveal;
+                    Gui.FillRounded(hit, hover, Gui.RowRadius);
                 }
                 if (!row.Node.IsLeaf)
                     DrawDisclosure(inset + (width < 120f ? 5f : 10f), hit.center.y, MenuProgress(row.Node), row.Reveal);
                 if (row.Depth == 0)
-                    DrawMenuIcon(row.Node.Key, inset + (width < 120f ? 14f : 16f), hit.center.y, TreeIconSize(width), false);
+                    DrawMenuIcon(row.Node.Key, inset + (width < 120f ? 14f : 16f), hit.center.y, TreeIconSize(width), activeRoot);
                 _treeLabel.fontSize = TreeFontSize(row.Depth, width);
+                _treeLabel.fontStyle = activeRoot || activeLeaf || activePath ? FontStyle.Bold : FontStyle.Normal;
                 _treeLabel.normal.textColor = activeRoot || activeLeaf || activePath || hot ? Ink : Quiet;
                 float textX = TreeTextInset(width, row.Depth, !row.Node.IsLeaf);
                 float textY = hit.y + (1f - row.Reveal) * MenuSlide;
@@ -798,6 +836,30 @@ namespace SpectreReplay.Ui
                 bool selected = GUI.Button(hit, GUIContent.none, GUIStyle.none);
                 GUI.enabled = previousEnabled;
                 if (selected) SelectMenuRow(row);
+            }
+            float k = Event.current.type == EventType.Repaint
+                ? 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime) : 0f;
+            if (rootTargetY >= 0f)
+            {
+                if (_treeRootRailY < 0f) _treeRootRailY = rootTargetY;
+                else if (k > 0f) _treeRootRailY = Mathf.Lerp(_treeRootRailY, rootTargetY, k);
+                Gui.Fill(new Rect(rootTargetX, _treeRootRailY, 2f, 16f), Accent);
+            }
+            if (leafTargetY >= 0f)
+            {
+                if (_treeLeafRailY < 0f) { _treeLeafRailY = leafTargetY; _treeLeafRailX = leafTargetX; }
+                else if (k > 0f)
+                {
+                    _treeLeafRailY = Mathf.Lerp(_treeLeafRailY, leafTargetY, k);
+                    _treeLeafRailX = Mathf.Lerp(_treeLeafRailX, leafTargetX, k);
+                }
+                Color leafMarker = Accent;
+                leafMarker.a *= leafReveal;
+                Gui.Fill(new Rect(_treeLeafRailX, _treeLeafRailY, 2f, 16f), leafMarker);
+            }
+            else
+            {
+                _treeLeafRailY = -1f;
             }
         }
 
@@ -1050,6 +1112,13 @@ namespace SpectreReplay.Ui
                     var heading = new Rect(area.x, top - Gap - SubRow + offset, area.width, SubRow);
                     GUI.Label(heading, OnGui.CurrentSubTabLabel, _selected);
                 }
+                else
+                {
+                    float flatEase = _pageT * _pageT * (3f - 2f * _pageT);
+                    offset = (1f - flatEase) * 6f;
+                    Gui.WindowOpacity *= flatEase;
+                    GUI.color = Gui.Tint;
+                }
 
                 DrawPageContents(body, offset);
                 var bar = new Rect(area.x, area.yMax - footer, area.width, footer);
@@ -1104,6 +1173,7 @@ namespace SpectreReplay.Ui
             // 树形模式只留标题的位置，标题与右侧正文一起绘制。
             if (AppearanceSettings.SidebarGroups) return y + SubRow + Gap;
             float x = area.x;
+            float selX = area.x, selW = 0f, selY = y;
             var labels = OnGui.SubTabLabelsFor(OnGui.CurrentTab);
             for (int i = 0; i < labels.Length; i++)
             {
@@ -1111,14 +1181,37 @@ namespace SpectreReplay.Ui
                 if (x > area.x && x + w > area.xMax) { x = area.x; y += SubRow; }
                 var tab = new Rect(x, y, w, SubRow);
                 bool selected = i == OnGui.CurrentSubTab;
+                if (selected)
+                {
+                    selX = x + Gap;
+                    selW = w - 2f * Gap;
+                    selY = tab.yMax - 3f;
+                }
                 var textStyle = GUI.enabled && Gui.Hover(tab) ? _subtabHover : _subtab;
                 if (GUI.Button(tab, labels[i], textStyle) && !selected)
                 {
                     OnGui.SetSubTab(i);
                     ResetPage();
                 }
-                if (selected) Gui.Fill(new Rect(x + Gap, tab.yMax - 3f, w - 2f * Gap, 2f), Accent);
                 x += w;
+            }
+            if (selW > 0f)
+            {
+                if (_subRailW <= 0f || _subRailTab != OnGui.CurrentTab)
+                {
+                    _subRailX = selX;
+                    _subRailW = selW;
+                    _subRailY = selY;
+                    _subRailTab = OnGui.CurrentTab;
+                }
+                else if (Event.current.type == EventType.Repaint)
+                {
+                    float k = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
+                    _subRailX = Mathf.Lerp(_subRailX, selX, k);
+                    _subRailW = Mathf.Lerp(_subRailW, selW, k);
+                    _subRailY = Mathf.Lerp(_subRailY, selY, k);
+                }
+                Gui.Fill(new Rect(_subRailX, _subRailY, _subRailW, 2f), Accent);
             }
             return y + SubRow + Gap;
         }

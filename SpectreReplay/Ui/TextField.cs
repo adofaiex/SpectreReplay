@@ -19,6 +19,7 @@ namespace SpectreReplay.Ui
         private float _scroll;
         private bool _dragging;
         private float _blinkAt;
+        private float _hoverAnim, _focusAnim, _placeholderAnim = 1f;
 
         // ── 前缀宽度缓存 ──────────────────────────────────────
         private float[] _bounds;      // 长度 = Text.Length + 1，_bounds[i] = 前 i 个字符的宽度
@@ -219,22 +220,39 @@ namespace SpectreReplay.Ui
             // 同一套语汇（悬停即提亮），否则整页只有按钮"活"着。
             // 禁用态不提亮：灰着还跟鼠标发亮会让人以为能点。
             bool hot = !Gui.IsDim && Gui.Hover(box);
+            if (Event.current != null && Event.current.type == EventType.Repaint)
+            {
+                float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
+                _hoverAnim = Mathf.MoveTowards(_hoverAnim, hot || Editing ? 1f : 0f, dt / 0.12f);
+                _focusAnim = Mathf.MoveTowards(_focusAnim, Editing ? 1f : 0f, dt / 0.16f);
+                _placeholderAnim = Mathf.MoveTowards(_placeholderAnim, Text.Length == 0 && !Editing ? 1f : 0f, dt / 0.16f);
+            }
+            float hoverEase = Mathf.SmoothStep(0f, 1f, _hoverAnim);
+            float focusEase = Mathf.SmoothStep(0f, 1f, _focusAnim);
+            float phEase = Mathf.SmoothStep(0f, 1f, _placeholderAnim);
             Rect snapped = Gui.Snap(box);
-            Color face = Editing ? Gui.FieldBgHover
-                : (hot ? Gui.FieldBgHover : Gui.FieldBg);
-            face.a = hot || Editing ? 0.76f : 0.56f;
+            Color face = Color.Lerp(Gui.FieldBg, Gui.FieldBgHover, hoverEase);
+            face.a = Mathf.Lerp(0.56f, 0.76f, hoverEase);
             if (Gui.ModernMode)
             {
                 face = Gui.Theme(AppearanceColor.Input);
-                if (hot || Editing) face = Color.Lerp(face, new Color(1f, 1f, 1f, face.a), 0.16f);
+                face = Color.Lerp(face, new Color(1f, 1f, 1f, face.a), 0.06f + 0.14f * hoverEase);
+                face.a *= Mathf.Lerp(0.68f, 0.84f, hoverEase);
             }
             Gui.FillRounded(snapped, face, Gui.ControlRadius);
             if (snapped.width > Gui.ControlRadius * 2f)
             {
-                float lineHeight = Editing ? 2f : 1f;
-                Gui.FillRounded(new Rect(snapped.x + Gui.ControlRadius, snapped.yMax - lineHeight - 2f,
-                        snapped.width - Gui.ControlRadius * 2f, lineHeight),
-                    Editing ? Gui.SettingsAccent : Gui.FieldBorder, lineHeight * 0.5f);
+                float fullW = snapped.width - Gui.ControlRadius * 2f;
+                Gui.FillRounded(new Rect(snapped.x + Gui.ControlRadius, snapped.yMax - 3f, fullW, 1f),
+                    Gui.FieldBorder, 0.5f);
+                if (focusEase > 0.001f)
+                {
+                    float focusW = Mathf.Max(2f, fullW * focusEase);
+                    float focusX = snapped.center.x - focusW * 0.5f;
+                    Color accent = Gui.SettingsAccent;
+                    accent.a *= focusEase;
+                    Gui.FillRounded(new Rect(focusX, snapped.yMax - 4f, focusW, 2f), accent, 1f);
+                }
             }
 
             // 占位文案与正文都要在裁剪里。Gui.LabelStyle 克隆自 GUI.skin.label，
@@ -248,33 +266,44 @@ namespace SpectreReplay.Ui
             GUI.BeginClip(inner);
             try
             {
-                if (Text.Length == 0 && !Editing && !string.IsNullOrEmpty(placeholder))
+                float usableH = Mathf.Max(1f, inner.height - 3f);
+                if (Text.Length == 0 && !string.IsNullOrEmpty(placeholder) && phEase > 0.001f)
                 {
                     float phLine = style.CalcHeight(new GUIContent(placeholder), inner.width);
-                    float phY = Mathf.Max(0f, (inner.height - phLine) * 0.5f);
-                    Gui.Text(new Rect(0f, phY, inner.width, phLine),
-                        placeholder, Gui.FieldHint, style);
-                    return;
+                    float phY = (usableH - phLine) * 0.5f;
+                    float phX = (1f - phEase) * 8f + hoverEase * 2f;
+                    Color hint = Color.Lerp(Gui.FieldHint, Gui.TextCol, hoverEase * 0.25f);
+                    hint.a *= phEase;
+                    Gui.Text(new Rect(phX, phY, Mathf.Max(1f, inner.width - phX), phLine),
+                        placeholder, hint, style);
+                    if (!Editing) return;
                 }
 
+                if (!Editing && focusEase <= 0.001f)
+                {
+                    _anchor = _caret = 0;
+                    _scroll = 0f;
+                }
                 int a = Mathf.Min(_anchor, _caret);
                 int b = Mathf.Max(_anchor, _caret);
                 float textW = _bounds[Text.Length];
-                float h = inner.height;
-                // **单行文字必须在框内垂直居中。** 之前一律从 y=0 开始画，
-                // 而 clipping=Clip 只给框那么高：字形的下沿直接被裁掉，看起来
-                // 像"只显示半截"。这里按样式行高算出居中偏移，并保证不低于 0。
+                float h = usableH;
+                // **单行文字必须在底线以上的可用高度内垂直居中。**
+                // 字体行高大于输入框高度时，不能把偏移夹死在 0，否则文字中心会整体下移压到底线上。
                 float lineH = style.CalcHeight(new GUIContent(Text), inner.width);
-                float textY = Mathf.Max(0f, (h - lineH) * 0.5f);
+                float textY = (h - lineH) * 0.5f;
+                float selY = Mathf.Max(2f, textY);
+                float selH = Mathf.Max(1f, Mathf.Min(h - selY, lineH));
 
                 // BeginClip 把坐标原点挪到裁剪矩形左上角，所以里面的坐标是
                 // 相对值，滚动量直接减在 x 上。
-                if (a != b)
+                if (a != b && focusEase > 0.001f)
                 {
                     float x1 = _bounds[a] - _scroll;
                     float x2 = _bounds[b] - _scroll;
-                    Gui.Fill(new Rect(x1, textY, Mathf.Max(1f, x2 - x1),
-                        Mathf.Min(h - textY, lineH)), Gui.FieldSel);
+                    Color selCol = Gui.FieldSel;
+                    selCol.a *= focusEase;
+                    Gui.Fill(new Rect(x1, selY, Mathf.Max(1f, x2 - x1), selH), selCol);
                 }
                 Gui.Text(new Rect(-_scroll, textY, Mathf.Max(textW, inner.width), lineH),
                     Text, Gui.TextCol, style);
@@ -282,8 +311,8 @@ namespace SpectreReplay.Ui
                 bool blink = ((Time.realtimeSinceStartup - _blinkAt) % (BlinkPeriod * 2f)) < BlinkPeriod;
                 if (Editing && blink)
                 {
-                    Gui.Fill(new Rect(_bounds[_caret] - _scroll, textY + 1f, 1f,
-                        Mathf.Max(1f, Mathf.Min(h - textY - 2f, lineH - 2f))), Gui.TextCol);
+                    Gui.Fill(new Rect(_bounds[_caret] - _scroll, selY + 1f, 1f,
+                        Mathf.Max(1f, selH - 2f)), Gui.TextCol);
                 }
             }
             finally

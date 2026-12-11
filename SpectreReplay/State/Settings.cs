@@ -331,7 +331,26 @@ public static class Settings
         bool microphoneSettingsChanged = false;
         // 提示卡锚点跟配置同步（ConfigManager 只读进 Settings，绘制侧读 Toast.Pos）。
         Ui.Toast.Pos = NotificationPos;
-        CurrLanguage = string.IsNullOrEmpty(CurrLanguage) ? LocalizationManager.GetLangCode(RDString.language) : CurrLanguage;
+        if (!string.IsNullOrEmpty(CurrLanguage) && CurrLanguage.StartsWith("lang:", StringComparison.Ordinal))
+        {
+            string manual = CurrLanguage.Substring(5);
+            if (LocalizationManager.langCodeToLanguage.ContainsKey(manual))
+            {
+                Ui.Loc.OverrideLanguage = manual;
+            }
+            else
+            {
+                Ui.Loc.OverrideLanguage = "";
+                CurrLanguage = LocalizationManager.GetLangCode(RDString.language);
+            }
+        }
+        else
+        {
+            Ui.Loc.OverrideLanguage = "";
+            CurrLanguage = string.IsNullOrEmpty(CurrLanguage) ? LocalizationManager.GetLangCode(RDString.language) : CurrLanguage;
+        }
+        Ui.Loc.RefreshLanguage();
+        LocalizationManager.GetLanguages();
         // 每次 check 只取一份设备快照：None / 旧设备名都会切到当前可用设备；
         // 完全无设备时保留明确的 None 并关掉录音项，避免热路径每半秒重试。
         string previousMicrophone = MicrophoneDeviceName;

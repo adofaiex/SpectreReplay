@@ -31,6 +31,31 @@ internal static partial class Pages
             }, false, !AppearanceSettings.Windowed);
         });
         Gui.Section("appearance.palette", Gui.SettingsAccent, DrawPalette);
+        Gui.Section("appearance.language", Gui.SettingsAccent, DrawLanguage);
+    }
+
+    private static void DrawLanguage()
+    {
+        int current = Loc.SelectedLanguageIndex();
+        OnGui.RowDropdown("appearance.language.select", Loc.LanguageOptionLabels(), current, i =>
+        {
+            string code = i > 0 && i < Loc.LanguageCodes.Length ? Loc.LanguageCodes[i] : "";
+            Loc.OverrideLanguage = code;
+            Settings.CurrLanguage = string.IsNullOrEmpty(code)
+                ? LocalizationManager.GetLangCode(RDString.language)
+                : "lang:" + code;
+            Loc.RefreshLanguage();
+            LocalizationManager.GetLanguages();
+            Commit();
+        });
+        OnGui.Button("appearance.language.reset", () =>
+        {
+            Loc.OverrideLanguage = "";
+            Settings.CurrLanguage = LocalizationManager.GetLangCode(RDString.language);
+            Loc.RefreshLanguage();
+            LocalizationManager.GetLanguages();
+            Commit();
+        }, false, current != 0);
     }
 
     private static void DrawPalette()
@@ -43,7 +68,7 @@ internal static partial class Pages
         });
         var role = _editedColor;
         Rect sample = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
-        Gui.Fill(sample, Gui.Theme(role));
+        Gui.FillRounded(sample, Gui.Theme(role), Gui.ControlRadius);
         OnGui.RowTextField("appearance.hex", AppearanceSettings.Hex(AppearanceSettings.Get(role)), text =>
         {
             if (!AppearanceSettings.TryColor(text, out uint color)) { Status.Warn("appearance.invalid"); return; }

@@ -11,6 +11,13 @@
  {"key":"page.appearance","zh":"外观","en":"Appearance"},
  {"key":"appearance.layout","zh":"布局","en":"Layout"},
  {"key":"appearance.palette","zh":"配色","en":"Colors"},
+ {"key":"appearance.language","zh":"语言","en":"Language"},
+ {"key":"appearance.language.select","zh":"界面语言","en":"Interface language"},
+ {"key":"appearance.language.select.tip","zh":"切换模组设置界面与游戏内提示的显示语言，默认跟随游戏设置。","en":"Choose the language for the settings window and in-game notifications. Defaults to following the game setting."},
+ {"key":"appearance.language.auto","zh":"跟随游戏","en":"Follow game"},
+ {"key":"appearance.language.self","zh":"简体中文","en":"English"},
+ {"key":"appearance.language.reset","zh":"恢复跟随游戏","en":"Follow game language"},
+ {"key":"appearance.language.reset.tip","zh":"将模组设置界面与提示语言恢复为跟随游戏设置。","en":"Reset the interface and notification language to follow the game setting."},
  {"key":"appearance.width","zh":"面板宽度","en":"Panel width"},
  {"key":"appearance.height","zh":"面板高度","en":"Panel height"},
  {"key":"appearance.resetlayout","zh":"恢复全屏布局","en":"Restore full screen"},
@@ -751,8 +758,8 @@
   },
   {
    "key": "render.overlay_exclude.tip",
-   "zh": "用逗号分隔多个类型全名或短名；匹配的 Canvas 不进入纯净相机。空 = 自动接管。",
-   "en": "Comma-separated type full/short names; matching canvases stay out of the clean camera. Empty = auto."
+   "zh": "用逗号分隔多个类型全名或短名；匹配的 Canvas 不进入纯净相机，留空则自动接管。",
+   "en": "Comma-separated type full or short names; matching canvases stay out of the clean camera. Leave empty for automatic handling."
   },
   {
    "key": "render.overlay_excluded",
@@ -1031,8 +1038,8 @@
  },
  {
   "key": "render.outdir.empty",
-  "zh": "留空 = 模组目录下的 RenderVideos",
-  "en": "Empty = RenderVideos under the mod folder"
+  "zh": "留空则默认保存到模组目录下的 RenderVideos",
+  "en": "Leave empty to save to RenderVideos in the mod folder"
  },
  {
   "key": "convert.title",
@@ -2231,8 +2238,8 @@
  },
  {
   "key": "record.keybd.volume.tip",
-  "zh": "键盘音在回放里的音量。0 = 静音。",
-  "en": "Volume of the keyboard sound during playback. 0 = muted."
+  "zh": "键盘音在回放里的音量，设为 0 时静音。",
+  "en": "Volume of the keyboard sound during playback. Set to 0 to mute."
  },
  {
   "key": "record.keybd.offset.tip",
@@ -2306,8 +2313,8 @@
  },
  {
   "key": "render.outdir.tip",
-  "zh": "成片存放目录。留空 = 模组目录下的 RenderVideos。",
-  "en": "Where finished videos go. Empty = RenderVideos under the mod folder."
+  "zh": "渲染视频的保存位置，留空则默认保存到模组目录下的 RenderVideos 文件夹。",
+  "en": "Folder where rendered videos are saved. Leave empty to save to RenderVideos in the mod folder."
  },
  {
   "key": "convert.target.tip",
@@ -2411,7 +2418,7 @@
  },
  {
   "key": "ui.keymap.clear.tip",
-  "zh": "把右边的目标键清空 = 这颗键不再产生任何输入（等于单独屏蔽它）。左半仍留在表里。",
+  "zh": "清空右侧的目标键后，该按键不再产生任何输入（相当于单独屏蔽），左侧键名仍保留在列表中。",
   "en": "Clearing the target makes this key produce no input at all (an easy way to block one key). The left entry stays in the table."
  },
  {

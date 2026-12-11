@@ -246,7 +246,7 @@ namespace SpectreReplay.Pages
         internal static List<string> ReplayList()
         {
             if (_replayCache != null
-                && (uint)(Environment.TickCount - _replayCacheTick) < 1000u)
+                && (uint)(Environment.TickCount - _replayCacheTick) < 5000u)
             {
                 return _replayCache;
             }
@@ -264,13 +264,15 @@ namespace SpectreReplay.Pages
                     _replayCacheTick = Environment.TickCount;
                     return list;
                 }
+                var dirInfo = new DirectoryInfo(dir);
                 var files = Features.Replay.ReplayManager.ReadableExtensions
-                    .SelectMany(ext => Directory.GetFiles(dir, "*" + ext))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .SelectMany(ext => dirInfo.GetFiles("*" + ext))
+                    .GroupBy(f => f.FullName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
                     .ToArray();
                 Array.Sort(files, (a, b) =>
-                    File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
-                list.AddRange(files);
+                    b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+                foreach (var file in files) list.Add(file.FullName);
             }
             catch
             {
