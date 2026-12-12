@@ -58,7 +58,9 @@ internal sealed class ReplayReadOperation
                 raw = ReplayCrypto.Decrypt(raw, message => detail = message);
                 if (raw == null) throw new InvalidDataException(detail ?? "replay decryption failed");
             }
-            return ReplayDecoder.ToReplayData(ReplayDecoder.Decode(raw));
+            var loaded = ReplayDecoder.ToReplayData(ReplayDecoder.Decode(raw));
+            loaded.IdentifySource(raw);
+            return loaded;
         }
     }
 }

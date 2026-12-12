@@ -547,7 +547,7 @@ namespace SpectreReplay {
 namespace SpectreReplay.API { public class SpectreAPI { public enum RenderEndStatus { Completed, Failed, Canceled } } }
 namespace SpectreReplay.Ui { public static class Loc { public static string T(string key) => key; } }
 namespace SpectreReplay.Features.Replay {
- public class ReplayData { public int RecordingGeneration; }
+ public class ReplayData { public int RecordingGeneration; public string SourceFingerprint; }
  public static class StableHash { public static int Of(string s) => s.GetHashCode(); }
 }
 namespace SpectreReplay.Features.VideoRender {
@@ -984,7 +984,7 @@ public static class MainThread { public static Action Pending; public static voi
 }
 namespace SpectreReplay.API { public class SpectreAPI { public enum RenderEndStatus { Completed, Failed, Canceled } } }
 namespace SpectreReplay.Ui { public static class Loc { public static string T(string key) => key; } }
-namespace SpectreReplay.Features.Replay { public class ReplayData { public int RecordingGeneration; public void Reset() { RecordingGeneration++; } } public static class StableHash { public static int Of(string s) => s.GetHashCode(); } }
+namespace SpectreReplay.Features.Replay { public class ReplayData { public int RecordingGeneration; public string SourceFingerprint; public void Reset() { RecordingGeneration++; SourceFingerprint = null; } } public static class StableHash { public static int Of(string s) => s.GetHashCode(); } }
 namespace SpectreReplay.Features.VideoRender {
 public class RenderEncodingSettings { public int? StartFloor; }
 public class VideoRenderJob { public bool Retry; public bool IsCpuRetryFor(ReplayData source) => Retry; public static int ResolveRequestedStartFloor() => 7; }
@@ -1030,6 +1030,18 @@ public static string[] Run() {
   && VideoRenderQueue.Error == "render.queue.changed",
   "OF17 queue refuses same-object replay replaced by a later recording and retains the entry");
  VideoRenderQueue.Clear();
+ SpectreState.data = new ReplayData { SourceFingerprint = "same" };
+ VideoRenderQueue.Add(); VideoRenderQueue.Add();
+ SpectreState.data = new ReplayData { SourceFingerprint = "different" };
+ VideoRenderQueue.Resume();
+ bool refused = VideoRenderQueue.Paused && VideoRender.Starts == 3 && VideoRenderQueue.Count == 2;
+ var reloaded = SpectreState.data = new ReplayData { SourceFingerprint = "same" };
+ VideoRenderQueue.Resume();
+ bool resumed = VideoRender.Starts == 4 && VideoRenderQueue.KeepReplay(reloaded);
+ VideoRender.Job = null;
+ VideoRenderQueue.OnFinished(SpectreReplay.API.SpectreAPI.RenderEndStatus.Completed, reloaded); MainThread.Tick();
+ Check(refused && resumed && VideoRender.Starts == 5 && VideoRenderQueue.Count == 0,
+  "QUEUE-RELOAD same replay reload resumes the batch and callbacks while different content stays paused");
  return r.ToArray();
 } }
 """;

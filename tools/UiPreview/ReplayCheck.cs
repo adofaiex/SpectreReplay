@@ -506,11 +506,15 @@ namespace UiPreview
                 var memory = ReplayReadOperation.Start(encrypted, "worker.sprp").GetAwaiter().GetResult();
                 File.WriteAllBytes(path, encrypted);
                 var file = ReplayReadOperation.Start(path).GetAwaiter().GetResult();
+                string fingerprint = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(plain));
                 bool pass = memory.Error == null && memory.Data != null
+                    && memory.Data.SourceFingerprint == fingerprint && file.Data?.SourceFingerprint == fingerprint
                     && memory.Data.KeyEvents.Count == 3 && memory.Data.HitSnapshots.Count == 2
                     && file.Error == null && file.Data != null
                     && file.Data.KeyEvents.Count == 3 && file.Data.HitSnapshots.Count == 2
                     && memory.WorkerThreadId != callerThread && file.WorkerThreadId != callerThread;
+                memory.Data?.Reset();
+                pass &= memory.Data?.SourceFingerprint == null;
                 Console.WriteLine(pass
                     ? "    ✓ 回放内存/文件解码都在工作线程完成并保留数据"
                     : "    ✗ 回放解码工作线程失败：" + (memory.Error ?? file.Error ?? "caller thread or data mismatch"));

@@ -13,6 +13,14 @@ internal static class VideoRenderQueue
     {
         internal ReplayData Replay;
         internal int RecordingGeneration;
+        internal string SourceFingerprint;
+
+        internal bool Matches(ReplayData current)
+        {
+            if (current == null) return false;
+            if (ReferenceEquals(current, Replay)) return current.RecordingGeneration == RecordingGeneration;
+            return SourceFingerprint != null && SourceFingerprint == current.SourceFingerprint;
+        }
         internal string Level;
         internal RenderEncodingSettings Settings;
         internal VideoRender.RenderRange Range;
@@ -41,6 +49,7 @@ internal static class VideoRenderQueue
                 throw new InvalidOperationException(Ui.Loc.T("render.queue.unavailable"));
             var options = new RenderEncodingSettings { StartFloor = VideoRenderJob.ResolveRequestedStartFloor() };
             pending.AddLast(new Entry { Replay = SpectreState.data,
+                SourceFingerprint = SpectreState.data.SourceFingerprint,
                 RecordingGeneration = SpectreState.data.RecordingGeneration, Level = level, Settings = options,
                 Range = VideoRender.RenderRange.FromTimeline() });
             Error = "";
@@ -60,7 +69,7 @@ internal static class VideoRenderQueue
     internal static bool KeepReplay(ReplayData source)
     {
         foreach (Entry entry in pending)
-            if (ReferenceEquals(entry.Replay, source)) return true;
+            if (entry.Matches(source)) return true;
         return false;
     }
 
@@ -86,13 +95,15 @@ internal static class VideoRenderQueue
         Entry next = pending.First.Value;
         try
         {
-            if (!ReferenceEquals(SpectreState.data, next.Replay)
-                || next.Replay.RecordingGeneration != next.RecordingGeneration || LevelIdentity() != next.Level)
+            var current = SpectreState.data;
+            if (!next.Matches(current) || LevelIdentity() != next.Level)
                 throw new InvalidOperationException(Ui.Loc.T("render.queue.changed"));
             AutoStartRequested = true;
             if (!VideoRender.TryStartQueued(next.Range, next.Settings))
                 throw new InvalidOperationException(Ui.Loc.T("render.queue.unavailable"));
             pending.RemoveFirst();
+            next.Replay = current;
+            next.RecordingGeneration = current.RecordingGeneration;
             running = next;
             Error = "";
         }

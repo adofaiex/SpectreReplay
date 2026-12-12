@@ -378,6 +378,7 @@ internal static class ReplayManager
             return false;
         }
         replayData = ReplayDecoder.ToReplayData(replay);
+        replayData.IdentifySource(decrypted);
         return true;
     }
 

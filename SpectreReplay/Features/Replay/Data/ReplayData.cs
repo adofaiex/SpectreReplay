@@ -231,11 +231,19 @@ public sealed class ReplayData
 
     // Queued renders must detect recording a new run into this same object.
     internal int RecordingGeneration { get; private set; }
+    internal string SourceFingerprint { get; private set; }
+
+    internal void IdentifySource(byte[] payload)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        SourceFingerprint = System.Convert.ToBase64String(sha.ComputeHash(payload));
+    }
 
     /// <summary>清空为"一张空回放"的状态。旧名 reset()。</summary>
     public void Reset()
     {
         RecordingGeneration = unchecked(RecordingGeneration + 1);
+        SourceFingerprint = null;
         FileName = null;
         KeybdSoundFileName = null;
         KeybdSoundHash = null;

@@ -122,15 +122,22 @@ namespace SpectreReplay.Pages
                 foreach (string marker in RenderRecovery.Available)
                 {
                     GUILayout.Label(Path.GetFileName(Path.GetDirectoryName(marker)), Gui.NoteStyle);
-                    OnGui.Button("render.recovery.retry", () => {
-                        var probe = VideoEncoder.ReadProbeSnapshot();
-                        if (probe.State == VideoEncoder.ProbeState.Ready) RenderRecovery.Start(marker, probe.Path);
-                        else Status.Warn("render.ffmpeg.probing");
-                    }, false, !RenderRecovery.Busy && !Features.VideoRender.VideoRender.Active);
+                    OnGui.Button("render.recovery.retry", () => RetryRecovery(marker),
+                        false, !RenderRecovery.Busy && !Features.VideoRender.VideoRender.Active);
                 }
                 if (!string.IsNullOrEmpty(RenderRecovery.Result)) GUILayout.Label(RenderRecovery.Result, Gui.NoteStyle);
                 OnGui.Button("render.diagnostics.copy", () => GUIUtility.systemCopyBuffer = Features.VideoRender.VideoRender.Diagnostics(), false);
             });
+        }
+
+        private static void RetryRecovery(string marker)
+        {
+            var probe = VideoEncoder.ReadProbeSnapshot();
+            if (probe.State == VideoEncoder.ProbeState.Ready)
+                RenderRecovery.Start(marker, probe.Path);
+            else
+                Status.Warn(probe.State == VideoEncoder.ProbeState.Pending
+                    ? "render.ffmpeg.probing" : "render.ffmpeg.missing");
         }
 
         private static void StartRender()

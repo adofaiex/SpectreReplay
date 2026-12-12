@@ -50,7 +50,8 @@ namespace SpectreReplay.Ui
         {
             new("page.record", "subtab.record.basics", "record.hotkeys", "record.keybd", "record.specialkeys", "record.keymap"),
             new("page.playback", "playback.current", "playback.files", "playback.cloud"),
-            new("page.render", "subtab.render.start", "subtab.render.output", "render.codec", "convert.title", "render.presets.title", "render.control.title"),
+            new("page.render", "subtab.render.start", "subtab.render.output", "render.codec", "convert.title", "render.presets.title", "render.control.title",
+                "render.queue.title", "render.recovery.title"),
             new("page.effects", "effects.master", "effects.presets", "effects.visual", "effects.decor", "effects.track",
                 "effects.planet", "effects.audio", "effects.gameplay"),
             new("page.about", "subtab.about.info"),

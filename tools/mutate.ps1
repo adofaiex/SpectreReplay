@@ -286,6 +286,11 @@ $followupExpected = @{
     'MUT-AP17' = 'AP12'
     'MUT-RB09' = 'RB09'; 'MUT-RB10' = 'RB10'; 'MUT-RB11' = 'RB11'
     'MUT-UI-RF-RENDER' = 'UI-RF-RENDER'; 'MUT-UI-RF-RENDER-PAINT' = 'UI-RF-RENDER'
+    'MUT-UI-RF-SECTION' = 'UI-RENDER-SECTIONS'
+    'MUT-UI-RF-TYPING' = 'UI-RF-TYPING'
+    'MUT-UI-RF-RECOVERY' = 'UI-RECOVERY-PROBE'
+    'MUT-QUEUE-RELOAD' = 'QUEUE-RELOAD'
+    'MUT-QUEUE-SOURCE' = '回放解码工作线程失败'
     'MUT-UI-RF-HOTKEY' = 'UI-RF-HOTKEY'; 'MUT-UI-RF-FOCUS' = 'UI-RF-FOCUS'
     'MUT-UI-RF-HOTKEY-CAPTURE' = 'UI-RF-HOTKEY-CAPTURE'
     'MUT-UI-RF-MENU-HOVER' = 'UI-MENU-HOVER-ROUND'
@@ -312,6 +317,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-DPH' { 'all'; break }
         '^MUT-AP' { 'all'; break }
         '^MUT-UI-RF-' { 'all'; break }
+        '^MUT-QUEUE-' { 'all'; break }
         '^MUT-RB' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
@@ -5053,9 +5059,29 @@ switch ($Which) {
         Backup 'Ui/ModernSettingsWindow.cs'
         ReplaceAfter 'Ui/ModernSettingsWindow.cs' 'private void OnGUI()' 'if (_closeForRender || VideoRender.CapturesWholeScreen) return;' 'if (VideoRender.CapturesWholeScreen) return;'
     }
+    'MUT-UI-RF-SECTION' {
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' '                "render.queue.title", "render.recovery.title"),' '                "render.queue.title"),'
+    }
     'MUT-UI-RF-HOTKEY' {
         Backup 'State/ConfigManager.cs'
         ReplaceExact 'State/ConfigManager.cs' 'Settings.WindowButton = ints.Value<int?>("window_button") ?? Settings.WindowButton;' 'Settings.WindowButton = (ints.Value<int?>("window_button") ?? Settings.WindowButton) is 277 ? 289 : (ints.Value<int?>("window_button") ?? Settings.WindowButton);'
+    }
+    'MUT-UI-RF-TYPING' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '!TextField.IsEditing' 'true'
+    }
+    'MUT-UI-RF-RECOVERY' {
+        Backup 'Pages/RenderPage.cs'
+        ReplaceExact 'Pages/RenderPage.cs' '? "render.ffmpeg.probing" : "render.ffmpeg.missing");' '? "render.ffmpeg.probing" : "render.ffmpeg.probing");'
+    }
+    'MUT-QUEUE-RELOAD' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' 'return SourceFingerprint != null && SourceFingerprint == current.SourceFingerprint;' 'return false;'
+    }
+    'MUT-QUEUE-SOURCE' {
+        Backup 'Features/Replay/Runtime/ReplayReadOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayReadOperation.cs' 'loaded.IdentifySource(raw);' 'loaded.IdentifySource(new byte[1]);'
     }
     'MUT-UI-RF-HOTKEY-CAPTURE' {
         Backup 'Ui/ModernSettingsWindow.cs'
@@ -5719,12 +5745,12 @@ switch ($Which) {
     }
     'MUT-OF16' {
         Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '            if (ReferenceEquals(entry.Replay, source)) return true;' '            if (running != null && ReferenceEquals(entry.Replay, source)) return true;'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '            if (entry.Matches(source)) return true;' '            if (running != null && entry.Matches(source)) return true;'
     }
     'MUT-OF17' {
         # Same ReplayData reference may have been reset for a different run.
         Backup 'Features/VideoRender/Pipeline/VideoRenderQueue.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' '                || next.Replay.RecordingGeneration != next.RecordingGeneration || LevelIdentity() != next.Level)' '                || LevelIdentity() != next.Level)'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderQueue.cs' 'return current.RecordingGeneration == RecordingGeneration;' 'return true;'
     }
     'MUT-OF18' {
         # Old behavior permanently retained interrupted, invisible captures.

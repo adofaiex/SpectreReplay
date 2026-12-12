@@ -187,7 +187,8 @@ internal static class ShippingUiCheck
                 .Replace("__DRAW_GUARDS__", string.Join("\n", drawGuards), StringComparison.Ordinal));
         }, new[] {
             "UI-RF-RENDER 启动接受当帧隐藏并收窗，重试结束后恢复 UMM，拒绝或异常保持设置窗",
-            "UI-RF-REOPEN 整屏渲染期间热键不能重开，结束后恢复窗口入口"
+            "UI-RF-REOPEN 整屏渲染期间热键不能重开，结束后恢复窗口入口",
+            "UI-RF-TYPING 文本输入时字母键不关窗，功能键仍可关窗"
         });
         Execute(() =>
         {
@@ -298,8 +299,62 @@ internal static class ShippingUiCheck
         }, new[] { "SU24 本地/云端装载在总开关off时明确未启用（包括缺键音），不偷偷开启" });
         Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString() + "\n" + Method("Pages/CloudPanel.cs", "ReportRestore"), StringComparison.Ordinal)),
             new[] { "SU29 上传/恢复部分成功同时汇报成功数、失败数、错误，采用警告级别" });
+        Execute(() =>
+        {
+            var menu = Class("Ui/OnGui.cs", "OnGui").Members.OfType<FieldDeclarationSyntax>()
+                .SelectMany(field => field.Declaration.Variables).Single(variable => variable.Identifier.ValueText == "Menu");
+            var render = menu.Initializer.Value.DescendantNodesAndSelf()
+                .OfType<ImplicitObjectCreationExpressionSyntax>()
+                .Single(node => node.ArgumentList.Arguments[0].Expression.ToString() == "\"page.render\"");
+            var leaves = render.ArgumentList.Arguments.Skip(1)
+                .Select(argument => argument.Expression.ToString().Trim('"')).ToArray();
+            var renderPage = Class("Pages/RenderPage.cs", "Pages").Members
+                .OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "DrawRenderTools")
+                .DescendantNodes().OfType<ArgumentListSyntax>()
+                .SelectMany(arguments => arguments.Arguments)
+                .Select(argument => argument.Expression.ToString().Trim('"')).ToArray();
+            return new[] { leaves.Contains("render.queue.title") && leaves.Contains("render.recovery.title")
+                && renderPage.Contains("render.queue.title") && renderPage.Contains("render.recovery.title") };
+        }, new[] { "UI-RENDER-SECTIONS 队列与故障恢复分组在现代渲染导航中可达，不被 section filter 隐藏" });
+        Execute(() => RunFixture(RecoveryFixture.Replace("__RETRY__", Method("Pages/RenderPage.cs", "RetryRecovery").ToString(), StringComparison.Ordinal)),
+            new[] { "UI-RECOVERY-PROBE 检测中与失败分别提示，只有就绪时启动恢复" });
         return failed;
     }
+
+    private const string RecoveryFixture = """
+public class Fixture
+{
+    static class VideoEncoder
+    {
+        public enum ProbeState { Pending, Ready, Failed }
+        public static ProbeState State;
+        public static (ProbeState State, string Path) ReadProbeSnapshot() => (State, "encoder");
+    }
+    static class RenderRecovery
+    {
+        public static string Started;
+        public static void Start(string marker, string path) => Started = marker + path;
+    }
+    static class Status
+    {
+        public static string Warning;
+        public static void Warn(string key) => Warning = key;
+    }
+    __RETRY__
+    public static bool[] Run()
+    {
+        RetryRecovery("job");
+        bool pending = Status.Warning == "render.ffmpeg.probing" && RenderRecovery.Started == null;
+        VideoEncoder.State = VideoEncoder.ProbeState.Failed;
+        RetryRecovery("job");
+        bool failed = Status.Warning == "render.ffmpeg.missing" && RenderRecovery.Started == null;
+        VideoEncoder.State = VideoEncoder.ProbeState.Ready;
+        Status.Warning = null;
+        RetryRecovery("job");
+        return new[] { pending && failed && Status.Warning == null && RenderRecovery.Started == "jobencoder" };
+    }
+}
+""";
 
     private static ClassDeclarationSyntax Class(string path, string name)
         // SrcUtil 的 Pages/Pages.cs 是整组 partial 聚合选择器；这里需要指定文件的真类体。
@@ -747,7 +802,14 @@ public class Fixture
         bool restored = UI.Instance.Opened;
         Input.PressWindowKey = true;
         _instance.Update();
-        return new[] { rejected && failed && hidden && closed && waiting && restored, blocked && _open };
+        bool reopened = blocked && _open;
+        TextField.IsEditing = true;
+        Settings.WindowButton = (int)KeyCode.A;
+        _instance.Update();
+        bool typing = _open;
+        Settings.WindowButton = (int)KeyCode.F8;
+        _instance.Update();
+        return new[] { rejected && failed && hidden && closed && waiting && restored, reopened, typing && !_open };
     }
 }
 namespace Features.VideoRender
@@ -776,7 +838,8 @@ namespace UnityModManagerNet
         }
     }
 }
-enum KeyCode { Escape, Window }
+enum KeyCode { Escape, Window, A = 97, Insert = 277, F1 = 282, F8 = 289, F15 = 296 }
+static class TextField { public static bool IsEditing; }
 enum EventType { Layout, Repaint, MouseDown, MouseDrag, MouseUp }
 static class Event { public static CurrentEvent current = new(); public class CurrentEvent { public EventType type = EventType.Repaint; public EventType rawType=>type; public object mousePosition; } }
 static class GUI { public static bool enabled=true; }

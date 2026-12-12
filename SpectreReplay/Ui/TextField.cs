@@ -9,6 +9,10 @@ namespace SpectreReplay.Ui
 
         /// <summary>是否处于编辑态（有光标在闪）。</summary>
         internal bool Editing;
+        private static TextField _focused;
+        private static int _focusedFrame;
+        internal static bool IsEditing => _focused != null && _focused.Editing
+            && unchecked((uint)(Time.frameCount - _focusedFrame)) <= 1u;
 
         // ── 编辑状态 ──────────────────────────────────────────
         /// <summary>插入点，0..Text.Length。</summary>
@@ -222,6 +226,11 @@ namespace SpectreReplay.Ui
             bool hot = !Gui.IsDim && Gui.Hover(box);
             if (Event.current != null && Event.current.type == EventType.Repaint)
             {
+                if (Editing)
+                {
+                    _focused = this;
+                    _focusedFrame = Time.frameCount;
+                }
                 float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
                 _hoverAnim = Mathf.MoveTowards(_hoverAnim, hot || Editing ? 1f : 0f, dt / 0.12f);
                 _focusAnim = Mathf.MoveTowards(_focusAnim, Editing ? 1f : 0f, dt / 0.16f);

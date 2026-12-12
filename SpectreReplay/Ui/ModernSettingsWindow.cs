@@ -334,6 +334,8 @@ namespace SpectreReplay.Ui
                 _closeForRender = false;
             }
             else if (OnGui.CapturingTarget == 0
+                && (!_open || !TextField.IsEditing || Settings.WindowButton == (int)KeyCode.Insert
+                    || (Settings.WindowButton >= (int)KeyCode.F1 && Settings.WindowButton <= (int)KeyCode.F15))
                 && Input.GetKeyDown((KeyCode)Settings.WindowButton)) Toggle();
             if (Input.GetKeyUp(KeyCode.Escape) || !Application.isFocused) _escapeHeld = false;
             if (!_open && !_closing)
