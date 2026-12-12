@@ -117,6 +117,47 @@ namespace SpectreReplay
             return true;
         }
 
+        // MelonLoader ignores the outcome of OnDeinitializeMelon and unregisters
+        // the mod anyway. Unlike a UMM toggle, this path must always release the
+        // shared loader marker, while making one last attempt to preserve save safety.
+        public static bool ShutdownForMelonUnload()
+        {
+            if (!initialized) return true;
+
+            bool saveProtectionReady = true;
+            try
+            {
+                if (IsEnabled) saveProtectionReady = Teardown(forceForLoaderUnload: true);
+            }
+            catch (Exception ex)
+            {
+                saveProtectionReady = false;
+                UnityEngine.Debug.LogError("[SpectreReplay] MelonLoader forced shutdown failed: " + ex);
+                try
+                {
+                    Features.EffectRemover.EffectRemover.PrepareForForcedUnload();
+                    UnityEngine.Debug.LogWarning("[SpectreReplay] Installed the emergency save guard after forced shutdown failed.");
+                }
+                catch (Exception guardError)
+                {
+                    UnityEngine.Debug.LogError("[SpectreReplay] Emergency save guard installation failed: " + guardError);
+                }
+            }
+            finally
+            {
+                Application.wantsToQuit -= ReplaySaveShutdown.WantsToQuit;
+                Application.quitting -= OnQuitting;
+                lock (LoaderLock)
+                {
+                    Loader = null;
+                    initialized = false;
+                    IsEnabled = false;
+                    AppDomain.CurrentDomain.SetData(ActiveLoaderKey, null);
+                }
+            }
+            return saveProtectionReady;
+        }
+
         public static void Log(string message)
         {
             try { Loader?.Log(message); } catch { }
@@ -152,9 +193,10 @@ namespace SpectreReplay
         /// 会调用它，之后 UMM 还可能再发一次 OnToggle(false)。
         /// 每一步都单独 try：某一步抛异常不能阻断后面的补丁卸载/线程停止。
         /// </summary>
-        private static bool Teardown()
+        private static bool Teardown(bool forceForLoaderUnload = false)
         {
             bool renderWasInstalled = Features.VideoRender.VideoRender.Installed;
+            bool saveProtectionReady = true;
             Features.VideoRender.VideoRender.Installed = false;
             Features.Cloud.CloudReplay.CancelStartupRestore();
             // 关模组等于设置页没了：把拖动期间攒下的改动先写掉
@@ -182,9 +224,25 @@ namespace SpectreReplay
             // 交接失败时保留普通补丁并拒绝禁用，不能只靠禁用按钮挡 Ctrl+S。
             if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())
             {
-                // UMM 拒绝禁用时补丁与控制服务仍在；恢复入口，但收尾回调期间仍须关门。
-                Features.VideoRender.VideoRender.Installed = renderWasInstalled;
-                return false;
+                if (forceForLoaderUnload)
+                {
+                    try
+                    {
+                        Features.EffectRemover.EffectRemover.PrepareForForcedUnload();
+                        UnityEngine.Debug.LogWarning("[SpectreReplay] MelonLoader cannot cancel unregister; the emergency save guard will remain active.");
+                    }
+                    catch (Exception ex)
+                    {
+                        saveProtectionReady = false;
+                        UnityEngine.Debug.LogError("[SpectreReplay] MelonLoader cannot cancel unregister and the emergency save guard failed: " + ex);
+                    }
+                }
+                else
+                {
+                    // UMM 拒绝禁用时补丁与控制服务仍在；恢复入口，但收尾回调期间仍须关门。
+                    Features.VideoRender.VideoRender.Installed = renderWasInstalled;
+                    return false;
+                }
             }
             Features.VideoRender.RenderControl.Uninstall();
             Ui.ModernSettingsWindow.Destroy();
@@ -200,7 +258,7 @@ namespace SpectreReplay
             // 仍被保护，SaveLevel 与 RDFile 写盘入口都会拦截覆盖。
             try { Features.EffectRemover.EffectRemover.RestoreEditorSaveButtons(); }
             catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时恢复编辑器保存按钮失败：" + ex.Message); }
-            return true;
+            return saveProtectionReady;
         }
 
         private static bool OnToggle(bool isToggled)

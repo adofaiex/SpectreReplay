@@ -70,10 +70,19 @@ namespace SpectreReplay.Loader.Melon
         public override void OnDeinitializeMelon()
         {
             if (!initialized) return;
-            if (!Main.Shutdown())
-                MelonLogger.Warning("[SpectreReplay] Shutdown was deferred because the current editor state could not be handed off safely.");
-            else
+            try
+            {
+                if (!Main.ShutdownForMelonUnload())
+                    MelonLogger.Error("[SpectreReplay] MelonLoader cannot cancel unregister and the emergency save guard could not be confirmed. Avoid saving the currently edited level.");
+            }
+            catch (Exception ex)
+            {
+                MelonLogger.Error("[SpectreReplay] Forced shutdown failed during MelonLoader unregister: " + ex);
+            }
+            finally
+            {
                 initialized = false;
+            }
         }
 
         private void TryEnable()

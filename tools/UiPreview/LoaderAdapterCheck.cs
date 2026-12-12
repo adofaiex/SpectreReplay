@@ -45,9 +45,37 @@ namespace UiPreview
                 && melonProject.Contains("UnityEngine.CoreModule.dll", StringComparison.Ordinal)
                 && melonEntry.Contains("[assembly: MelonInfo", StringComparison.Ordinal)
                 && melonEntry.Contains("Main.Initialize(host)", StringComparison.Ordinal)
-                && melonEntry.Contains("Main.Shutdown()", StringComparison.Ordinal)
+                && melonEntry.Contains("Main.ShutdownForMelonUnload()", StringComparison.Ordinal)
                 && melonEntry.Contains("MelonMod.RegisteredMelons", StringComparison.Ordinal),
                 "LDR04 MelonLoader adapter provides discovery, metadata, lifecycle and mod list", ref failures);
+
+            string effectRemover = File.ReadAllText(Path.Combine(projectDirectory, "Features", "EffectRemover", "EffectRemover.cs"));
+            int deinitStart = melonEntry.IndexOf("public override void OnDeinitializeMelon()", StringComparison.Ordinal);
+            int deinitEnd = melonEntry.IndexOf("private void TryEnable()", deinitStart < 0 ? 0 : deinitStart, StringComparison.Ordinal);
+            string deinitialization = deinitStart >= 0 && deinitEnd > deinitStart
+                ? melonEntry.Substring(deinitStart, deinitEnd - deinitStart)
+                : string.Empty;
+            int forcedShutdownStart = main.IndexOf("public static bool ShutdownForMelonUnload()", StringComparison.Ordinal);
+            int forcedShutdownEnd = main.IndexOf("public static void Log(", forcedShutdownStart < 0 ? 0 : forcedShutdownStart, StringComparison.Ordinal);
+            string forcedShutdown = forcedShutdownStart >= 0 && forcedShutdownEnd > forcedShutdownStart
+                ? main.Substring(forcedShutdownStart, forcedShutdownEnd - forcedShutdownStart)
+                : string.Empty;
+            int forcedPrepareStart = effectRemover.IndexOf("internal static void PrepareForForcedUnload()", StringComparison.Ordinal);
+            int forcedPrepareEnd = effectRemover.IndexOf("internal static void ResumeAfterEnable()", forcedPrepareStart < 0 ? 0 : forcedPrepareStart, StringComparison.Ordinal);
+            string forcedPrepare = forcedPrepareStart >= 0 && forcedPrepareEnd > forcedPrepareStart
+                ? effectRemover.Substring(forcedPrepareStart, forcedPrepareEnd - forcedPrepareStart)
+                : string.Empty;
+            Check(deinitialization.Contains("Main.ShutdownForMelonUnload()", StringComparison.Ordinal)
+                && deinitialization.Contains("initialized = false;", StringComparison.Ordinal)
+                && forcedShutdown.Contains("Teardown(forceForLoaderUnload: true)", StringComparison.Ordinal)
+                && forcedShutdown.Contains("PrepareForForcedUnload()", StringComparison.Ordinal)
+                && forcedShutdown.Contains("initialized = false;", StringComparison.Ordinal)
+                && forcedShutdown.Contains("Loader = null;", StringComparison.Ordinal)
+                && forcedShutdown.Contains("IsEnabled = false;", StringComparison.Ordinal)
+                && forcedShutdown.Contains("SetData(ActiveLoaderKey, null)", StringComparison.Ordinal)
+                && forcedPrepare.Contains("ModDisabled = true;", StringComparison.Ordinal)
+                && forcedPrepare.Contains("DisabledEffectSaveGuard.Install();", StringComparison.Ordinal),
+                "LDR09 MelonLoader unregister keeps an independent save guard and releases shared loader state", ref failures);
 
             Check(!modernWindow.Contains("UnityModManagerNet", StringComparison.Ordinal)
                 && modernWindow.Contains("Main.Loader", StringComparison.Ordinal)

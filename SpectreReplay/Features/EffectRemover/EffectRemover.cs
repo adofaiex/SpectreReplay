@@ -158,6 +158,14 @@ internal static class EffectRemover
         }
     }
 
+    // A MelonLoader unregister cannot be cancelled. Close the save bypass before
+    // installing the independent owner so a final callback cannot write stripped data.
+    internal static void PrepareForForcedUnload()
+    {
+        ModDisabled = true;
+        DisabledEffectSaveGuard.Install();
+    }
+
     internal static void ResumeAfterEnable()
     {
         // 保存入口与历史复制都交接完成才拆除临时保护，否则新历史副本会丢掉标记。

@@ -275,6 +275,7 @@ $followupExpected = @{
     'MUT-LDR4-CORE' = 'LDR02'; 'MUT-LDR5-SETTINGS' = 'LDR05'; 'MUT-LDR6-DISCOVERY' = 'LDR06'
     'MUT-LDR7-UNITY' = 'LDR04'; 'MUT-LDR8-FRAMEWORK' = 'LDR02'
     'MUT-LDR9-RELEASE-PATHS' = 'LDR07'; 'MUT-LDR10-MIGRATION' = 'LDR08'
+    'MUT-LDR11-MELON-UNREGISTER' = 'LDR09'
     'MUT-EF2' = 'R25'; 'MUT-RV19' = 'R19'; 'MUT-OF12' = 'OF12'
     'MUT-DPH1' = 'DPH01|DPH02'; 'MUT-DPH2' = 'DPH04'; 'MUT-DPH3' = 'DPH05'
     'MUT-DPH4' = 'DPH03'; 'MUT-DPH5' = 'DPH06'
@@ -6155,6 +6156,11 @@ switch ($Which) {
         # Legacy files must never replace data already present in the shared target directory.
         Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
         ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'File.Move(fullSource, destination)' 'File.Copy(fullSource, destination, true)'
+    }
+    'MUT-LDR11-MELON-UNREGISTER' {
+        # MelonLoader cannot cancel unregister, so the adapter must use the forced safety handoff.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' 'Teardown(forceForLoaderUnload: true)' 'Teardown()'
     }
     'MUT-RPS1' {
         # F32: new replay writes must refuse an occupied destination instead of replacing it.
