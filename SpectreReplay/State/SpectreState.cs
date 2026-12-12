@@ -15,7 +15,6 @@ using SkyHook;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
-using UnityModManagerNet;
 using Object = UnityEngine.Object;
 
 namespace SpectreReplay;
@@ -535,7 +534,8 @@ public static class SpectreState
         string safeName = retry ? snapshot.FileName : CreateFileName(safe_mode: true);
         bool noEncryption = debug_no_encryption;
         bool compact = Settings.KeybdSoundCompact;
-        string backupDirectory = Settings.Backup ? Path.Combine(Main.mod.Path, "backup") : null;
+        string backupDirectory = Settings.Backup && Main.Loader != null
+            ? Path.Combine(Main.Loader.Path, "backup") : null;
         var audioStop = snapshot.KeybdSoundStop;
         if (audioStop != null && audioStop.SaveQueued) return true;
         var operation = new ReplaySaveOperation(snapshot, saveDirectory, safeName,

@@ -3281,10 +3281,10 @@ namespace UiPreview
             if (!body.Contains("else if (checkedOnce)", StringComparison.Ordinal)) return false;
             if (body.Contains("else if (newest != null)", StringComparison.Ordinal)) return false;
 
-            // ③ 未检查在最后。
+            // ③ 未检查只对 UMM 显示其启动检查提示。其它加载器仍保留主页入口。
             int unknownIdx = body.IndexOf("about.update.unknown", StringComparison.Ordinal);
             int latestIdx = body.IndexOf("about.update.latest", StringComparison.Ordinal);
-            if (unknownIdx < latestIdx) return false;
+            if (unknownIdx < latestIdx || !body.Contains("LoaderName == \"UMM\"", StringComparison.Ordinal)) return false;
             return true;
         }
 
@@ -3329,8 +3329,8 @@ namespace UiPreview
         }
 
         /// <summary>
-        /// 当前版本必须取 <c>Main.mod.Version</c>（System.Version），
-        /// 不许取 <c>Main.mod.Info.Version</c>（string）。
+        /// 当前版本必须由共享 loader host 提供为 <c>Version</c>，
+        /// 不得从 loader-specific string metadata 直接推导。
         ///
         /// 这两者名字像、类型不同：拿 Info.Version 去跟 Version 比必然编译不过，
         /// 但若有人为了让它编译通过而改成 `new Version(Info.Version)`，
@@ -3341,7 +3341,7 @@ namespace UiPreview
         {
             string body = MethodBody(code, "CurrentVersionOrNull");
             if (body == null) return false;
-            if (!body.Contains("Main.mod.Version", StringComparison.Ordinal)) return false;
+            if (!body.Contains("Main.Loader?.UpdateStatus?.Current", StringComparison.Ordinal)) return false;
             if (body.Contains("Info.Version", StringComparison.Ordinal)) return false;
             return true;
         }

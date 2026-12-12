@@ -280,7 +280,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         }
         catch (Exception e)
         {
-            try { Main.mod?.Logger?.Log("[SpectreReplay] ResolveRequestedStartFloor 读取选区失败，按 Play() 的 else 分支取 0: " + e.Message); } catch { }
+            try { Main.Log("[SpectreReplay] ResolveRequestedStartFloor 读取选区失败，按 Play() 的 else 分支取 0: " + e.Message); } catch { }
         }
 
         return 0;
@@ -1254,9 +1254,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
     /// 不读 Unity 的任何状态（相机、时间、音频都已不再需要）。这是把它搬走的
     /// 前提，也是唯一的依据——不是「看起来可以」。
     ///
-    /// **为什么用裸 Thread 而不是 Task.Run**：主项目的目标框架是 netstandard2.1，
-    /// 而游戏跑在 Mono 上；Thread 是这里唯一确定可用的原语，且我们不需要 Task
-    /// 的延续调度。线程是后台线程，游戏退出时不会拖住进程。
+    /// **为什么用裸 Thread 而不是 Task.Run**：收尾阶段需要明确创建后台工作线程，
+    /// 不需要 Task 的延续调度。线程是后台线程，游戏退出时不会拖住进程。
     /// </summary>
     private void StartFinalizeOnWorker()
     {
@@ -1317,7 +1316,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             string target = VideoRender.Current.Output;
             RenderRecovery.Save(tempDir, rawVideoPath, wavPath, target, muxAudioOffsetSec,
                 master: options.Master, gainDb: options.GainDb);
-            RenderRecovery.Refresh(Path.Combine(Main.mod.Path, "RenderTemp"));
+            RenderRecovery.Refresh(Path.Combine(Main.Loader.Path, "RenderTemp"));
             string dir = Path.GetDirectoryName(target) ?? "";
             string stem = Path.GetFileNameWithoutExtension(target);
             string videoCopy = Path.Combine(dir, stem + "_videoonly" + Path.GetExtension(rawVideoPath));
@@ -1819,7 +1818,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 删掉的会是**新作业正在写**的那份目录——旧实现注释说「留一个目录远好过
         // 毁掉成片」，可下一轮开工的第一件事正是把它删掉重建。唯一目录让两边的
         // 生命周期彻底解耦：清理只删自己那份，迟到多久都伤不到别人。
-        string tempRoot = Path.Combine(Main.mod.Path, "RenderTemp");
+        string tempRoot = Path.Combine(Main.Loader.Path, "RenderTemp");
         tempDir = Path.Combine(tempRoot, "job_" + DateTime.Now.ToString(
             "yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
         try

@@ -138,8 +138,8 @@ namespace SpectreReplay
 {
     internal static class Main
     {
-        internal sealed class Mod { internal string Path; }
-        internal static readonly Mod mod = new Mod();
+        internal sealed class LoaderStub { internal string Path; }
+        internal static readonly LoaderStub Loader = new LoaderStub();
     }
 }
 namespace UnityEngine
@@ -190,7 +190,7 @@ namespace SpectreReplay.Pages
             Directory.CreateDirectory(root);
             try
             {
-                Main.mod.Path = root;
+                Main.Loader.Path = root;
                 Settings.RenderWidth = 1920; Settings.RenderHeight = 1080; Settings.RenderFps = 60;
                 Settings.RenderOverlayExcludeTypes = new List<string> { "saved.Overlay" };
                 JObject saved = RenderPresets.Capture();

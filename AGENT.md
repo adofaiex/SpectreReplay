@@ -4,11 +4,11 @@
 > 读完这份就该能改代码、能判断自己有没有真的改对。深挖时看结尾的文档索引。
 > 约定：本文里的路径统一用 `/`，在 PowerShell 里两种分隔符等价。
 
-**English tl;dr.** ADOFAI replay / record / render mod for UnityModManager (`netstandard2.1`, game `r150`, Unity `6000.3.25f1`). Build: `dotnet build SpectreReplay.slnx -c Release`. Gate: `tools/verify.ps1` — never trust a green you did not run, and 0 assertions means no verdict. Every new assertion needs a mutant that turns it red (`tools/mutate.ps1 -Which MUT-X`; exit code `2` means the mutant never applied). Localization is generated: edit `tools/i18n/source.json`, run `tools/i18n/gen-locdata.ps1`, never hand-edit `Ui/LocData.cs`. New copy goes only into source.json (see §6.6). Replay files are encrypted and versioned: add, do not change; old files must keep loading.
+**English tl;dr.** ADOFAI replay / record / render mod for UnityModManager and MelonLoader (`net481`, game `r150`, Unity `6000.3.25f1`). Shared core has no loader API reference; adapters live in separate assemblies. Build: `dotnet build SpectreReplay.slnx -c Release`. Gate: `tools/verify.ps1` — never trust a green you did not run, and 0 assertions means no verdict. Every new assertion needs a mutant that turns it red (`tools/mutate.ps1 -Which MUT-X`; exit code `2` means the mutant never applied). Localization is generated: edit `tools/i18n/source.json`, run `tools/i18n/gen-locdata.ps1`, never hand-edit `Ui/LocData.cs`. New copy goes only into source.json (see §6.6). Replay files are encrypted and versioned: add, do not change; old files must keep loading.
 
 ## 0. 一句话和三条铁律
 
-**这是什么。** 《A Dance of Fire and Ice》(ADOFAI) 的 UnityModManager 模组 `com.spectre.replay`：正常游玩时自动录制本局按键与判定，之后在游戏内回放，或逐帧渲染成视频。回放与出片都由**游戏自己**执行，所以画面和当初那一局一致，而不是「差不多」。
+**这是什么。** 《A Dance of Fire and Ice》(ADOFAI) 的 UnityModManager / MelonLoader 模组 `com.spectre.replay`：正常游玩时自动录制本局按键与判定，之后在游戏内回放，或逐帧渲染成视频。回放与出片都由**游戏自己**执行，所以画面和当初那一局一致，而不是「差不多」。
 
 **三条铁律（违反任意一条，改动就是错的）：**
 
@@ -20,24 +20,28 @@
 
 | 项 | 值 | 原因 |
 |---|---|---|
-| 目标框架 | `netstandard2.1`，`LangVersion preview`，`Deterministic` | 运行时是 Unity 的 Mono；语言特性可以用新的，API 不行 |
-| 游戏基线 | ADOFAI `3.4.0`（build r150），Unity `6000.3.25f1`，UMM `0.33` | `info.json` 的 `GameVersion` |
+| 目标框架 | 核心与适配器均为 `net481`，`LangVersion preview`，`Deterministic` | UMM 与 MelonLoader 共用共享核心；游戏以 Mono 运行 |
+| 游戏基线 | ADOFAI `3.4.0`（build r150），Unity `6000.3.25f1`，UMM `0.33` / MelonLoader | `info.json` 的 `GameVersion` |
 | 构建工具 | .NET SDK 10（`SpectreReplay.slnx` 只有新版 SDK 能开） | 仓库用 slnx |
 | 游戏依赖 | `D:/Projects/adofai-libs`（放在**仓库的上一层**，`..\..\adofai-libs`） | csproj 的 `HintPath` 全是相对路径；可用 `ADOFAI_LIBS` 覆盖。**git 历史按官方更新存旧版反编译**：查 3.4.0 之前的游戏代码用 `git show <hash>:source/...` 逐提交看枚举时代（`feeed7081` = r148，`releaseNumber=148`） |
+| loader API | `UnityModManager.dll` 与 `MelonLoader.dll` | 只允许在 `SpectreReplay.Loader.*` adapters 引用；共享核心通过 `Loader/IModLoaderHost.cs` 对接 |
 | 上游参照 | `D:/Projects/Spectre` | 闸门会核对它没被污染。**只作参照，不做内容比对**（2026-10-30 起）：两库已大幅分叉 |
-| 引用 | **全部 `Private=false`** | 输出目录只允许 `SpectreReplay.dll(+pdb)`；多一个 dll 会污染游戏 |
-| 产物 | `SpectreReplay.dll` + `info.json` | UMM 用 `info.json` 的 `EntryMethod` 找入口 |
+| 引用 | 游戏与加载器引用 **`Private=false`** | 这些 DLL 由游戏/loader 提供，不随模组分发 |
+| 产物 | `SpectreReplay.dll` + 一个 loader adapter | UMM 额外需要 `info.json`，MelonLoader 读取 adapter 的程序集属性 |
 | 危险任务（禁止执行） | 硬件编码矩阵实机探测：NVENC/QSV/AMF × H.264/H.265 × 8/10bit 真机编码，以及硬件 HDR10 实机 | 2026-11-18 用户裁定：会烧毁电脑显示屏，属危险任务。`tools/ffmpeg-probe.ps1` 的硬件矩阵段已删除，**不要重写、不要在任何人机器上跑**；2C 只保留离线形状断言 |
 
-**运行形态**：不是独立程序，是热补丁进游戏进程的库。`Main.Load` 只做最轻的事（配置/文案/界面回调），重活全在 `OnToggle`（`Main.cs:14`、`:61-150`）。
+**运行形态**：不是独立程序，是热补丁进游戏进程的库。`Main.Initialize(IModLoaderHost)` 只做配置/文案/回调注册，重活全在 `Main.OnToggle`。UMM 与 MelonLoader 适配器映射各自生命周期，`ModernSettingsWindow` 与功能层不得引用 loader API。一次安装只启用一个入口，共享核心会拒绝重复初始化。
 
 ## 2. 目录地图
 
 ```
 SpectreReplay/
-  Main.cs                 入口：Load 注册、OnToggle 装配/拆卸（顺序见 §8.6）
-  info.json               模组元数据：Id / EntryMethod / GameVersion / Version
-  SpectreReplay.csproj    netstandard2.1 + 全部 Private=false 引用
+  Main.cs                 共享入口：Initialize/OnToggle 装配与拆卸（顺序见 §8.6）
+  Loader/IModLoaderHost.cs loader-neutral host contract
+  info.json               UMM 模组元数据：Id / EntryMethod / GameVersion / Version
+  SpectreReplay.csproj    net481 共享核心
+SpectreReplay.Loader.UMM/ UMM 入口适配器与 UMM-only API
+SpectreReplay.Loader.Melon/ MelonLoader 入口适配器与 Melon-only API
   Patch/Shared/           补丁基础设施（可被别的模组复用）
     SpectrePatch.cs       [SpectrePatch] attribute、形状枚举、优先级、版本窗口
     SpectrePatchHub.cs    声明式补丁宿主：注册/求值/挂载/卸载/形状校验/失败汇总
@@ -202,7 +206,7 @@ private static bool Hit_Prefix(...) { ... }
 - 配置在**模组目录**的 `Configs.json`（`Main.cs:26`）；云端同名（`CloudReplay.cs:38-44`）。
 - 格式：**分区**的五个顶层对象 `Sets` / `Ints` / `Strings` / `StringLists` / `Colors`，键名 PascalCase（如 `Sets.ReplayOn`）；旧版扁平键（`Surface`/`Fps`/`Encoder`/`RecordingOn`/`OutputDir`…）由 `MigrateLegacyConfig` 先迁进这五个区。每个区**独立 try**：手写坏值只毁自己那一区，不会把整份配置重置成默认（`ConfigManager.cs:536-560`）。
 - **读配置是增量、保默认**：每次读都是「取到就用，取不到用当前值」。所以新字段在旧文件里缺键 = 走默认；**改名必须显式读旧键**，否则老用户的值静默丢失。
-- 读写失败只记日志，**不能**把整个模组加载带下去（`Main.Load` 只护自己的方法体）。
+- 读写失败只记日志，**不能**把整个模组加载带下去（`Main.Initialize` 只护自己的方法体）。
 - 落盘入口只有三个：`Settings.CommitSafe()`（立即写）、`Pages.Commit()`（拖动中延后，松手写）、`OnGui.FlushConfig()`（面板要消失/关模组/退出游戏时强制写）。**不要**在滑块的 OnGUI 回调里直接存盘。
 - `Settings` 是静态字段集合，设置页直接读写。加字段**必须向后兼容**（旧文件缺键走默认，不要清空）。
 - 默认值不是装饰：`SavePath` 留空 → 回放存模组目录；`RenderOutputDir` 留空 → `SavePath/RenderVideos`。
@@ -259,7 +263,7 @@ private static bool Hit_Prefix(...) { ... }
   不要退回往 `Pages.cs` 里堆。
 - 重复的交互要抽成 `Ui/` 下的组件（例：`ConfirmButton` 的两段式删除），但**两段式的判定
   留在调用点**——闸门按方法体形状判「第一次点击不许删文件」，抽进组件就看不见了。
-- 宿主是 UMM 面板（`Ui/OnGui.cs`）：`_visible` 由 `OnShow/OnHide` 控制；滚动位置由 UMM 维护，**不自己建 ScrollView**。
+- UMM 面板只是其中一个入口（`Ui/OnGui.cs`）：`_visible` 由 host 的 `OnShow/OnHide` callbacks 控制；滚动位置由 UMM 维护，**不自己建 ScrollView**。MelonLoader 使用独立游戏内窗口热键。
 - 五个页签固定顺序：录制/回放/视频渲染/去特效/关于；页签宽度固定，避免长短页名让整排跳动。
 - **帧状态放静态字段**并在每趟绘制开头归零（`_openRow`/`_openSeq`/`_capturing` 这类）；IMGUI 一帧可能画多趟，放局部变量会让下拉和改键错乱。
 - **原生对话框延后一拍**（`_pickOutDirPending` 模式）；在 GUI 事件里直接弹文件框会弄坏这一帧。
@@ -270,7 +274,7 @@ private static bool Hit_Prefix(...) { ... }
 - 文案一律 `Loc.T`/`Loc.F`，界面里不许有字面量（`HardTextCheck` 会红）。
 - **控件宽度不许写死**：用 `Gui.CtrlW`（`Ui/Gui.cs:102`）。写死宽度在别的分辨率/缩放上会错位。
 - **不要用 `GUI.backgroundColor` 给卡片上色**：它是乘算，会二次压暗；用专用样式（`Ui/OnGui.cs:491`）。
-- **不要用内建 `GUILayout.Toggle` / `HorizontalSlider` / `GUI.TextField` 画模组行**：它们不认 UMM 皮肤，用 `Gui.Switch` / `Gui.Slider` / `TextField`。
+- **不要用内建 `GUILayout.Toggle` / `HorizontalSlider` / `GUI.TextField` 画设置行**：它们不认 UMM 皮肤，用 `Gui.Switch` / `Gui.Slider` / `TextField`。
 - 原生目录选择必须延后一拍（`MainThread.Defer`），且**取消不能被当成「清空该设置」**——空结果 = 不改（`Ui/OnGui.cs:803`、`:811-830`）。
 
 ### 6.6 文案（i18n）管线
@@ -357,7 +361,7 @@ tools/i18n/gen-locdata.ps1 生成 SpectreReplay/Ui/LocData.cs（.py 等价副本
 
 ### 7.8 版本发布
 
-1. **版本号三处一起改**：`SpectreReplay/info.json`、`repo.json`、`SpectreReplay/AssemblyInfo.cs`（Assembly/FileVersion 四段 + InformationalVersion 三段）。`repo.json` 的 `DownloadUrl` 固定指 `releases/latest`，不嵌版本号，发布时不改。
+1. **版本号同步更新**：`SpectreReplay/info.json`、`repo.json`、共享核心与两个 adapter 的 `AssemblyInfo.cs`，以及 Melon 的 `MelonInfo` attribute。`repo.json` 的 `DownloadUrl` 固定指 `releases/latest`，不嵌版本号，发布时不改。
 2. 构建 0 警告 → `tools/verify.ps1` 全绿再动 git；纯发版不新增断言，就不需要新变异。
 3. 一行式提交信息：`版本：X.Y.Z——<本版主题摘要>`（照 35c8e60 / 64f2d80）。功能工作已单独提交时，版本提交**只含三处版本文件**（0.3.1 的 64f2d80 就是纯版本提交）；同批交付的功能改动也可以并进版本提交（0.3.0 的 35c8e60 就是打包提交）。记录、文档类改动宜单独走 `文档：` 提交。
 4. **打 tag 必须带 `-a -m`**：`git tag -a vX.Y.Z -m "X.Y.Z：<主题>"`。裸 `git tag` 会因全局 `tag.gpgSign=true` 升级为附注+SSH 签名并弹编辑器挂起（真事：2026-11-13 发 0.3.1 时挂了两次）。tag 形态 = SSH 签名附注 tag，tagger HitMargin。

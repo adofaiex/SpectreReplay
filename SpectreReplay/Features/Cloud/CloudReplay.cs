@@ -1572,7 +1572,7 @@ namespace SpectreReplay.Features.Cloud
                 if (!ConfigManager.TryLoadConfigs(localPath, out string loadError))
                     throw new InvalidOperationException(loadError ?? "load_failed");
 
-                string modPath = Main.mod != null ? Main.mod.Path : null;
+                string modPath = Main.Loader != null ? Main.Loader.Path : null;
                 Settings.check(modPath ?? "");
                 // 与去特效页关闭路径同源：仅回滚未编辑对象，编辑历史保护仍由 owner 判定。
                 if (!Settings.EffectRemoverOn)
@@ -1604,9 +1604,9 @@ namespace SpectreReplay.Features.Cloud
             if (!string.IsNullOrEmpty(path)) return path;
             try
             {
-                var entry = Main.mod;
-                if (entry != null && !string.IsNullOrEmpty(entry.Path))
-                    return Path.Combine(entry.Path, "Configs.json");
+                var loader = Main.Loader;
+                if (loader != null && !string.IsNullOrEmpty(loader.Path))
+                    return Path.Combine(loader.Path, "Configs.json");
             }
             catch (Exception) { }
             return null;

@@ -105,7 +105,7 @@ namespace SpectreReplay.Pages
 
         private static void DrawRenderTools()
         {
-            string root = Path.Combine(Main.mod.Path, "RenderTemp");
+            string root = Path.Combine(Main.Loader.Path, "RenderTemp");
             if (!_recoveryScanned) { _recoveryScanned = true; RenderRecovery.Refresh(root); }
             Gui.Section("render.queue.title", Gui.Accent, () => {
                 GUILayout.Label(Loc.F("render.queue.count", VideoRenderQueue.Count), Gui.NoteStyle);
@@ -402,18 +402,18 @@ namespace SpectreReplay.Pages
                 string name = Features.VideoRender.VideoRender.Job?.ActualEncoder ?? probe.Encoder;
                 Gui.KeyValue("render.codec.current", name, Gui.DimCol);
                 if (RenderOutputProfile == 1) return;
-                if (name.Contains("amf", StringComparison.Ordinal) && RenderRateControl == 1)
+                if (name.IndexOf("amf", StringComparison.Ordinal) >= 0 && RenderRateControl == 1)
                     Gui.KeyValue("render.rate_control", "CRF → CQP", Gui.DimCol);
                 // 回退原因必须可见：玩家选了 AV1/MOV、或选了 QSV 但落到软件，
                 // 只显示 libx264/libx265 会让人以为设置没生效。
                 if (container == VideoEncoder.OutContainer.Mov && RenderVideoCodec == 2)
                     OnGui.Note("render.codec.mov_av1_fallback");
-                if (RenderVideoCodec == 2 && RenderRateControl == 3 && name.Contains("libsvtav1", StringComparison.Ordinal))
+                if (RenderVideoCodec == 2 && RenderRateControl == 3 && name.IndexOf("libsvtav1", StringComparison.Ordinal) >= 0)
                     OnGui.Note("render.codec.svt_cbr");
-                if (RenderVideoCodec == 2 && name.Contains("libaom", StringComparison.Ordinal))
+                if (RenderVideoCodec == 2 && name.IndexOf("libaom", StringComparison.Ordinal) >= 0)
                     OnGui.Note("render.codec.aom_slow");
                 if ((RenderHardware == 2 || RenderHardware == 3)
-                    && !name.Contains(RenderHardware == 2 ? "qsv" : "amf", StringComparison.Ordinal))
+                    && name.IndexOf(RenderHardware == 2 ? "qsv" : "amf", StringComparison.Ordinal) < 0)
                 {
                     OnGui.Note(Loc.F("render.codec.hw_fallback",
                         RenderHardware == 2 ? "QSV" : "AMF"));

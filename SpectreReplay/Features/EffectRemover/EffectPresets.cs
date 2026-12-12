@@ -31,9 +31,9 @@ internal static class EffectPresets
     internal const string CloudPrefix = SteamCloud.RemoteRoot + "/EffectPresets/";
 
     internal static string PresetFolder
-        => Main.mod == null || string.IsNullOrEmpty(Main.mod.Path)
+        => Main.Loader == null || string.IsNullOrEmpty(Main.Loader.Path)
             ? ""
-            : Path.Combine(Main.mod.Path, "EffectPresets");
+            : Path.Combine(Main.Loader.Path, "EffectPresets");
 
     /// <summary>列出预设目录里的 .json 文件名（不含路径），按名称排序。</summary>
     internal static List<string> List()

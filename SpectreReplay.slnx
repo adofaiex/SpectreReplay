@@ -1,3 +1,5 @@
 <Solution>
   <Project Path="SpectreReplay/SpectreReplay.csproj" Id="c3d4e5f6-a7b8-9012-cdef-345678901234" />
+  <Project Path="SpectreReplay.Loader.UMM/SpectreReplay.Loader.UMM.csproj" Id="e8b01234-5678-49ab-cdef-0123456789ab" />
+  <Project Path="SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj" Id="f9c12345-6789-4abc-def0-123456789abc" />
 </Solution>

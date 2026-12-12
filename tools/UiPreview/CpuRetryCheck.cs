@@ -108,7 +108,7 @@ using SpectreReplay.API;
 using SpectreReplay.Features.Replay;
 using SpectreReplay.PatchShared;
 using static SpectreReplay.SpectreState;
-using ModEntry = UnityModManagerNet.UnityModManager.ModEntry;
+using SpectreReplay.Loader;
 using Directory = FixtureDirectory;
 namespace SpectreReplay.Features.VideoRender {
     internal static partial class VideoRender {
@@ -356,7 +356,9 @@ namespace SpectreReplay {
         }
     }
     public static partial class Main {
-        public static bool Toggle(bool enabled) => OnToggle(new UnityModManagerNet.UnityModManager.ModEntry(), enabled);
+        public static IModLoaderHost Loader = new LoaderStub();
+        public static bool IsEnabled;
+        public static bool Toggle(bool enabled) => OnToggle(enabled);
         public static void Quit() => OnQuitting();
     }
     internal static class MainThread { public static void Install() { } public static void Uninstall() { } }
@@ -469,11 +471,9 @@ namespace SpectreReplay.PatchShared {
     }
 }
 namespace HarmonyLib { public sealed class Harmony { public Harmony(string id) { } } }
-namespace UnityModManagerNet {
-    public static class UnityModManager {
-        public sealed class ModEntry { public EntryInfo Info = new(); public string Path = "fixture"; }
-        public sealed class EntryInfo { public string Id = "fixture"; }
-    }
+namespace SpectreReplay.Loader {
+    public interface IModLoaderHost { string Id { get; } string Path { get; } }
+    public sealed class LoaderStub : IModLoaderHost { public string Id => "fixture"; public string Path => "fixture"; }
 }
 """;
 

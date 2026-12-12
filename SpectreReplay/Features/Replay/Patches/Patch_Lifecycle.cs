@@ -595,9 +595,9 @@ internal class Patch_StartRewind
             data.AudioBufferSize = Persistence.audioBufferSize;
             data.HoldBehavior = Persistence.holdBehavior.ToString();
             data.HitMarginLimit = Persistence.hitMarginLimit.ToString();
-            data.LoadedMods = string.Join("\n", Main.GetLoadedMods().Select(m => Main.mod2string(m)));
+            data.LoadedMods = string.Join("\n", Main.GetLoadedMods());
             data.DeviceId = SystemInfo.deviceUniqueIdentifier;
-            data.ModVersion = Main.mod.Info.Version;
+            data.ModVersion = Main.Loader?.CurrentVersion?.ToString() ?? "?";
             // **录制前核对关键前缀还挂在方法上。** JALib（Jipper 全家桶公共库，
             // 自动联网更新）的 JAPatcher 给自家 mod（JipperResourcePack 的
             // Bpm.OnHit 正好压在 scrPlayer.Hit 上）挂补丁时按捕获快照重写目标

@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using UnityFileDialog;
 using UnityEngine;
-using UnityModManagerNet;
-using ModEntry = UnityModManagerNet.UnityModManager.ModEntry;
 
 namespace SpectreReplay.Ui
 {
@@ -70,7 +68,7 @@ namespace SpectreReplay.Ui
 
         // ── UMM 回调 ────────────────────────────────────────────
 
-        internal static void OnShow(ModEntry modEntry)
+        internal static void OnShow()
         {
             _visible = true;
             if (!ModernSettingsWindow.IsOpen && !ModernSettingsWindow.IsClosing)
@@ -90,7 +88,7 @@ namespace SpectreReplay.Ui
             Loc.RefreshLanguage();
         }
 
-        internal static void OnHide(ModEntry modEntry)
+        internal static void OnHide()
         {
             _visible = false;
             FlushConfig(onlyPending: true);
@@ -103,7 +101,7 @@ namespace SpectreReplay.Ui
         /// Save 不关窗口：它只要求"把当前设置落盘"。所以这里**不碰 _visible**，
         /// 只做两件事：提交文本框草稿、立刻写盘（类注释第 2 条）。
         /// </summary>
-        internal static void OnSave(ModEntry modEntry)
+        internal static void OnSave()
         {
             FlushConfig();
         }
@@ -124,10 +122,10 @@ namespace SpectreReplay.Ui
                 {
                     return;   // 完整提交已经写过盘了，不重复写
                 }
-                if (Main.mod == null || string.IsNullOrEmpty(Main.mod.Path)) return;
+                if (Main.Loader == null || string.IsNullOrEmpty(Main.Loader.Path)) return;
                 // 普通控件在编辑时已保存。只浏览后关窗不再重写相同的文件；
                 // 显式保存、配置缺失、迁移或上次保存失败仍需完整写盘。
-                if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.mod.Path, "Configs.json")))
+                if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.Loader.Path, "Configs.json")))
                     Settings.CommitSafe();
             }
             catch (Exception ex)
@@ -137,7 +135,7 @@ namespace SpectreReplay.Ui
         }
 
         /// <summary>UMM 每帧调用。mod.Active 为假时根本不画。</summary>
-        internal static void OnGUI(ModEntry modEntry)
+        internal static void OnGUI()
         {
             if (!_visible)
             {
@@ -149,10 +147,10 @@ namespace SpectreReplay.Ui
         /// <summary>
         /// UMM 会记住选中的模组，下次打开菜单时继续绘制。只有点击才进入独立窗口。
         /// </summary>
-        internal static void OnUmmOpen(ModEntry modEntry)
+        internal static void OnUmmOpen()
         {
             if (_visible && GUILayout.Button(Loc.T("ui.windowkey"), Gui.ButtonStyle))
-                MainThread.Defer(() => { if (_visible) ModernSettingsWindow.OpenFromUmm(); });
+                MainThread.Defer(() => { if (_visible) ModernSettingsWindow.OpenFromHost(); });
         }
 
         /// <summary>

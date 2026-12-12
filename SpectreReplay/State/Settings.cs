@@ -442,7 +442,8 @@ public static class Settings
     {
         try
         {
-            ConfigSavePending = !ConfigManager.SaveConfigs(System.IO.Path.Combine(Main.mod.Path, "Configs.json"));
+            if (Main.Loader == null) return;
+            ConfigSavePending = !ConfigManager.SaveConfigs(System.IO.Path.Combine(Main.Loader.Path, "Configs.json"));
         }
         catch (System.Exception ex)
         {

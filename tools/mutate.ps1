@@ -271,6 +271,10 @@ $followupExpected = @{
     'MUT-ROU3' = 'RO16'; 'MUT-ROU4' = 'RO17'; 'MUT-ROU5' = 'RO17'; 'MUT-ROU6' = 'RO17'
     'MUT-ROU7' = 'RO18'; 'MUT-ROU8' = 'RO18'; 'MUT-ROU9' = 'RO19'
     'MUT-ROU10' = 'RO20'; 'MUT-ROU11' = 'RO20'; 'MUT-ROU12' = 'RO20'; 'MUT-ROU13' = 'RO18'
+    'MUT-LDR1-UMM' = 'LDR03'; 'MUT-LDR2-MELON' = 'LDR04'; 'MUT-LDR3-INFO' = 'LDR01'
+    'MUT-LDR4-CORE' = 'LDR02'; 'MUT-LDR5-SETTINGS' = 'LDR05'; 'MUT-LDR6-DISCOVERY' = 'LDR06'
+    'MUT-LDR7-UNITY' = 'LDR04'; 'MUT-LDR8-FRAMEWORK' = 'LDR02'
+    'MUT-LDR9-RELEASE-PATHS' = 'LDR07'; 'MUT-LDR10-MIGRATION' = 'LDR08'
     'MUT-EF2' = 'R25'; 'MUT-RV19' = 'R19'; 'MUT-OF12' = 'OF12'
     'MUT-DPH1' = 'DPH01|DPH02'; 'MUT-DPH2' = 'DPH04'; 'MUT-DPH3' = 'DPH05'
     'MUT-DPH4' = 'DPH03'; 'MUT-DPH5' = 'DPH06'
@@ -327,6 +331,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-FPR' { 'presets'; break }
         '^MUT-FRO' { 'output'; break }
         '^MUT-ROU' { 'output'; break }
+        '^MUT-LDR' { 'all'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -589,7 +594,7 @@ switch ($Which) {
             $t = $ls[$i].TrimStart()
             if ($t.StartsWith('//') -or $t.StartsWith('*')) { continue }
             if ($ls[$i] -match 'Settings\.SavePath') {
-                $ls[$i] = $ls[$i] -replace 'Settings\.SavePath', 'Main.mod.Path'
+                $ls[$i] = $ls[$i] -replace 'Settings\.SavePath', 'Main.Loader.Path'
                 $n++
             }
         }
@@ -2096,26 +2101,9 @@ switch ($Which) {
         ReplaceExact 'Features\Replay\Runtime\ReplayAnalyzer.cs' '&& Enum.IsDefined(typeof(Difficulty), recorded))' ')'
     }
     'MUT-D1' {
-        # Load() 启动行：把它从 try 之前**移到 try 里面**。
-        # 这正是铁律⑤的地基：少了这行，"Load 抛异常"与"Load 根本没跑"在
-        # Player.log 上长得一模一样（历史上 24 轮偏差核对全白做的根因）。
-        # **第一版只改缩进、没挪位置**——判据看的是"在不在 try 前"，照旧全绿，
-        # 于是是一条假变异（变异形状必须对准判据，这条老教训的第 N 次）。
-        Backup 'Main.cs'
-        $ls = Lines 'Main.cs'
-        $logIdx = -1; $tryIdx = -1
-        for ($i = 0; $i -lt $ls.Count; $i++) {
-            if ($logIdx -lt 0 -and $ls[$i] -match 'UnityEngine\.Debug\.Log\("\[SpectreReplay\] Load\(\)') { $logIdx = $i }
-            if ($tryIdx -lt 0 -and $logIdx -ge 0 -and $ls[$i].Trim() -eq 'try') { $tryIdx = $i; break }
-        }
-        if ($logIdx -lt 0 -or $tryIdx -lt 0) { throw "MUT-D1：找不到启动行或 try（logIdx=$logIdx tryIdx=$tryIdx）" }
-        $out = New-Object System.Collections.Generic.List[string]
-        for ($i = 0; $i -lt $ls.Count; $i++) {
-            if ($i -eq $logIdx) { continue }
-            $out.Add($ls[$i])
-            if ($i -eq $tryIdx) { $out.Add('            ' + $ls[$logIdx].Trim()) }
-        }
-        SetLines 'Main.cs' ($out.ToArray())
+        # UMM 入口启动行必须留在共享核心初始化之前。
+        Backup 'SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'SpectreReplay.Loader.UMM/UmmEntry.cs' '            UnityEngine.Debug.Log("[SpectreReplay] UMM Load() 进入");' ''
     }
     'MUT-F1' {
         # 文案回退链：从**英文表**里注释掉一个键 = 回到"英文缺键"状态。
@@ -2247,7 +2235,7 @@ switch ($Which) {
         # 编译得过（Version 构造器接受 string），但版本串不合规时会抛，
         # 而 OnGUI 抛异常的后果是整个设置面板被 UMM 收掉。
         Backup 'Pages\Pages.cs'
-        ReplaceExact 'Pages\Pages.cs' 'return Main.mod != null ? Main.mod.Version : null;' 'return Main.mod != null && Main.mod.Info != null ? new Version(Main.mod.Info.Version) : null;'
+        ReplaceExact 'Pages\Pages.cs' 'return Main.Loader?.UpdateStatus?.Current;' 'return Main.Loader?.UpdateStatus?.Latest;'
     }
     'MUT-K7' {
         # ⑲d：把 info.json 的 Repository 清空。UMM 那边 IsNullOrEmpty 直接
@@ -5051,7 +5039,7 @@ switch ($Which) {
     }
     'MUT-UI-WINDOW-SAVE' {
         Backup 'Ui/OnGui.cs'
-        ReplaceExact 'Ui/OnGui.cs' 'if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.mod.Path, "Configs.json")))' 'if (true)'
+        ReplaceExact 'Ui/OnGui.cs' 'if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.Loader.Path, "Configs.json")))' 'if (true)'
     }
     'MUT-UI-RF-RENDER' {
         Backup 'Pages/RenderPage.cs'
@@ -6145,6 +6133,51 @@ switch ($Which) {
     'MUT-ROU13' {
         Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
         ReplaceAfter 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'internal static void Refresh(string root)' '        Result = "";' '        System.GC.KeepAlive(root);'
+    }
+    'MUT-LDR1-UMM' {
+        Backup 'SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'SpectreReplay.Loader.UMM/UmmEntry.cs' 'callbacks.Toggle(enabled)' 'true'
+    }
+    'MUT-LDR2-MELON' {
+        Backup 'SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'SpectreReplay.Loader.Melon/MelonEntry.cs' 'initialized = Main.Initialize(host);' 'initialized = false;'
+    }
+    'MUT-LDR3-INFO' {
+        Backup 'SpectreReplay/info.json'
+        ReplaceExact 'SpectreReplay/info.json' '"AssemblyName": "SpectreReplay.Loader.UMM.dll"' '"AssemblyName": "SpectreReplay.dll"'
+    }
+    'MUT-LDR4-CORE' {
+        Backup 'SpectreReplay/SpectreReplay.csproj'
+        ReplaceAfter 'SpectreReplay/SpectreReplay.csproj' '<Reference Include="0Harmony">' '    </Reference>' '    </Reference><Reference Include="UnityModManager"><HintPath>$(AdofaiLibsRoot)\UnityModManager.dll</HintPath><Private>false</Private></Reference>'
+    }
+    'MUT-LDR5-SETTINGS' {
+        Backup 'SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'SpectreReplay.Loader.UMM/UmmEntry.cs' 'public bool HasNativeSettingsWindow => true;' 'public bool HasNativeSettingsWindow => false;'
+    }
+    'MUT-LDR6-DISCOVERY' {
+        # The default MelonLoader scan skips subfolders without a manifest, so entry DLLs must remain at Mods root.
+        Backup '.github/workflows/build.yml'
+        ReplaceExact '.github/workflows/build.yml' 'Copy-Item $melon stage/MelonLoader/' 'Copy-Item $melon stage/MelonLoader/SpectreReplay-melon/'
+    }
+    'MUT-LDR7-UNITY' {
+        # MelonEntry uses UnityEngine.Time directly, so its adapter project needs the Unity CoreModule reference.
+        Backup 'SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj'
+        ReplaceExact 'SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj' 'Reference Include="UnityEngine.CoreModule"' 'Reference Include="UnityEngine.UnavailableModule"'
+    }
+    'MUT-LDR8-FRAMEWORK' {
+        # Every net481 project needs the reference-assembly package when the developer pack is not installed.
+        Backup 'SpectreReplay/SpectreReplay.csproj'
+        ReplaceExact 'SpectreReplay/SpectreReplay.csproj' '<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies"' '<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.Broken"'
+    }
+    'MUT-LDR9-RELEASE-PATHS' {
+        # The download artifact strips the repository-root prefix before this release job packages its files.
+        Backup '.github/workflows/build.yml'
+        ReplaceExact '.github/workflows/build.yml' "build/SpectreReplay/bin/Release/SpectreReplay.dll" "build/SpectreReplay/SpectreReplay/bin/Release/SpectreReplay.dll"
+    }
+    'MUT-LDR10-MIGRATION' {
+        # Legacy files must never replace data already present in the shared target directory.
+        Backup 'SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'SpectreReplay.Loader.Melon/MelonEntry.cs' 'File.Move(fullSource, destination)' 'File.Copy(fullSource, destination, true)'
     }
     'MUT-RPS1' {
         # F32: new replay writes must refuse an occupied destination instead of replacing it.

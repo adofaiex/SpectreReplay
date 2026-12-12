@@ -39,7 +39,7 @@ internal static partial class Pages
 
     private static void DrawRenderPresets()
     {
-        string path = Path.Combine(Main.mod.Path, "RenderPresets.json");
+        string path = Path.Combine(Main.Loader.Path, "RenderPresets.json");
         if (_renderPresets == null || _renderPresetsPath != path)
         {
             _renderPresetsPath = path;

@@ -212,10 +212,10 @@ namespace SpectreReplay.Pages
             _pendingCommit = false;
             try
             {
-                if (Main.mod != null && !string.IsNullOrEmpty(Main.mod.Path))
+                if (Main.Loader != null && !string.IsNullOrEmpty(Main.Loader.Path))
                 {
                     Settings.CommitSafe();
-                    Settings.check(Main.mod.Path);
+                    Settings.check(Main.Loader.Path);
                 }
                 SpectrePatchHub.Refresh();
             }
@@ -254,9 +254,9 @@ namespace SpectreReplay.Pages
             try
             {
                 string dir = SavePath;
-                if (string.IsNullOrEmpty(dir) && Main.mod != null)
+                if (string.IsNullOrEmpty(dir) && Main.Loader != null)
                 {
-                    dir = Main.mod.Path;
+                    dir = Main.Loader.Path;
                 }
                 if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                 {

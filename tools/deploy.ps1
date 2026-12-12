@@ -5,7 +5,11 @@
 # 显式参数 → SRM_MODS_ROOT → Mods → UMMMods，判据是「该目录下真有模组」。
 # 2026-11-23 实测：加载器扫描的是 `<game>\Mods`（见 tools\_gameroot.ps1 开头），
 # UMMMods 不被加载，只作为解析回退。
+# UMM 的 DLL 与数据放在该根目录的 SpectreReplay 子目录；MelonLoader DLL 放在扫描根目录，
+# 其配置、回放、预设和 ffmpeg 放在同一根目录下的 SpectreReplay 数据目录。
 param(
+    [ValidateSet('UMM', 'MelonLoader')]
+    [string]$Loader = 'UMM',
     [ValidateSet('Release', 'Debug')]
     [string]$Config = 'Release',
     # 手动指定模组父目录（不给就走 Mods → UMMMods 自动解析）
@@ -15,29 +19,71 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $projDir = Join-Path $projectRoot 'SpectreReplay'
+$loaderProjectDir = Join-Path $projectRoot $(if ($Loader -eq 'UMM') { 'SpectreReplay.Loader.UMM' } else { 'SpectreReplay.Loader.Melon' })
 $binDir = Join-Path $projDir "bin\$Config"
+$loaderBinDir = Join-Path $loaderProjectDir "bin\$Config"
 
 . (Join-Path $PSScriptRoot '_gameroot.ps1')
 $gameRoot = Get-SrmGameRoot
-$resolved = Get-SrmModsRoot -ModsRoot $ModsRoot
+if ($Loader -eq 'MelonLoader') {
+    $modsRootSource = 'Mods'
+    if (-not [string]::IsNullOrWhiteSpace($ModsRoot)) {
+        $modsRoot = $ModsRoot
+        $modsRootSource = '显式参数'
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:SRM_MODS_ROOT)) {
+        $modsRoot = $env:SRM_MODS_ROOT
+        $modsRootSource = 'SRM_MODS_ROOT'
+    } else {
+        $modsRoot = Join-Path $gameRoot 'Mods'
+    }
+    $resolved = [pscustomobject]@{
+        Root = [System.IO.Path]::GetFullPath($modsRoot)
+        IsValid = (Test-Path -LiteralPath (Join-Path $gameRoot 'MelonLoader') -PathType Container)
+        Source = $modsRootSource
+    }
+} else {
+    $resolved = Get-SrmModsRoot -ModsRoot $ModsRoot
+}
 $modDir = Join-Path $resolved.Root 'SpectreReplay'
+$assemblyDir = if ($Loader -eq 'UMM') { $modDir } else { $resolved.Root }
+$otherAdapterPaths = if ($Loader -eq 'UMM') {
+    @(
+        (Join-Path $resolved.Root 'SpectreReplay.Loader.Melon.dll'),
+        (Join-Path $resolved.Root 'SpectreReplay-melon\SpectreReplay.Loader.Melon.dll'),
+        (Join-Path $gameRoot 'Mods\SpectreReplay.Loader.Melon.dll'),
+        (Join-Path $gameRoot 'Mods\SpectreReplay-melon\SpectreReplay.Loader.Melon.dll')
+    )
+} else {
+    @(
+        (Join-Path $resolved.Root 'SpectreReplay\SpectreReplay.Loader.UMM.dll'),
+        (Join-Path $gameRoot 'Mods\SpectreReplay\SpectreReplay.Loader.UMM.dll'),
+        (Join-Path $gameRoot 'UMMMods\SpectreReplay\SpectreReplay.Loader.UMM.dll')
+    )
+}
+$otherAdapters = @($otherAdapterPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object -Unique)
+if ($otherAdapters.Count -gt 0) {
+    Write-Warning ("Other loader adapter(s) are still installed: {0}. Disable or remove those entry DLLs before starting the game; this script leaves them untouched." -f ($otherAdapters -join ', '))
+}
 
 # 部署完要能说清「写到哪、加载器认不认这个目录」。
 # 上一轮的症状正是"部署成功但游戏跑旧代码"，沉默比报错更难查。
 if (-not $resolved.IsValid) {
-    Write-Warning ("目标目录 {0} 里没有任何模组，UMM 可能根本不扫描它。" -f $resolved.Root)
+    Write-Warning ("目标目录 {0} 里没有已识别的模组，{1} 可能不扫描它。" -f $resolved.Root, $Loader)
     Write-Warning '（若你的加载器用的是别的目录，用 -ModsRoot 指定）'
-    Format-SrmModsDiagnosis -ModsRoot $ModsRoot | ForEach-Object { Write-Warning $_ }
+    if ($Loader -eq 'UMM') { Format-SrmModsDiagnosis -ModsRoot $ModsRoot | ForEach-Object { Write-Warning $_ } }
 }
 
 $dll = Join-Path $binDir 'SpectreReplay.dll'
 if (-not (Test-Path $dll)) { throw "build output missing: $dll" }
+$loaderDllName = if ($Loader -eq 'UMM') { 'SpectreReplay.Loader.UMM.dll' } else { 'SpectreReplay.Loader.Melon.dll' }
+$loaderDll = Join-Path $loaderBinDir $loaderDllName
+if (-not (Test-Path -LiteralPath $loaderDll)) { throw "loader build output missing: $loaderDll" }
 
 # 游戏在跑时覆盖 dll 会失败（文件被锁），先探一下再动手
 $running = Get-Process -Name 'A Dance of Fire and Ice' -ErrorAction SilentlyContinue
 if ($running) { throw 'game is running, close it before deploying' }
 
-New-Item -ItemType Directory -Path $modDir -Force | Out-Null
+New-Item -ItemType Directory -Path $modDir, $assemblyDir -Force | Out-Null
 
 # 顺手清掉模组目录里的 <name>.dll.<pid>.cache*。
 #
@@ -57,17 +103,20 @@ New-Item -ItemType Directory -Path $modDir -Force | Out-Null
 # 不会改变任何加载行为。**别再把它当成"修了没效果"的解释**：那个现象的真因
 # 通常更朴素（dll 没覆盖成功 / 游戏没重启 / 部署到了加载器不扫描的目录，
 # 判定方法见 tools\_gameroot.ps1 开头。
-Get-ChildItem -Path $modDir -Filter "$([System.IO.Path]::GetFileName($dll)).*.cache*" -ErrorAction SilentlyContinue |
+Get-ChildItem -Path $assemblyDir -Filter "$([System.IO.Path]::GetFileName($dll)).*.cache*" -ErrorAction SilentlyContinue |
     ForEach-Object {
         Remove-Item $_.FullName -Force
         Write-Output "removed redundant cache copy: $($_.Name)"
     }
 
-Copy-Item $dll (Join-Path $modDir 'SpectreReplay.dll') -Force
+Copy-Item $dll (Join-Path $assemblyDir 'SpectreReplay.dll') -Force
 if (Test-Path (Join-Path $binDir 'SpectreReplay.pdb')) {
-    Copy-Item (Join-Path $binDir 'SpectreReplay.pdb') (Join-Path $modDir 'SpectreReplay.pdb') -Force
+    Copy-Item (Join-Path $binDir 'SpectreReplay.pdb') (Join-Path $assemblyDir 'SpectreReplay.pdb') -Force
 }
-Copy-Item (Join-Path $projDir 'info.json') (Join-Path $modDir 'info.json') -Force
+Copy-Item $loaderDll (Join-Path $assemblyDir $loaderDllName) -Force
+if ($Loader -eq 'UMM') {
+    Copy-Item (Join-Path $projDir 'info.json') (Join-Path $assemblyDir 'info.json') -Force
+}
 
 # ffmpeg 是外部程序，没有它视频渲染会在启动编码器时直接失败。
 # 放置（有来源才复制，覆盖模组目录里的旧文件）：优先工程 tools/ 下的那份；没有就从 Spectre 模组
@@ -101,8 +150,19 @@ foreach ($d in 'Replays', 'Videos') {
     New-Item -ItemType Directory -Path (Join-Path $modDir $d) -Force | Out-Null
 }
 
-Write-Output "deployed: $modDir"
-Get-ChildItem $modDir | ForEach-Object {
-    if ($_.PSIsContainer) { Write-Output ("  {0}/" -f $_.Name) }
-    else { Write-Output ("  {0}  ({1} bytes)" -f $_.Name, $_.Length) }
+Write-Output "deployed ($Loader) assemblies: $assemblyDir"
+Write-Output "data directory: $modDir"
+foreach ($name in @('SpectreReplay.dll', $loaderDllName, 'SpectreReplay.pdb', 'info.json')) {
+    $path = Join-Path $assemblyDir $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $file = Get-Item -LiteralPath $path
+        Write-Output ("  {0}  ({1} bytes)" -f $file.Name, $file.Length)
+    }
+}
+if ($modDir -ne $assemblyDir) {
+    Write-Output 'data contents:'
+    Get-ChildItem $modDir | ForEach-Object {
+        if ($_.PSIsContainer) { Write-Output ("  {0}/" -f $_.Name) }
+        else { Write-Output ("  {0}  ({1} bytes)" -f $_.Name, $_.Length) }
+    }
 }

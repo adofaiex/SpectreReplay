@@ -148,7 +148,7 @@ namespace SpectreReplay.Pages
             {
                 Gui.KeyValue("about.update.status", Loc.T("about.update.latest"), Gui.OkCol);
             }
-            else
+            else if (Main.Loader?.LoaderName == "UMM")
             {
                 Gui.KeyValue("about.update.status", Loc.T("about.update.unknown"), Gui.DimCol);
             }
@@ -163,34 +163,7 @@ namespace SpectreReplay.Pages
 
         private static bool LastUpdateCheckSeen()
         {
-            try
-            {
-                var umm = typeof(UnityModManagerNet.UnityModManager);
-                var prop = umm.GetProperty("Params",
-                    System.Reflection.BindingFlags.Static
-                    | System.Reflection.BindingFlags.Public
-                    | System.Reflection.BindingFlags.NonPublic);
-                object ps = prop != null ? prop.GetValue(null, null) : null;
-                if (ps == null) return false;
-                var fld = ps.GetType().GetField("LastUpdateCheck",
-                    System.Reflection.BindingFlags.Instance
-                    | System.Reflection.BindingFlags.Public
-                    | System.Reflection.BindingFlags.NonPublic);
-                if (fld == null) return false;
-                object v = fld.GetValue(ps);
-                if (v is DateTime dt)
-                {
-                    // 默认值 DateTime.MinValue（从没查过）；任何真实时间都远大于它。
-                    return dt.Year > 2000;
-                }
-                return false;
-            }
-            catch (Exception ex)
-            {
-                // 反射失败不能把整个设置页带走（OnGUI 抛异常 = 面板被 UMM 收掉）。
-                Debug.LogWarning("[SpectreReplay] 读取上次更新检查时间失败：" + ex.Message);
-                return false;
-            }
+            return Main.Loader?.UpdateStatus?.CheckPerformed ?? false;
         }
 
         /// <summary>info.json 里填的 HomePage。取不到就返回空串（调用方据此决定不画按钮）。</summary>
@@ -198,8 +171,7 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                return Main.mod != null && Main.mod.Info != null
-                    ? Main.mod.Info.HomePage ?? "" : "";
+                return Main.Loader?.HomePage ?? "";
             }
             catch
             {
@@ -215,7 +187,7 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                return Main.mod != null ? Main.mod.NewestVersion : null;
+                return Main.Loader?.UpdateStatus?.Latest;
             }
             catch
             {
@@ -230,7 +202,7 @@ namespace SpectreReplay.Pages
                 // **ModEntry.Version 是 System.Version，ModInfo.Version 是 string。**
                 // 拿错会编译不过——而这条路径只在"比较版本"时才走到，
                 // 用 Info.Version 就得自己 Parse，多一层失败可能。
-                return Main.mod != null ? Main.mod.Version : null;
+                return Main.Loader?.UpdateStatus?.Current;
             }
             catch
             {
@@ -258,8 +230,7 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                return Main.mod != null && Main.mod.Info != null
-                    ? Main.mod.Info.Version.ToString() : "?";
+                return Main.Loader?.CurrentVersion?.ToString() ?? "?";
             }
             catch
             {
@@ -272,9 +243,9 @@ namespace SpectreReplay.Pages
             try
             {
                 string dir = SavePath;
-                if (string.IsNullOrEmpty(dir) && Main.mod != null)
+                if (string.IsNullOrEmpty(dir) && Main.Loader != null)
                 {
-                    dir = Main.mod.Path;
+                    dir = Main.Loader.Path;
                 }
                 return string.IsNullOrEmpty(dir) ? "?" : dir;
             }

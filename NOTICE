@@ -78,6 +78,10 @@ with this project.
                       Mod loader used to load, configure and toggle this mod.
                       Not distributed with SpectreReplay.
 
+  MelonLoader         https://github.com/LavaGang/MelonLoader
+                      Alternative mod loader adapter supported by SpectreReplay.
+                      Not distributed with SpectreReplay.
+
   Unity Engine        https://unity.com/
                       Runtime the mod runs inside. Not distributed.
 

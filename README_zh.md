@@ -4,7 +4,7 @@
 
 《A Dance of Fire and Ice》的关卡录制、回放与视频渲染模组——**正常游玩即自动记录，回放与出片都在游戏里完成**。
 
-SpectreReplay 是一个 UnityModManager 模组（模组 Id `com.spectre.replay`）。你在正常游玩时，它会自动把这一局的按键与判定录下来；之后能在游戏里把这份录制原样放回去，也能把它渲染成带音轨的视频文件。回放和渲染都不是"另算一遍"：两者都跑在游戏本体上，你看到的画面就是游戏自己产出的画面。
+SpectreReplay 支持 UnityModManager 和 MelonLoader（模组 Id `com.spectre.replay`）。你在正常游玩时，它会自动把这一局的按键与判定录下来；之后能在游戏里把这份录制原样放回去，也能把它渲染成带音轨的视频文件。回放和渲染都不是"另算一遍"：两者都跑在游戏本体上，你看到的画面就是游戏自己产出的画面。
 
 > **关于「要不要重跑一遍」**：录制**不需要**——开着模组正常玩，文件自己就有了。但**回放和渲染需要**：回放要重开那一关才会播放，渲染会在关卡里把回放重跑一遍逐帧抓取。这是它有意的设计（见下方「视频渲染」），不是缺陷。
 
@@ -165,8 +165,8 @@ Unity 的 `AudioRenderer` 从采集环形缓冲里消费的样本数，**就等�
 
 ## 技术栈
 
-- **C# / .NET Standard 2.1** —— 模组程序集的目标框架，即游戏 Mono 运行时能加载的那一档。
-- **Unity 6000.3.25f1**、游戏 **3.3.1**（正式版）与 **3.4.0**（alpha，构建 **r150**）、**UnityModManager 0.33**。
+- **C# / .NET Framework 4.8.1** —— 共享核心与加载器适配程序集的目标框架，与游戏 Mono 和 MelonLoader 环境兼容。
+- **Unity 6000.3.25f1**、游戏 **3.3.1**（正式版）与 **3.4.0**（alpha，构建 **r150**）、**UnityModManager 0.33** 与 **MelonLoader**。
 - **Harmony** 做运行时方法补丁，含 Transpiler。
 - **IMGUI 全自绘**独立设置窗口：圆角九宫格底图、窗口软投影、自绘滑条、开关与输入框——没有一个是原生控件。
 - **ffmpeg** 作为外部编码器随模组分发：CPU 编码走 libx264/libx265/libsvtav1/libaom-av1，探到硬件编码器（NVENC/QSV/AMF）时回退可用。
@@ -176,27 +176,29 @@ Unity 的 `AudioRenderer` 从采集环形缓冲里消费的样本数，**就等�
 
 需要：.NET SDK **10.0 及以上**（解决方案文件 `SpectreReplay.slnx` 与 `net10.0-windows` 测试套件都要求 SDK 10），以及已安装游戏的托管程序集。
 
-1. 把游戏的托管程序集（`Assembly-CSharp.dll`、`UnityEngine.*.dll`、`0Harmony.dll`、`UnityModManager.dll`、`Newtonsoft.Json.dll` 等）放进本仓库旁边的 `adofai-libs` 目录——项目文件就在那里找它们。它们以 `Private=false` 引用，绝不会被拷进构建输出。
+1. 把游戏和加载器的托管程序集（`Assembly-CSharp.dll`、`UnityEngine.*.dll`、`0Harmony.dll`、`UnityModManager.dll`、`MelonLoader.dll`、`Newtonsoft.Json.dll` 等）放进本仓库旁边的 `adofai-libs` 目录——项目文件就在那里找它们。加载器和游戏程序集以 `Private=false` 引用，不会被拷进发布包。
 2. 构建：
 
    ```sh
-   dotnet build SpectreReplay/SpectreReplay.csproj -c Release
+   dotnet build SpectreReplay.slnx -c Release
    ```
 
-3. 安装：在游戏目录下建 `Mods\SpectreReplay\`，把这几样拷进去
+3. 选择一种加载器，把对应文件放入各自的模组目录
 
-   - `SpectreReplay.dll`（来自 `SpectreReplay/bin/Release/`）
-   - `info.json`（来自项目目录——模组加载器靠它发现模组，缺了它 DLL 根本不会被加载）
-   - `ffmpeg.exe`（可选，但视频渲染必须；查找顺序为模组目录 → 游戏根目录 → `PATH`）
+   - **UnityModManager** 使用 `SpectreReplay.dll`、`SpectreReplay.Loader.UMM.dll` 和 `info.json`，分别来自对应项目的 `bin/Release/`。放入 `Mods\SpectreReplay\`（或 UMM 选择的模组目录）；UMM 通过 `info.json` 找到入口。
+   - **MelonLoader** 将 MelonLoader 安装包直接解压到游戏的 `Mods\` 根目录。两个 DLL 必须位于 `Mods\` 根目录，才能兼容 MelonLoader 默认的子目录扫描规则；它通过程序集元数据发现入口，不读取 `info.json`。
+   - 视频渲染需要 `ffmpeg.exe`，查找顺序为模组目录 → 游戏根目录 → `PATH`。
 
-4. 启动游戏，在 UnityModManager 里启用本模组，用热键呼出设置面板。
+4. UnityModManager 用户在其模组列表启用本模组。MelonLoader 用户会在第一个场景加载后自动启用。默认按 **F8** 打开设置，也可在「录制」页改键；MelonLoader 用户还可在 `SpectreReplay` 偏好设置类别中启用或禁用模组。
 
-如果在游戏关闭时更新了 DLL，记得顺手删掉加载器留下的 `SpectreReplay.dll.*.cache*`——它下次启动会优先用那份缓存，否则跑的仍是上一个构建。
+UMM 使用默认目录时，两种加载器都会把配置和回放数据保存在 `Mods/SpectreReplay`，切换加载器会沿用同一份数据；若 UMM 指定了其他目录，则数据保存在该自定义目录。同一安装只使用一种加载器入口。从旧版 MelonLoader 安装升级时，先删除 `Mods/SpectreReplay-melon/` 中的旧 `SpectreReplay.dll` 与 `SpectreReplay.Loader.Melon.dll`，保留其中的数据文件，再安装新版。首次启动会把旧目录中目标目录尚不存在的文件移动到 `Mods/SpectreReplay`；遇到同名文件时保留旧文件，不覆盖新目录数据。旧目录本身不会删除。
+
+`tools/deploy.ps1 -Loader UMM` 部署 UMM 入口，`tools/deploy.ps1 -Loader MelonLoader` 部署 MelonLoader 入口。两者共用 `Mods/SpectreReplay` 数据目录；MelonLoader 入口 DLL 会直接部署到 `Mods/` 根目录，以符合默认的子目录发现行为。
 
 ## 许可证
 
 SpectreReplay 是自由软件，以 **GNU General Public License 第 3 版**发布。全文见 [LICENSE](LICENSE)。
 
-本模组是衍生作品：回放引擎与视频渲染流水线移植自 GPL-3.0 的 **Spectre** 项目。这一来源、衍生部分，以及涉及的第三方组件（ffmpeg、x264、Harmony、UnityModManager、Newtonsoft.Json）都记录在 [NOTICE](NOTICE) 中。那里的署名是许可证的硬性条件，不是客套——再分发时要保留。
+本模组是衍生作品：回放引擎与视频渲染流水线移植自 GPL-3.0 的 **Spectre** 项目。这一来源、衍生部分，以及涉及的第三方组件（ffmpeg、x264、Harmony、UnityModManager、MelonLoader、Newtonsoft.Json）都记录在 [NOTICE](NOTICE) 中。那里的署名是许可证的硬性条件，不是客套——再分发时要保留。
 
 《A Dance of Fire and Ice》及其素材归各自权利人所有。SpectreReplay 是非官方粉丝模组，与开发/发行方无隶属关系，也未获其背书。

@@ -2,57 +2,125 @@ using System;
 using System.IO;
 using HarmonyLib;
 using UnityEngine;
-using UnityModManagerNet;
+using SpectreReplay.Loader;
 using SpectreReplay.PatchShared;
 using SpectreReplay.Features.Replay;
-using ModEntry = UnityModManagerNet.UnityModManager.ModEntry;
 
 namespace SpectreReplay
 {
     /// <summary>
     /// 入口：装配录制/回放/视频渲染三大功能族的补丁与界面回调。
-    /// Load 只做最轻的事（配置/文案/界面回调），重活全在 OnToggle。
+    /// Initialize 只做最轻的事（配置/文案/界面回调），重活全在 Toggle。
     /// </summary>
     public static class Main
     {
-        public static ModEntry mod;
+        private const string ActiveLoaderKey = "SpectreReplay.ActiveLoader";
+        private static readonly object LoaderLock = new object();
+        private static bool initialized;
 
-        public static void Load(ModEntry modEntry)
+        public static IModLoaderHost Loader { get; private set; }
+        public static bool IsEnabled { get; private set; }
+
+        public static bool Initialize(IModLoaderHost loader)
         {
-            UnityEngine.Debug.Log("[SpectreReplay] Load() 进入");
+            if (loader == null) throw new ArgumentNullException(nameof(loader));
+            lock (LoaderLock)
+            {
+                if (initialized)
+                {
+                    if (ReferenceEquals(Loader, loader)) return true;
+                    loader.LogWarning("[SpectreReplay] 已由 " + Loader.LoaderName + " 初始化，忽略重复的 " + loader.LoaderName + " 入口。");
+                    return false;
+                }
+
+                string activeLoader = AppDomain.CurrentDomain.GetData(ActiveLoaderKey) as string;
+                if (!string.IsNullOrEmpty(activeLoader))
+                {
+                    loader.LogWarning("[SpectreReplay] 当前进程已由 " + activeLoader + " 加载，忽略重复入口。");
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(loader.Path) || !System.IO.Directory.Exists(loader.Path))
+                    throw new InvalidOperationException("Mod loader returned an invalid mod directory: " + loader.Path);
+
+                Loader = loader;
+                initialized = true;
+                AppDomain.CurrentDomain.SetData(ActiveLoaderKey, loader.LoaderName);
+            }
+
+            UnityEngine.Debug.Log("[SpectreReplay] Initialize() via " + loader.LoaderName);
             try
             {
-                mod = modEntry;
                 // 必须早于载入/归一化：Settings.check 可能先把默认配置写出来。
-                Features.Cloud.CloudReplay.CaptureStartupConfigState(Path.Combine(modEntry.Path, "Configs.json"));
+                Features.Cloud.CloudReplay.CaptureStartupConfigState(Path.Combine(loader.Path, "Configs.json"));
                 try
                 {
-                    ConfigManager.LoadConfigs(Path.Combine(modEntry.Path, "Configs.json"));
-                    Settings.check(modEntry.Path);
+                    ConfigManager.LoadConfigs(Path.Combine(loader.Path, "Configs.json"));
+                    Settings.check(loader.Path);
                 }
                 finally { Features.Cloud.CloudReplay.CompleteStartupConfigInitialization(); }
                 WavLoader.reset();
                 Ui.Timeline.TimelineOverlay.Ensure();
 
-                // UMM 的设置入口改成打开独立窗口，不再显示旧面板。
-                modEntry.OnGUI = Ui.OnGui.OnUmmOpen;
-                modEntry.OnShowGUI = Ui.OnGui.OnShow;
-                modEntry.OnHideGUI = Ui.OnGui.OnHide;
-                modEntry.OnSaveGUI = Ui.OnGui.OnSave;
+                loader.BindCallbacks(new ModLoaderCallbacks
+                {
+                    Toggle = OnToggle,
+                    SettingsGUI = Ui.OnGui.OnUmmOpen,
+                    SettingsShown = Ui.OnGui.OnShow,
+                    SettingsHidden = Ui.OnGui.OnHide,
+                    SettingsSaved = Ui.OnGui.OnSave
+                });
                 // 退出时补上拖动滑条期间被推迟的落盘（见 Pages.Commit）。
                 // 少了这一步，拖完滑条直接退游戏会丢掉这次改动。
                 Application.wantsToQuit -= ReplaySaveShutdown.WantsToQuit;
                 Application.wantsToQuit += ReplaySaveShutdown.WantsToQuit;
                 Application.quitting -= OnQuitting;
                 Application.quitting += OnQuitting;
-                modEntry.OnToggle = OnToggle;
+                return true;
             }
             catch (Exception ex)
             {
                 UnityEngine.Debug.LogError("[SpectreReplay] 加载失败：" + ex);
-                try { modEntry?.Logger?.Log("[SpectreReplay] 加载失败：" + ex); } catch { }
+                try { loader.LogError("[SpectreReplay] 加载失败：" + ex); } catch { }
+                Application.wantsToQuit -= ReplaySaveShutdown.WantsToQuit;
+                Application.quitting -= OnQuitting;
+                lock (LoaderLock)
+                {
+                    Loader = null;
+                    initialized = false;
+                    AppDomain.CurrentDomain.SetData(ActiveLoaderKey, null);
+                }
                 throw;
             }
+        }
+
+        public static bool SetEnabled(bool enabled)
+        {
+            if (!initialized) return false;
+            return OnToggle(enabled);
+        }
+
+        public static bool Shutdown()
+        {
+            if (!initialized) return true;
+            if (IsEnabled && !OnToggle(false)) return false;
+
+            Application.wantsToQuit -= ReplaySaveShutdown.WantsToQuit;
+            Application.quitting -= OnQuitting;
+            lock (LoaderLock)
+            {
+                Loader = null;
+                initialized = false;
+                IsEnabled = false;
+                AppDomain.CurrentDomain.SetData(ActiveLoaderKey, null);
+            }
+            return true;
+        }
+
+        public static void Log(string message)
+        {
+            try { Loader?.Log(message); } catch { }
+            UnityEngine.Debug.Log(message);
         }
 
         /// <summary>进程退出前的最后一道落盘。只做能做的：写配置文件。</summary>
@@ -135,17 +203,21 @@ namespace SpectreReplay
             return true;
         }
 
-        private static bool OnToggle(ModEntry modEntry, bool isToggled)
+        private static bool OnToggle(bool isToggled)
         {
             if (!isToggled)
             {
-                return Teardown();
+                bool stopped = Teardown();
+                if (stopped) IsEnabled = false;
+                return stopped;
             }
 
             try
             {
-                Harmony harmony = new Harmony(modEntry.Info.Id);
-                Settings.check(modEntry.Path);
+                IModLoaderHost loader = Loader;
+                if (loader == null) return false;
+                Harmony harmony = new Harmony(loader.Id);
+                Settings.check(loader.Path);
                 PatchManager.Initialize(harmony);
                 MainThread.Install();
                 // 命令行诊断：--spectre-hdr-probe（2B-0 颜色先导实验）。正常启动不创建对象。
@@ -230,8 +302,9 @@ namespace SpectreReplay
                 // 只在装配成功时挂上热键监听；禁用会销毁窗口，下次启用必须重建。
                 Features.VideoRender.VideoRender.Installed = true;
                 Features.VideoRender.RenderControl.Install();
-                Features.VideoRender.RenderRecovery.Refresh(Path.Combine(modEntry.Path, "RenderTemp"));
+                Features.VideoRender.RenderRecovery.Refresh(Path.Combine(loader.Path, "RenderTemp"));
                 Ui.ModernSettingsWindow.Ensure();
+                IsEnabled = true;
                 return true;
             }
             catch (Exception ex)
@@ -240,37 +313,25 @@ namespace SpectreReplay
                 // 装配失败不是 UMM 拒绝禁用，不能让收尾的拒绝路径重新放行渲染。
                 Features.VideoRender.VideoRender.Installed = false;
                 // 启用失败可能发生在补丁/线程/UI 已部分安装之后。必须主动收尾，
-                // 否则 UMM 若不再发 OnToggle(false)，游戏里会残留半套补丁。
+                // Loader adapters may not retry a rejected disable callback.
                 try { Teardown(); }
                 catch (Exception cleanup) { UnityEngine.Debug.LogWarning("[SpectreReplay] 装配失败后的收尾异常：" + cleanup.Message); }
+                IsEnabled = false;
                 return false;
             }
         }
 
-        public static System.Collections.Generic.List<ModEntry> GetLoadedMods()
+        public static string[] GetLoadedMods()
         {
             try
             {
-                return UnityModManager.modEntries;
+                return Loader?.LoadedMods ?? Array.Empty<string>();
             }
-            catch (Exception arg)
+            catch (Exception ex)
             {
-                UnityEngine.Debug.LogError("[" + SpectrePatchHub.LogTag + "] 获取模组列表失败: " + arg);
+                UnityEngine.Debug.LogError("[" + SpectrePatchHub.LogTag + "] 获取模组列表失败: " + ex);
             }
-            return new System.Collections.Generic.List<ModEntry>();
-        }
-
-        public static string mod2string(ModEntry mod)
-        {
-            try
-            {
-                return "[" + mod.Info.Id + "] " + mod.Info.DisplayName + " v" + mod.Info.Version
-                    + " by " + mod.Info.Author + " : " + (mod.Active ? "Enabled" : "Disabled");
-            }
-            catch (Exception)
-            {
-                return "[?] " + (mod != null ? mod.Info?.Id ?? "?" : "?");
-            }
+            return Array.Empty<string>();
         }
     }
 }

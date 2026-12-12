@@ -232,7 +232,7 @@ internal sealed class VideoEncoder : IDisposable
         }
         try
         {
-            string modDir = Main.mod.Path;
+            string modDir = Main.Loader.Path;
             string gameRoot = Path.GetFullPath(Path.Combine(modDir, "..", ".."));
             string[] candidates =
             {

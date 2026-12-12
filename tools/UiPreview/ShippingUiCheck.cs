@@ -186,7 +186,7 @@ internal static class ShippingUiCheck
                 .Replace("__FINISH__", Method("Ui/ModernSettingsWindow.cs", "FinishClose").ToString(), StringComparison.Ordinal)
                 .Replace("__DRAW_GUARDS__", string.Join("\n", drawGuards), StringComparison.Ordinal));
         }, new[] {
-            "UI-RF-RENDER 启动接受当帧隐藏并收窗，重试结束后恢复 UMM，拒绝或异常保持设置窗",
+            "UI-RF-RENDER 启动接受当帧隐藏并收窗，重试结束后恢复原生设置宿主，拒绝或异常保持设置窗",
             "UI-RF-REOPEN 整屏渲染期间热键不能重开，结束后恢复窗口入口",
             "UI-RF-TYPING 文本输入时字母键不关窗，功能键仍可关窗"
         });
@@ -739,12 +739,12 @@ static class Mathf {
     private const string RenderCloseFixture = """
 using System;
 using Features.VideoRender;
-using static UnityModManagerNet.UnityModManager;
+using SpectreReplay.Loader;
 public class Fixture
 {
     static Fixture _instance = new();
     static bool _open = true, _closing;
-    bool _closeForRender, _returnToUmm = true, _escapeHeld, _awaitingCapture, _presented, _followDetailRow;
+    bool _closeForRender, _returnToHost = true, _escapeHeld, _awaitingCapture, _presented, _followDetailRow;
     float _show = 1f, _pageT;
     double _lastFadeTime;
     float _scale;
@@ -786,7 +786,7 @@ public class Fixture
         bool hidden = !_instance.DrawsWindow() && _open;
         _instance.Update();
         _instance.Update();
-        bool closed = !_instance.DrawsWindow() && !_open && !_closing && OnGui.Saves == 1 && !UI.Instance.Opened;
+        bool closed = !_instance.DrawsWindow() && !_open && !_closing && OnGui.Saves == 1 && !Main.Loader.NativeSettingsWindowOpen;
         Features.VideoRender.VideoRender.CapturesWholeScreen = true;
         Input.PressWindowKey = true;
         _instance.Update();
@@ -796,10 +796,10 @@ public class Fixture
         Features.VideoRender.VideoRender.Active = false;
         Features.VideoRender.VideoRender.CpuRetryPending = true;
         _instance.Update();
-        bool waiting = !UI.Instance.Opened;
+        bool waiting = !Main.Loader.NativeSettingsWindowOpen;
         Features.VideoRender.VideoRender.CpuRetryPending = false;
         _instance.Update();
-        bool restored = UI.Instance.Opened;
+        bool restored = Main.Loader.NativeSettingsWindowOpen;
         Input.PressWindowKey = true;
         _instance.Update();
         bool reopened = blocked && _open;
@@ -826,18 +826,23 @@ namespace Features.VideoRender
         }
     }
 }
-namespace UnityModManagerNet
+namespace SpectreReplay.Loader
 {
-    public static class UnityModManager
+    public interface IModLoaderHost
     {
-        public sealed class UI
-        {
-            public static UI Instance = new();
-            public bool Opened;
-            public void ToggleWindow(bool open) => Opened = open;
-        }
+        bool HasNativeSettingsWindow { get; }
+        bool NativeSettingsWindowOpen { get; }
+        void SetNativeSettingsWindowOpen(bool open);
     }
 }
+sealed class LoaderStub : IModLoaderHost
+{
+    public bool Opened = true;
+    public bool HasNativeSettingsWindow => true;
+    public bool NativeSettingsWindowOpen => Opened;
+    public void SetNativeSettingsWindowOpen(bool open) { Opened = open; }
+}
+static class Main { public static LoaderStub Loader = new(); }
 enum KeyCode { Escape, Window, A = 97, Insert = 277, F1 = 282, F8 = 289, F15 = 296 }
 static class TextField { public static bool IsEditing; }
 enum EventType { Layout, Repaint, MouseDown, MouseDrag, MouseUp }
@@ -1016,7 +1021,7 @@ public class Fixture
         string dir=Directory.CreateTempSubdirectory("window-save-").FullName;
         try
         {
-            Main.mod.Path = dir;
+            Main.Loader.Path = dir;
             string path=Path.Combine(dir,"Configs.json");
             FlushConfig(onlyPending: true);
             if (!File.Exists(path) || ConfigManager.Attempts != 1) return false;
@@ -1047,8 +1052,8 @@ namespace UnityEngine
             => Math.Abs(target-current)<=step ? target : current+Math.Sign(target-current)*step;
     }
 }
-class Mod { public string Path; }
-static class Main { public static Mod mod = new(); }
+class LoaderStub { public string Path; }
+static class Main { public static LoaderStub Loader = new(); }
 static class ConfigManager
 {
     public static bool Fail;
@@ -1184,16 +1189,16 @@ public static class Fixture
         Settings.RenderOn = true; RowInput("out"); Settings.RenderOn = false;
         MainThread.RunPending(); dim &= FileBrowser.Calls == picks;
         _visible = true; GUILayout.Click = false;
-        OnUmmOpen(null); MainThread.RunPending();
+        OnUmmOpen(); MainThread.RunPending();
         bool launcher = ModernSettingsWindow.Opens == 0;
-        GUILayout.Click = true; OnUmmOpen(null); GUILayout.Click = false;
+        GUILayout.Click = true; OnUmmOpen(); GUILayout.Click = false;
         MainThread.RunPending(); launcher &= ModernSettingsWindow.Opens == 1;
-        OnUmmOpen(null); OnUmmOpen(null); MainThread.RunPending();
+        OnUmmOpen(); OnUmmOpen(); MainThread.RunPending();
         Settings.RenderOutputDir = "saved";
-        OnShow(new ModEntry());
+        OnShow();
         _outDir.Text = "draft"; _outDir.Editing = true;
         ModernSettingsWindow.IsClosing = true;
-        OnShow(new ModEntry());
+        OnShow();
         FinishClose();
         bool preservesDraft = Settings.RenderOutputDir == "draft";
         return new[] { live, restore, navigation, sliders, dim, launcher && ModernSettingsWindow.Opens == 1, preservesDraft, trackWins };

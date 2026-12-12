@@ -4,7 +4,7 @@
 
 Replay recording, replay playback and video rendering for *A Dance of Fire and Ice* — it records automatically as you play, and both playback and rendering happen inside the game.
 
-SpectreReplay is a UnityModManager mod (mod id `com.spectre.replay`). While you play normally it records that run's keypresses and judgements; afterwards the recording can be played back inside the game exactly as it happened, or rendered to a video file with the audio track included. Nothing is re-simulated behind your back: playback and rendering both run on the game itself, so what you see is what the game produced.
+SpectreReplay supports UnityModManager and MelonLoader (mod id `com.spectre.replay`). While you play normally it records that run's keypresses and judgements; afterwards the recording can be played back inside the game exactly as it happened, or rendered to a video file with the audio track included. Nothing is re-simulated behind your back: playback and rendering both run on the game itself, so what you see is what the game produced.
 
 > **On "do I have to play the level again?"** Recording it: **no** — keep the mod on and play normally, and the file is already there. Playback and rendering: **yes** — a replay starts when you restart its level, and a render walks the replay through the level again frame by frame to capture it. That is deliberate (see *Video render* below), not a limitation.
 
@@ -165,8 +165,8 @@ On the compile side this has been checked against three separate `Assembly-CShar
 
 ## Tech stack
 
-- **C# / .NET Standard 2.1** for the mod assembly — the target the game's Mono runtime loads.
-- **Unity 6000.3.25f1**, game **3.3.1** (release branch) and **3.4.0** (alpha, build **r150**), **UnityModManager 0.33**.
+- **C# / .NET Framework 4.8.1** for the shared core and loader adapters, matching the game's Mono and MelonLoader runtime.
+- **Unity 6000.3.25f1**, game **3.3.1** (release branch) and **3.4.0** (alpha, build **r150**), **UnityModManager 0.33** and **MelonLoader**.
 - **Harmony** for runtime method patching, including transpilers.
 - **Self-drawn IMGUI** for the standalone settings window: rounded nine-slice background textures, a soft window drop shadow, custom sliders, toggles and text fields — no stock controls.
 - **ffmpeg** as an external encoder, distributed with the mod: libx264/libx265/libsvtav1/libaom-av1 for CPU encoding, with hardware (NVENC/QSV/AMF) fallback when available.
@@ -177,22 +177,25 @@ On the compile side this has been checked against three separate `Assembly-CShar
 Requirements: the .NET SDK **10.0 or newer** (the solution file `SpectreReplay.slnx` and the
 `net10.0-windows` test harness both require SDK 10), and the managed assemblies of the installed game.
 
-1. Place the game's managed assemblies (`Assembly-CSharp.dll`, `UnityEngine.*.dll`, `0Harmony.dll`, `UnityModManager.dll`, `Newtonsoft.Json.dll`, …) in a folder named `adofai-libs` next to this repository — that is where the project file expects them. They are referenced with `Private=false`, so they are never copied into the build output.
+1. Place the game's managed assemblies (`Assembly-CSharp.dll`, `UnityEngine.*.dll`, `0Harmony.dll`, `UnityModManager.dll`, `MelonLoader.dll`, `Newtonsoft.Json.dll`, …) in a folder named `adofai-libs` next to this repository — that is where the project files expect them. Loader/game assemblies are referenced with `Private=false` and are not copied into the packages.
 2. Build:
 
    ```sh
-   dotnet build SpectreReplay/SpectreReplay.csproj -c Release
+   dotnet build SpectreReplay.slnx -c Release
    ```
 
-3. Install: create `Mods\SpectreReplay\` in the game directory and copy in
+3. Choose one loader package and place its files in the matching mod directory.
 
-   - `SpectreReplay.dll` (from `SpectreReplay/bin/Release/`)
-   - `info.json` (from the project directory — the mod loader discovers the mod through it, and without it the DLL is simply never loaded)
-   - `ffmpeg.exe` (optional but required for video rendering; it is looked up in the mod folder, then the game root, then `PATH`)
+   - For **UnityModManager**, copy `SpectreReplay.dll`, `SpectreReplay.Loader.UMM.dll`, and `info.json` from the matching `bin/Release` folders.
+     The UMM folder is `Mods\SpectreReplay\` (or the folder selected in UMM).
+   - For **MelonLoader**, extract the MelonLoader archive directly into the game's `Mods\` folder. Its two DLLs belong at the `Mods\` root so the default MelonLoader folder scan can find the entry. It discovers the adapter through assembly metadata and does not use `info.json`.
+   - Add `ffmpeg.exe` for video rendering. It is looked up in the mod folder, then the game root, then `PATH`.
 
-4. Start the game and enable the mod in UnityModManager, then open the settings panel with its hotkey.
+4. With UnityModManager, enable the mod in its mod list. With MelonLoader, the mod enables after the first scene loads. Press **F8** by default to open settings, or rebind it on the Record page. MelonLoader users can enable or disable the mod from its `SpectreReplay` preferences category.
 
-If you update the DLL while the game is closed, also delete any `SpectreReplay.dll.*.cache*` files the mod loader left behind — it prefers that cache on the next start and will otherwise keep running the previous build.
+With the default UMM install folder, both loaders store settings and replay data in `Mods/SpectreReplay`, so switching loaders keeps using the same data. If UMM is configured to use another folder, it stores data there. Install only one loader adapter at a time. When upgrading from the earlier MelonLoader archive layout, remove the old `SpectreReplay.dll` and `SpectreReplay.Loader.Melon.dll` from `Mods/SpectreReplay-melon/`, keep its data files, then install the new archive. On first launch, data files are moved into `Mods/SpectreReplay` when no file with that name exists there. Files that collide with existing data remain in the old folder. The old folder itself is kept.
+
+`tools/deploy.ps1 -Loader UMM` deploys the UMM adapter. Use `-Loader MelonLoader` for the MelonLoader adapter. Both store data in `Mods/SpectreReplay`. MelonLoader's entry DLLs are deployed directly to `Mods/` to work with its default subfolder discovery behavior.
 
 ## License
 

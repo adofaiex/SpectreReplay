@@ -44,7 +44,7 @@ namespace SpectreReplay.Ui
         private bool _awaitingCapture;
         private bool _presented;
         private double _lastFadeTime;
-        private bool _returnToUmm;
+        private bool _returnToHost;
         private bool _closeForRender;
         private bool _escapeHeld;
         private RenderTexture _glass;
@@ -107,10 +107,11 @@ namespace SpectreReplay.Ui
             if (_instance != null && (_open || _closing)) _instance._closeForRender = true;
         }
 
-        internal static void OpenFromUmm()
+        internal static void OpenFromHost()
         {
-            var manager = UnityModManagerNet.UnityModManager.UI.Instance;
-            if (_instance == null || manager == null || !manager.Opened) return;
+            var host = Main.Loader;
+            if (_instance == null || host == null || !host.HasNativeSettingsWindow
+                || !host.NativeSettingsWindowOpen) return;
             _instance.SetOpen(true);
         }
 
@@ -162,11 +163,11 @@ namespace SpectreReplay.Ui
             if (open)
             {
                 if (_open || VideoRender.CapturesWholeScreen) return;
-                var manager = UnityModManagerNet.UnityModManager.UI.Instance;
-                if (manager != null && manager.Opened)
+                var host = Main.Loader;
+                if (host != null && host.HasNativeSettingsWindow && host.NativeSettingsWindowOpen)
                 {
-                    manager.ToggleWindow(false);
-                    _returnToUmm = true;
+                    host.SetNativeSettingsWindowOpen(false);
+                    _returnToHost = true;
                 }
                 _open = true;
                 _escapeHeld = false;
@@ -340,13 +341,14 @@ namespace SpectreReplay.Ui
             if (Input.GetKeyUp(KeyCode.Escape) || !Application.isFocused) _escapeHeld = false;
             if (!_open && !_closing)
             {
-                // UMM 在 Esc 松开时关菜单。等这次释放事件过去再恢复宿主。
-                if (_returnToUmm && !VideoRender.Active && !VideoRender.CpuRetryPending
+                // The host may close its settings window on Escape. Wait for that key-up before restoring it.
+                if (_returnToHost && !VideoRender.Active && !VideoRender.CpuRetryPending
                     && !Input.GetKey(KeyCode.Escape) && !Input.GetKeyUp(KeyCode.Escape))
                 {
-                    _returnToUmm = false;
-                    var manager = UnityModManagerNet.UnityModManager.UI.Instance;
-                    if (manager != null && !manager.Opened) manager.ToggleWindow(true);
+                    _returnToHost = false;
+                    var host = Main.Loader;
+                    if (host != null && host.HasNativeSettingsWindow && !host.NativeSettingsWindowOpen)
+                        host.SetNativeSettingsWindowOpen(true);
                 }
                 return;
             }
