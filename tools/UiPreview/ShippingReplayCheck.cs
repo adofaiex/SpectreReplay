@@ -535,8 +535,10 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
         string callers = SaveCaller("Features/Replay/Patches/Patch_Misc.cs", "Patch_ConductorUpdate")
             + SaveCaller("Features/Replay/Patches/Patch_Recording.cs", "Patch_OnLandOnPortal")
             + SaveCaller("Features/Replay/Patches/Patch_Recording.cs", "Patch_Fail2Action");
-        string quitHook = string.Join("\n", Type("Main.cs", "Main").Members.OfType<MethodDeclarationSyntax>()
-            .Single(m => m.Identifier.ValueText == "Load").DescendantNodes().OfType<ExpressionStatementSyntax>()
+        var initialize = Type("Main.cs", "Main").Members.OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "Initialize");
+        var startup = initialize.Body.Statements.OfType<TryStatementSyntax>().Single().Block;
+        string quitHook = string.Join("\n", startup.Statements.OfType<ExpressionStatementSyntax>()
             .Where(s => s.Expression is AssignmentExpressionSyntax a && a.Left.ToString() == "Application.wantsToQuit"));
         string code=SaveCode.Replace("__CHECKS__",Checks).Replace("__CALLERS__",callers)
             .Replace("__STATE__",stateMembers).Replace("__MANAGER__",managerMembers)
@@ -736,7 +738,11 @@ public static string[] Run(){
 }
 namespace SpectreReplay{
 static class Settings{public static string SavePath;public static bool KeybdSoundCompact,Backup,DontSaveWhenAuto,DontSaveWhenMiss,CompleteSave,LateSave;public static bool AutoSave=true,FailSave=true;public static int KeybdSoundVolume=10,MicrophoneOffset;}
-static class Main{public static Mod mod=new();internal static void InstallQuitHook(){__QUIT_HOOK__}}class Mod{public string Path=System.IO.Path.GetTempPath();}
+static class Main {
+    public static LoaderStub Loader = new();
+    internal static void InstallQuitHook() { __QUIT_HOOK__ }
+}
+class LoaderStub { public string Path = System.IO.Path.GetTempPath(); }
 static class MainThread{public static bool Installed=true;public static bool IsMainThread=>Thread.CurrentThread.ManagedThreadId==Fixture.MainId;public static void Run(Action a){if(Installed)a();}}
 static class LocalizationManager{public static string GetLocalizedText(string s)=>s;}
 static class SpectrePatchHub{public static void EnsureApplied(string s,params Type[] t){}public static void ForceRebuild(Type t){}}

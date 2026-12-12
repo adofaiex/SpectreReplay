@@ -33,8 +33,8 @@ internal static class ShippingCloudCheck
                     || v.Identifier.ValueText == "_restoreGeneration" || v.Identifier.ValueText == "_startupRestoreEnabled"))
                 .Select(f => f.ToString()));
             var main = ReadType("Main.cs", "Main");
-            var load = main.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Load");
-            var startup = load.Body.Statements.OfType<TryStatementSyntax>().First().Block.Statements
+            var initialize = main.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Initialize");
+            var startup = initialize.Body.Statements.OfType<TryStatementSyntax>().First().Block.Statements
                 .TakeWhile(s => !s.ToString().StartsWith("WavLoader.", StringComparison.Ordinal));
             var presets = ReadType("Features/EffectRemover/EffectPresets.cs", "EffectPresets");
             string presetMethods = string.Join("\n", presets.Members.Where(m => m is PropertyDeclarationSyntax
@@ -102,8 +102,8 @@ __ATOMIC__
 __HELPER__
 static class Main {
     internal sealed class Entry { internal string Path = "mod"; }
-    internal static Entry mod = new Entry();
-    internal static void LoadInitial(Entry modEntry) { __STARTUP__ }
+    internal static Entry Loader = new Entry();
+    internal static void LoadInitial(Entry loader) { Loader = loader; __STARTUP__ }
 }
 static class Settings {
     internal static bool CloudSyncOn = true, CloudRestoreOnLoad = true, ReplayOn, GetDataFromAsyncInput;

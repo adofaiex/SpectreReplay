@@ -237,7 +237,7 @@ public class RenderRepairFixture_StagingRetention
             var enable = CSharpSyntaxTree.ParseText(main).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
                 .Single(method => method.Identifier.ValueText == "OnToggle");
             Check(enable.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call => call.ToString()
-                == "Features.VideoRender.RenderRecovery.Refresh(Path.Combine(modEntry.Path, \"RenderTemp\"))"),
+                == "Features.VideoRender.RenderRecovery.Refresh(Path.Combine(loader.Path, \"RenderTemp\"))"),
                 "RO17 mod enable schedules the recovery scan");
 
             string malformed = Path.Combine(root, "malformed");

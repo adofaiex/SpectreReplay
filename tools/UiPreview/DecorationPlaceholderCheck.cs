@@ -89,8 +89,8 @@ namespace SpectreReplay
         public static void check(string path) { }
     }
     internal static class ToggleRegistration { internal static void Register() { {{register}} } }
-    public sealed class Mod { public string Path = "fixture"; }
-    public static class Main { public static Mod mod = new(); }
+    public sealed class LoaderStub { public string Path = "fixture"; }
+    public static class Main { public static LoaderStub Loader = new(); }
     public static class ConfigManager
     {
         private sealed class SetsData { {{property}} }

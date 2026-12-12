@@ -2102,8 +2102,8 @@ switch ($Which) {
     }
     'MUT-D1' {
         # UMM 入口启动行必须留在共享核心初始化之前。
-        Backup 'SpectreReplay.Loader.UMM/UmmEntry.cs'
-        ReplaceExact 'SpectreReplay.Loader.UMM/UmmEntry.cs' '            UnityEngine.Debug.Log("[SpectreReplay] UMM Load() 进入");' ''
+        Backup 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs' '            UnityEngine.Debug.Log("[SpectreReplay] UMM Load() 进入");' ''
     }
     'MUT-F1' {
         # 文案回退链：从**英文表**里注释掉一个键 = 回到"英文缺键"状态。
@@ -2196,32 +2196,9 @@ switch ($Which) {
         ReplaceExact 'Pages\Pages.cs' 'else if (checkedOnce)' 'else if (newest != null)'
     }
     'MUT-K4b' {
-        # ⑲a2：把读 Params.LastUpdateCheck 的实现掏空，只留方法名与 try/catch
-        # 的外壳（让人误以为接线还在）。掏空后「查过没有」无从判断，
-        # 「已最新」这一态永远不可能亮——判据 ⑲a2 必须因此变红。
-        Backup 'Pages\Pages.cs'
-        $ls = Lines 'Pages\Pages.cs'
-        $start = -1
-        for ($i = 0; $i -lt $ls.Count; $i++) {
-            if ($ls[$i].Contains('private static bool LastUpdateCheckSeen()')) { $start = $i; break }
-        }
-        if ($start -lt 0) { throw 'MUT-K4b: cannot find LastUpdateCheckSeen' }
-        # 方法体收尾：从签名后第一个顶格（4 空格缩进）的 } 往下找
-        $end = -1
-        for ($j = $start + 1; $j -lt $ls.Count -and $j -lt $start + 80; $j++) {
-            if ($ls[$j] -eq '        }') { $end = $j; break }
-        }
-        if ($end -lt 0) { throw 'MUT-K4b: cannot find end of method body' }
-        $out4 = New-Object System.Collections.Generic.List[string]
-        for ($i = 0; $i -lt $ls.Count; $i++) {
-            if ($i -eq $start + 1) {
-                $out4.Add('            return false;')
-                $i = $end - 1
-                continue
-            }
-            $out4.Add($ls[$i])
-        }
-        SetLines 'Pages\Pages.cs' ($out4.ToArray())
+        # ⑲a2：取不到 UMM 参数后，「已最新」永远不显示。
+        Backup 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs' 'GetProperty("Params",' 'GetProperty("MissingParams",'
     }
     'MUT-K5' {
         # ⑲b：版本比较方向写反。`newest > current` 才是"有新版"，
@@ -6104,7 +6081,7 @@ switch ($Which) {
     }
     'MUT-ROU6' {
         Backup 'Main.cs'
-        ReplaceExact 'Main.cs' '                Features.VideoRender.RenderRecovery.Refresh(Path.Combine(modEntry.Path, "RenderTemp"));' ''
+        ReplaceExact 'Main.cs' '                Features.VideoRender.RenderRecovery.Refresh(Path.Combine(loader.Path, "RenderTemp"));' ''
     }
     'MUT-ROU7' {
         Backup 'Features/VideoRender/Pipeline/RenderOutputCommit.cs'
@@ -6135,49 +6112,49 @@ switch ($Which) {
         ReplaceAfter 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'internal static void Refresh(string root)' '        Result = "";' '        System.GC.KeepAlive(root);'
     }
     'MUT-LDR1-UMM' {
-        Backup 'SpectreReplay.Loader.UMM/UmmEntry.cs'
-        ReplaceExact 'SpectreReplay.Loader.UMM/UmmEntry.cs' 'callbacks.Toggle(enabled)' 'true'
+        Backup 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs' 'callbacks.Toggle(enabled)' 'true'
     }
     'MUT-LDR2-MELON' {
-        Backup 'SpectreReplay.Loader.Melon/MelonEntry.cs'
-        ReplaceExact 'SpectreReplay.Loader.Melon/MelonEntry.cs' 'initialized = Main.Initialize(host);' 'initialized = false;'
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'initialized = Main.Initialize(host);' 'initialized = false;'
     }
     'MUT-LDR3-INFO' {
-        Backup 'SpectreReplay/info.json'
-        ReplaceExact 'SpectreReplay/info.json' '"AssemblyName": "SpectreReplay.Loader.UMM.dll"' '"AssemblyName": "SpectreReplay.dll"'
+        Backup 'info.json'
+        ReplaceExact 'info.json' '"AssemblyName": "SpectreReplay.Loader.UMM.dll"' '"AssemblyName": "SpectreReplay.dll"'
     }
     'MUT-LDR4-CORE' {
-        Backup 'SpectreReplay/SpectreReplay.csproj'
-        ReplaceAfter 'SpectreReplay/SpectreReplay.csproj' '<Reference Include="0Harmony">' '    </Reference>' '    </Reference><Reference Include="UnityModManager"><HintPath>$(AdofaiLibsRoot)\UnityModManager.dll</HintPath><Private>false</Private></Reference>'
+        Backup 'SpectreReplay.csproj'
+        ReplaceAfter 'SpectreReplay.csproj' '<Reference Include="0Harmony">' '    </Reference>' '    </Reference><Reference Include="UnityModManager"><HintPath>$(AdofaiLibsRoot)\UnityModManager.dll</HintPath><Private>false</Private></Reference>'
     }
     'MUT-LDR5-SETTINGS' {
-        Backup 'SpectreReplay.Loader.UMM/UmmEntry.cs'
-        ReplaceExact 'SpectreReplay.Loader.UMM/UmmEntry.cs' 'public bool HasNativeSettingsWindow => true;' 'public bool HasNativeSettingsWindow => false;'
+        Backup 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.UMM/UmmEntry.cs' 'public bool HasNativeSettingsWindow => true;' 'public bool HasNativeSettingsWindow => false;'
     }
     'MUT-LDR6-DISCOVERY' {
         # The default MelonLoader scan skips subfolders without a manifest, so entry DLLs must remain at Mods root.
-        Backup '.github/workflows/build.yml'
-        ReplaceExact '.github/workflows/build.yml' 'Copy-Item $melon stage/MelonLoader/' 'Copy-Item $melon stage/MelonLoader/SpectreReplay-melon/'
+        Backup 'repo:.github/workflows/build.yml'
+        ReplaceExact 'repo:.github/workflows/build.yml' 'Copy-Item $melon stage/MelonLoader/' 'Copy-Item $melon stage/MelonLoader/SpectreReplay-melon/'
     }
     'MUT-LDR7-UNITY' {
         # MelonEntry uses UnityEngine.Time directly, so its adapter project needs the Unity CoreModule reference.
-        Backup 'SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj'
-        ReplaceExact 'SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj' 'Reference Include="UnityEngine.CoreModule"' 'Reference Include="UnityEngine.UnavailableModule"'
+        Backup 'repo:SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj' 'Reference Include="UnityEngine.CoreModule"' 'Reference Include="UnityEngine.UnavailableModule"'
     }
     'MUT-LDR8-FRAMEWORK' {
         # The core must compile against the game's netstandard2.1 contract, not the host framework facade.
-        Backup 'SpectreReplay/SpectreReplay.csproj'
-        ReplaceExact 'SpectreReplay/SpectreReplay.csproj' 'Reference Include="netstandard"' 'Reference Include="netstandard.Broken"'
+        Backup 'SpectreReplay.csproj'
+        ReplaceExact 'SpectreReplay.csproj' 'Reference Include="netstandard"' 'Reference Include="netstandard.Broken"'
     }
     'MUT-LDR9-RELEASE-PATHS' {
         # The download artifact strips the repository-root prefix before this release job packages its files.
-        Backup '.github/workflows/build.yml'
-        ReplaceExact '.github/workflows/build.yml' "build/SpectreReplay/bin/Release/SpectreReplay.dll" "build/SpectreReplay/SpectreReplay/bin/Release/SpectreReplay.dll"
+        Backup 'repo:.github/workflows/build.yml'
+        ReplaceExact 'repo:.github/workflows/build.yml' "build/SpectreReplay/bin/Release/SpectreReplay.dll" "build/SpectreReplay/SpectreReplay/bin/Release/SpectreReplay.dll"
     }
     'MUT-LDR10-MIGRATION' {
         # Legacy files must never replace data already present in the shared target directory.
-        Backup 'SpectreReplay.Loader.Melon/MelonEntry.cs'
-        ReplaceExact 'SpectreReplay.Loader.Melon/MelonEntry.cs' 'File.Move(fullSource, destination)' 'File.Copy(fullSource, destination, true)'
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'File.Move(fullSource, destination)' 'File.Copy(fullSource, destination, true)'
     }
     'MUT-RPS1' {
         # F32: new replay writes must refuse an occupied destination instead of replacing it.

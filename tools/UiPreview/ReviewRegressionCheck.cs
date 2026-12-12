@@ -190,7 +190,9 @@ internal static class ReviewRegressionCheck
         Check(Before(prepare, "RestoreOriginalLevelData();", "if (HasProtectedEditorData()) DisabledEffectSaveGuard.Install();")
             && BlockAfter(prepare, "catch (Exception ex)").Contains("return false;", StringComparison.Ordinal)
             && RenderRepairCheck.RejectsUnsafeDisable(main)
-            && main.Contains("return Teardown();", StringComparison.Ordinal)
+            && Regex.IsMatch(Body(main, "OnToggle"),
+                @"bool stopped\s*=\s*Teardown\(\);\s*if\s*\(stopped\)\s*IsEnabled\s*=\s*false;\s*return stopped;",
+                RegexOptions.Singleline)
             && disabledGuard.Contains("typeof(scnEditor), \"SaveLevel\"", StringComparison.Ordinal)
             && disabledGuard.Contains("private const string Owner = \"com.spectre.replay.disabled-effect-save-guard\";", StringComparison.Ordinal),
             "R25 不能还原时先交接独立保存保护，交接失败拒绝禁用");

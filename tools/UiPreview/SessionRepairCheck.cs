@@ -382,8 +382,8 @@ namespace SpectreReplay.Features.EffectRemover
 namespace Ui { static class OnGui { public static void RefreshAfterConfigRestore() { } } }
 static class ConfigManager { public static bool Loaded; public static bool TryLoadConfigs(string path, out string error) { error = null; Loaded = true; SessionRepairFixture.Events.Add("config-load"); return true; } }
 static class Settings { public static bool Checked, EffectRemoverOn; public static bool ReplayOn = true, GetDataFromAsyncInput = true; public static void check(string path) { Checked = true; } }
-class Mod { public string Path = "fixture"; }
-static class Main { public static Mod mod = new Mod(); }
+class LoaderStub { public string Path = "fixture"; }
+static class Main { public static LoaderStub Loader = new(); }
 static class PatchShared
 {
     public static class SpectrePatchHub { public static bool Refreshed; public static void Refresh() { Refreshed = true; } }

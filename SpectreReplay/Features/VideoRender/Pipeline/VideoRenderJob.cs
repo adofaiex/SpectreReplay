@@ -280,7 +280,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         }
         catch (Exception e)
         {
-            try { Main.Log("[SpectreReplay] ResolveRequestedStartFloor 读取选区失败，按 Play() 的 else 分支取 0: " + e.Message); } catch { }
+            try { Main.Log("[SpectreReplay] ResolveRequestedStartFloor could not read the selected floor. Falling back to the game's Play() default (0): " + e.Message); } catch { }
         }
 
         return 0;

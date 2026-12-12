@@ -389,7 +389,8 @@ static class SpectreState
 static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
 class Patch_Hit { } class Patch_UpdateInputConsumeAsync { } class Patch_PlayerControlUpdate { } class Patch_Won_Update { }
 static class SpectrePatchHub { public static void EnsureApplied(string reason, params Type[] types) { } public static void ForceRebuild(Type type) { } }
-static class Main { public static Mod mod = new Mod(); public class Mod { public string Path = ""; } }
+static class Main { public static LoaderStub Loader = new(); }
+class LoaderStub { public string Path = ""; }
 static class SpectreAPI
 {
     public static void RaiseReplaySaved(string path)

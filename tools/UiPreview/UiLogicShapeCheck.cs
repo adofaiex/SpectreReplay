@@ -296,12 +296,14 @@ namespace UiPreview
                 "Ui\\\\ModernSettingsWindow.cs",
                 s => IndependentlyHostedImGuiWindow(s));
             fail += Check(projectRoot,
-                "⑬c19 OnToggle 成功返回前必须重建设置热键监听；Load 不创建，Teardown 要撤销",
+                "⑬c19 OnToggle 成功启用前必须创建设置窗口；Initialize 不创建，Teardown 要撤销",
                 "Main.cs",
                 s => MethodBody(s, "OnToggle") is string toggle
                     && CountOccurrences(s, "Ui.ModernSettingsWindow.Ensure();") == 1
                     && System.Text.RegularExpressions.Regex.IsMatch(toggle,
-                        @"Ui\.ModernSettingsWindow\.Ensure\(\);\s*return true;\s*\}\s*catch\b")
+                        @"Ui\.ModernSettingsWindow\.Ensure\(\);\s*IsEnabled\s*=\s*true;\s*return true;\s*\}\s*catch\b")
+                    && !(MethodBody(s, "Initialize") ?? "").Contains("Ui.ModernSettingsWindow.Ensure();",
+                        StringComparison.Ordinal)
                     && (MethodBody(s, "Teardown") ?? "").Contains("Ui.ModernSettingsWindow.Destroy();",
                         StringComparison.Ordinal));
             fail += Check(projectRoot,
@@ -542,8 +544,11 @@ namespace UiPreview
                 s => UpdateStatesAreDistinct(s));
             fail += Check(projectRoot,
                 "⑲a2 必须真去读 UMM 的 Params.LastUpdateCheck(区分查过与没查过的唯一旁证)",
-                "Pages\\Pages.cs",
-                s => UpdateReadsLastUpdateCheck(s));
+                "../SpectreReplay.Loader.UMM/UmmEntry.cs",
+                s => UpdateReadsLastUpdateCheck(s)
+                    && s.Contains("CheckPerformed = LastUpdateCheckSeen()", StringComparison.Ordinal)
+                    && (MethodBody(SrcUtil.SourcePages(projectRoot), "LastUpdateCheckSeen") ?? "")
+                        .Contains("Main.Loader?.UpdateStatus?.CheckPerformed", StringComparison.Ordinal));
             fail += Check(projectRoot,
                 "⑲b 版本比较方向必须是 newest > current",
                 "Pages\\Pages.cs",

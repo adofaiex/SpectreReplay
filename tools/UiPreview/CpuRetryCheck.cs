@@ -137,6 +137,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using SpectreReplay.Loader;
 using SpectreReplay;
 using SpectreReplay.API;
 using SpectreReplay.Features.Replay;
