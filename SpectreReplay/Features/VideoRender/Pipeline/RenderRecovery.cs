@@ -114,7 +114,8 @@ internal static class RenderRecovery
         var record = Load(marker);
         string directory = Path.GetDirectoryName(Path.GetFullPath(record.Output));
         Directory.CreateDirectory(directory);
-        string staging = Path.Combine(directory, ".recover_" + Guid.NewGuid().ToString("N") + Path.GetExtension(record.Output));
+        using var stagingLease = RenderOutputCommit.BeginStaging(record.Output, Path.GetDirectoryName(Path.GetFullPath(marker)));
+        string staging = stagingLease.Path;
         try
         {
             mux(Arguments(record, staging), staging);
@@ -142,10 +143,18 @@ internal static class RenderRecovery
     {
         if (Interlocked.CompareExchange(ref operation, 1, 0) != 0) return;
         Busy = true;
+        Result = "";
         ThreadPool.QueueUserWorkItem(_ => {
-            try { Available = Directory.Exists(root)
-                ? Directory.GetDirectories(root).Select(d => Path.Combine(d, Marker)).Where(IsRecoverable).ToArray()
-                : Array.Empty<string>(); }
+            try
+            {
+                string[] directories = Directory.Exists(root) ? Directory.GetDirectories(root) : Array.Empty<string>();
+                foreach (string directory in directories)
+                {
+                    try { RenderOutputCommit.CleanupAbandonedStaging(directory); }
+                    catch (Exception ex) { Result = "Mux staging cleanup failed: " + directory + ": " + ex.Message; }
+                }
+                Available = directories.Select(directory => Path.Combine(directory, Marker)).Where(IsRecoverable).ToArray();
+            }
             catch (Exception ex) { Result = ex.Message; }
             finally { Busy = false; Interlocked.Exchange(ref operation, 0); }
         });

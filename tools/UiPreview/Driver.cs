@@ -217,6 +217,8 @@ namespace UiPreview
 
         internal static int Main(string[] args)
         {
+            if (args.Length == 3 && args[0] == "--hold-mux-staging")
+                return RenderOutputCheck.HoldStaging(args[1], args[2]);
             if (args.Length == 1 && args[0] == "--render-window")
                 return RenderWindowCheck.Run();
             if (args.Length == 1 && args[0] == "--shipping-ui")

@@ -83,7 +83,7 @@ public class ReplayReadOperation {
 public static class BoundedFile { public const int MaxReplayBytes=4; }
 public static class Settings { public static string SavePath; }
 public static class Debug { public static void LogWarning(string s){} }
-public static class AtomicFile { public static void WriteAllBytes(string path,byte[] bytes)=>File.WriteAllBytes(path,bytes); }
+public static class AtomicFile { public static void WriteAllBytes(string path,byte[] bytes)=>File.WriteAllBytes(path,bytes); public static bool WriteNewAllBytes(string path,byte[] bytes){if(File.Exists(path))return false;File.WriteAllBytes(path,bytes);return true;} }
 namespace Pages { public static class Pages { public static int Invalidations; public static void InvalidateReplayList(){Invalidations++;} } }
 public static class SteamCloud {
     public static bool Ready=true; public const string RemoteReplayDir="Replays";

@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Diagnostics;
+using System.Threading;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SpectreReplay;
@@ -66,8 +70,37 @@ internal static class RenderOutputCheck
         Directory.CreateDirectory(root);
         try
         {
+            string occupied = Path.Combine(root, "occupied.mp4");
+            string occupiedSuffix = Path.Combine(root, "occupied_1.mp4");
+            string staging = RenderOutputCommit.CreateStagingPath(occupied);
+            File.WriteAllBytes(occupied, new byte[] { 1, 2 });
+            File.WriteAllBytes(occupiedSuffix, new byte[] { 3 });
+            File.WriteAllBytes(staging, new byte[] { 4, 5, 6 });
+            string published = RenderOutputCommit.PublishWithoutOverwrite(staging, occupied);
+            Check(published == Path.Combine(root, "occupied_2.mp4")
+                && File.ReadAllBytes(occupied).SequenceEqual(new byte[] { 1, 2 })
+                && File.ReadAllBytes(occupiedSuffix).SequenceEqual(new byte[] { 3 })
+                && File.ReadAllBytes(published).SequenceEqual(new byte[] { 4, 5, 6 })
+                && !File.Exists(staging),
+                "RO14 render publish preserves destinations created during capture and advances to a free suffix");
+
             string video = Path.Combine(root, "v.mov"), audio = Path.Combine(root, "a.wav"), output = Path.Combine(root, "out.mov");
             File.WriteAllBytes(video, new byte[] { 1 }); File.WriteAllBytes(audio, new byte[] { 1 });
+            string protectedOutput = Path.Combine(root, "protected.mov");
+            File.WriteAllBytes(protectedOutput, new byte[] { 9, 8, 7 });
+            using (var failingEncoder = new VideoEncoder(Path.Combine(root, "missing-encoder.exe"), video,
+                protectedOutput, 640, 480, 30, VideoEncoder.Quality.Balanced, 1, false, master: true))
+            {
+                bool failed = false, canceled = false;
+                try { failingEncoder.MuxWith(audio, 0); }
+                catch { failed = true; }
+                try { failingEncoder.MuxWith(audio, 0, () => true); }
+                catch (OperationCanceledException) { canceled = true; }
+                Check(failed && canceled && File.Exists(protectedOutput)
+                    && File.ReadAllBytes(protectedOutput).SequenceEqual(new byte[] { 9, 8, 7 })
+                    && Directory.GetFiles(root, ".srm*").Length == 0,
+                    "RO15 real MuxWith startup failure and cancellation preserve an existing destination and clean only private staging");
+            }
             string marker = Path.Combine(root, RenderRecovery.Marker);
             RenderRecovery.Save(root, video, audio, output, -0.125, master: true, gainDb: -6);
             var record = RenderRecovery.Load(marker);
@@ -86,8 +119,278 @@ internal static class RenderOutputCheck
             failures += RecoveryRecordBoundary(root);
         }
         finally { Directory.Delete(root, true); }
+        failures += RenderRepairCheck.RunFixture("OutputFinalization", FinalizationSource(), FinalizationFixture);
+        failures += CheckStagingRecovery();
+        failures += CheckMuxCleanup();
+        failures += CheckStagingRetention();
         return failures;
     }
+
+    internal static int HoldStaging(string workspace, string output)
+    {
+        using var lease = RenderOutputCommit.BeginStaging(output, workspace);
+        File.WriteAllText(lease.Path, "interrupted mux");
+        Console.WriteLine(lease.Path);
+        Console.Out.Flush();
+        Thread.Sleep(Timeout.Infinite);
+        return 0;
+    }
+
+    private static int CheckStagingRetention()
+    {
+        var methods = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
+            "Features/VideoRender/Pipeline/VideoRenderJob.cs")).GetRoot().DescendantNodes()
+            .OfType<MethodDeclarationSyntax>().ToArray();
+        var immediate = methods.Single(method => method.Identifier.ValueText == "TearDown")
+            .DescendantNodes().OfType<IfStatementSyntax>().Single(statement => statement.Condition.ToString()
+                .StartsWith("canDeleteTempNow &&", StringComparison.Ordinal)).Condition;
+        var deferred = methods.Single(method => method.Identifier.ValueText == "DeferCleanupAfterWorker")
+            .DescendantNodes().OfType<InvocationExpressionSyntax>().Single(call => call.Expression.ToString()
+                == "EncoderPreStartOwnership<VideoEncoder>.FinishDeferredCleanup").ArgumentList.Arguments[5].Expression;
+        string prune = methods.Single(method => method.Identifier.ValueText == "PruneStaleRenderTemps").ToString();
+        return RenderRepairCheck.RunFixture("StagingRetention", RetentionFixture
+            .Replace("__IMMEDIATE__", immediate.ToString(), StringComparison.Ordinal)
+            .Replace("__DEFERRED__", deferred.ToString(), StringComparison.Ordinal)
+            .Replace("__PRUNE__", prune, StringComparison.Ordinal));
+    }
+
+    private const string RetentionFixture = """
+using System;
+using System.IO;
+using System.Collections.Generic;
+public class RenderRepairFixture_StagingRetention
+{
+    static class RenderOutputCommit { internal const string StagingRecordName = "mux-staging.json"; }
+    static class RenderRecovery { internal static bool RetainWorkspace(string directory) => false; }
+    static class Debug { internal static void Log(string message) { } }
+    __PRUNE__
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        string root = Path.Combine(Path.GetTempPath(), "SR_StagingRetention_" + Guid.NewGuid().ToString("N"));
+        string tempDir = Path.Combine(root, "job");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string marker = Path.Combine(tempDir, RenderOutputCommit.StagingRecordName);
+            File.WriteAllText(marker, "pending staging cleanup");
+            bool canDeleteTempNow = true, preserveWorkspace = false;
+            bool allowed = __IMMEDIATE__;
+            Action<string> delete = __DEFERRED__;
+            bool refused = false;
+            try { delete(tempDir); } catch (IOException) { refused = true; }
+            if (Directory.Exists(tempDir)) Directory.SetLastWriteTimeUtc(tempDir, DateTime.UtcNow.AddDays(-2));
+            PruneStaleRenderTemps(root);
+            bool retained = !allowed && refused && File.Exists(marker);
+            results.Add((retained ? "✓ " : "✗ ") + "RO20 immediate, deferred and stale cleanup retain pending staging records");
+            if (File.Exists(marker)) File.Delete(marker);
+            if (Directory.Exists(tempDir)) delete(tempDir);
+            results.Add((!Directory.Exists(tempDir) ? "✓ " : "✗ ") + "RO20 workspace cleanup proceeds after staging is resolved");
+        }
+        finally { Directory.Delete(root, true); }
+        return results.ToArray();
+    }
+}
+""";
+
+    private static int CheckStagingRecovery()
+    {
+        int failures = 0;
+        void Check(bool ok, string name) { Console.WriteLine("    " + (ok ? "✓ " : "✗ ") + name); if (!ok) failures++; }
+        string root = Path.Combine(Path.GetTempPath(), "SR_MuxCrash_" + Guid.NewGuid().ToString("N"));
+        string workspace = Path.Combine(root, "RenderTemp", "job");
+        string output = Path.Combine(root, "published.mp4");
+        Directory.CreateDirectory(workspace);
+        File.WriteAllText(output, "existing output");
+        string video = Path.Combine(workspace, "video.mp4"), audio = Path.Combine(workspace, "audio.wav");
+        File.WriteAllText(video, "video");
+        File.WriteAllText(audio, "audio");
+        RenderRecovery.Save(workspace, video, audio, output, 0);
+        var start = new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        if (Path.GetFileNameWithoutExtension(Environment.ProcessPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(Driver).Assembly.Location);
+        start.ArgumentList.Add("--hold-mux-staging");
+        start.ArgumentList.Add(workspace);
+        start.ArgumentList.Add(output);
+        using var child = Process.Start(start);
+        try
+        {
+            var ready = child.StandardOutput.ReadLineAsync();
+            if (!ready.Wait(10000) || string.IsNullOrEmpty(ready.Result)) throw new Exception("Staging child did not become ready");
+            string staging = ready.Result;
+            string recordPath = Path.Combine(workspace, RenderOutputCommit.StagingRecordName);
+            void Refresh()
+            {
+                RenderRecovery.Refresh(Path.GetDirectoryName(workspace));
+                if (!SpinWait.SpinUntil(() => !RenderRecovery.Busy, 10000)) throw new Exception("Recovery refresh timed out");
+            }
+            Refresh();
+            Check(File.Exists(staging) && File.Exists(recordPath), "RO17 recovery scan skips a live mux owned by another process");
+            child.Kill(true);
+            if (!child.WaitForExit(10000)) throw new Exception("Staging child did not stop");
+            Refresh();
+            Check(!File.Exists(staging) && !File.Exists(recordPath) && File.ReadAllText(output) == "existing output"
+                && File.ReadAllText(video) == "video" && File.ReadAllText(audio) == "audio"
+                && RenderRecovery.Available.Contains(Path.Combine(workspace, RenderRecovery.Marker)),
+                "RO17 recovery scan after process termination removes private staging and retains recoverable tracks and existing output");
+            string main = SrcUtil.Source(Driver.ProjectDir, "Main.cs");
+            var enable = CSharpSyntaxTree.ParseText(main).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+                .Single(method => method.Identifier.ValueText == "OnToggle");
+            Check(enable.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call => call.ToString()
+                == "Features.VideoRender.RenderRecovery.Refresh(Path.Combine(modEntry.Path, \"RenderTemp\"))"),
+                "RO17 mod enable schedules the recovery scan");
+
+            string malformed = Path.Combine(root, "malformed");
+            Directory.CreateDirectory(malformed);
+            string badRecord = Path.Combine(malformed, RenderOutputCommit.StagingRecordName);
+            File.WriteAllText(badRecord, JsonConvert.SerializeObject(new { Output = output, Staging = output }));
+            bool rejected = false;
+            try { RenderOutputCommit.CleanupAbandonedStaging(malformed); } catch (InvalidDataException) { rejected = true; }
+            Check(rejected && File.Exists(output) && File.ReadAllText(output) == "existing output" && File.Exists(badRecord),
+                "RO18 invalid staging records cannot delete the published destination");
+
+            string retained = RenderOutputCommit.CreateStagingPath(output);
+            File.WriteAllText(retained, "locked staging");
+            File.WriteAllText(recordPath, JsonConvert.SerializeObject(new { Output = output, Staging = retained }));
+            using (var writer = new FileStream(retained, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Refresh();
+                Check(File.Exists(retained) && File.Exists(recordPath) && RenderRecovery.Result.Contains("cleanup failed", StringComparison.Ordinal),
+                    "RO18 failed staging cleanup retains the record and reports an error");
+            }
+            Refresh();
+            Check(!File.Exists(retained) && !File.Exists(recordPath), "RO18 staging cleanup retries successfully after the writer releases the file");
+            Check(string.IsNullOrEmpty(RenderRecovery.Result), "RO18 successful staging cleanup clears the previous error");
+        }
+        finally
+        {
+            if (!child.HasExited) { child.Kill(true); child.WaitForExit(10000); }
+            Directory.Delete(root, true);
+        }
+        return failures;
+    }
+
+    private static int CheckMuxCleanup()
+    {
+        var method = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
+            "Features/VideoRender/Pipeline/VideoEncoder.cs")).GetRoot().DescendantNodes()
+            .OfType<MethodDeclarationSyntax>().Single(member => member.Identifier.ValueText == "MuxWith");
+        return RenderRepairCheck.RunFixture("MuxCleanup",
+            SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderOutputCommit.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderMuxPolicy.cs"),
+            MuxCleanupFixture.Replace("__MUX__", method.ToString(), StringComparison.Ordinal));
+    }
+
+    private const string MuxCleanupFixture = """
+using System;
+using System.IO;
+using System.Collections.Generic;
+using SpectreReplay.Features.VideoRender;
+public class RenderRepairFixture_MuxCleanup
+{
+    private string rawVideoPath, finalVideoPath, exePath;
+    private bool master, canceled;
+    private string mode;
+    private static class Debug { public static void Log(string text) { } }
+    private void RunAndWait(string exe, string arguments, Func<bool> cancellation, TimeSpan? timeout)
+    {
+        string staging = arguments.Substring(arguments.LastIndexOf('"', arguments.Length - 2) + 1).TrimEnd('"');
+        if (mode != "empty") File.WriteAllText(staging, "complete mux bytes");
+        if (mode == "fail") throw new IOException("failure after writing staging");
+        if (mode == "cancel") canceled = true;
+    }
+    __MUX__
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        string root = Path.Combine(Path.GetTempPath(), "SR_MuxBoundary_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string output = Path.Combine(root, "output.mp4"), audio = Path.Combine(root, "audio.wav");
+        File.WriteAllText(output, "existing"); File.WriteAllText(audio, "audio");
+        try
+        {
+            foreach (string mode in new[] { "fail", "cancel", "empty", "success" })
+            {
+                var encoder = new RenderRepairFixture_MuxCleanup { mode = mode, rawVideoPath = Path.Combine(root, "video.mp4"), finalVideoPath = output };
+                bool rejected = false; string published = null;
+                try { published = encoder.MuxWith(audio, 0, () => encoder.canceled); }
+                catch (InvalidDataException) { rejected = true; }
+                catch (IOException) { rejected = true; }
+                catch (OperationCanceledException) { rejected = true; }
+                bool correct = mode == "success" ? published != output && File.ReadAllText(published) == "complete mux bytes" : rejected;
+                correct &= File.Exists(output) && File.ReadAllText(output) == "existing" && Directory.GetFiles(root, ".srm*").Length == 0
+                    && !File.Exists(Path.Combine(root, RenderOutputCommit.StagingRecordName));
+                results.Add((correct ? "✓ " : "✗ ") + "RO19 actual MuxWith cleans written staging and preserves output, mode=" + mode);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+        return results.ToArray();
+    }
+}
+""";
+
+    private static string FinalizationSource()
+    {
+        var job = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
+            "Features/VideoRender/Pipeline/VideoRenderJob.cs")).GetRoot().DescendantNodes()
+            .OfType<ClassDeclarationSyntax>().Single(type => type.Identifier.ValueText == "VideoRenderJob");
+        var methods = job.Members.OfType<MethodDeclarationSyntax>().ToArray();
+        var statements = methods.Single(method => method.Identifier.ValueText == "Phases").Body.Statements;
+        int first = Enumerable.Range(0, statements.Count).Single(index => statements[index].ToString()
+            .StartsWith("if (!string.IsNullOrEmpty(finalizedOutputPath))", StringComparison.Ordinal));
+        int last = Enumerable.Range(first, statements.Count - first).First(index => statements[index].ToString() == "ConsumeLoadedReplay();");
+        var report = statements.Single(statement => statement.ToString() == "ReportEnd(SpectreAPI.RenderEndStatus.Completed, outputPath, null);");
+        return "using System; using System.Collections; public partial class RenderRepairFixture_OutputFinalization { "
+            + string.Join("\n", methods.Where(method => method.Identifier.ValueText == "ReportEnd"
+                || method.Identifier.ValueText == "NotifyCanceled"))
+            + " private IEnumerator Complete() { " + string.Join("\n", statements.Skip(first).Take(last - first + 1))
+            + report + " yield break; } }";
+    }
+
+    private const string FinalizationFixture = """
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+public partial class RenderRepairFixture_OutputFinalization
+{
+    private bool cancelRequested, consumeReplay, playbackRestarted, endDetermined;
+    private string finalizedOutputPath, outputPath = "requested.mp4", endOutput, endError;
+    private Exception finalizeError;
+    private bool finalizeErrorFromMux;
+    private SpectreAPI.RenderEndStatus endStatus;
+    private Stopwatch captureClock;
+    private static class SpectreAPI { public enum RenderEndStatus { Completed, Failed, Canceled } }
+    private static class VideoRender
+    {
+        public enum Outcome { Completed, Failed, Canceled }
+        public static Snapshot Current = new();
+        public class Snapshot { public double CaptureSeconds; public Outcome Result; public string Error, Output; }
+    }
+    private static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
+    private enum NotifType { Warning }
+    private void TriggerMessage(string message, float extra = 0, NotifType type = default) { }
+    private void RescueMuxFailure(Exception error) { }
+    private void ConsumeLoadedReplay() { }
+    private void Finish() { var routine = Complete(); while (routine.MoveNext()) { } }
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        foreach (bool canceled in new[] { false, true })
+        {
+            var job = new RenderRepairFixture_OutputFinalization { cancelRequested = canceled, finalizedOutputPath = "published_1.mp4" };
+            job.Finish();
+            bool completed = job.endDetermined && job.endStatus == SpectreAPI.RenderEndStatus.Completed
+                && job.endOutput == "published_1.mp4" && VideoRender.Current.Output == job.endOutput && job.consumeReplay;
+            results.Add((completed ? "✓ " : "✗ ") + "RO16 published output reports completion and its actual path, lateCancel=" + canceled);
+        }
+        var pending = new RenderRepairFixture_OutputFinalization { cancelRequested = true };
+        pending.Finish();
+        results.Add((pending.endStatus == SpectreAPI.RenderEndStatus.Canceled && !pending.consumeReplay
+            && string.IsNullOrEmpty(VideoRender.Current.Output) ? "✓ " : "✗ ") + "RO16 cancellation before publish preserves cancellation semantics");
+        return results.ToArray();
+    }
+}
+""";
 
     private static int RecoveryRecordBoundary(string root)
     {

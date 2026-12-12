@@ -54,7 +54,7 @@ namespace UiPreview
             //    收尾在工作线程跑（StartFinalizeOnWorker），构造点有两处
             //    （预启动线程 / resize 重建），穿参数才能保证「主线程快照、
             //    线程只读」这条纪律有落点。
-            Expect(Has(enc, @"void MuxWith\(string wavPath,\s*double audioOffsetSec,\s*Func<bool> canceled = null"),
+            Expect(Has(enc, @"string MuxWith\(string wavPath,\s*double audioOffsetSec,\s*Func<bool> canceled = null"),
                 "① MuxWith 没有偏移参数 —— 收尾线程只能自己读游戏状态，跨线程纪律破功");
 
             // ② 正负两条注入分支都存在，且**都由偏移参数驱动**：
@@ -71,7 +71,7 @@ namespace UiPreview
                 "②b 正偏移实际延后音频");
             Expect(zero == "-y -i \"video.mp4\" -i \"audio.wav\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 320k -af \"apad\" -ac 2 -shortest \"out.mp4\"",
                 "②c 零偏移保留原映射与最短流语义，并补齐短音频");
-            Expect(Has(enc, @"string args = RenderMuxPolicy\.Arguments\(rawVideoPath, wavPath, finalVideoPath, audioOffsetSec, master, gainDb\)"),
+            Expect(Has(enc, @"using var staging = RenderOutputCommit\.BeginStaging\(finalVideoPath, Path\.GetDirectoryName\(Path\.GetFullPath\(rawVideoPath\)\)\);\s*string stagingPath = staging\.Path;\s*string args = RenderMuxPolicy\.Arguments\(rawVideoPath, wavPath, stagingPath, audioOffsetSec, master, gainDb\)"),
                 "③ 正常合成使用共享策略并传递冻结偏移和增益");
             Expect(negative.Split("-itsoffset", StringSplitOptions.None).Length == 2
                 && positive.Split("-itsoffset", StringSplitOptions.None).Length == 2,

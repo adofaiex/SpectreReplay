@@ -267,7 +267,10 @@ $followupExpected = @{
     'MUT-FPR01' = 'RP15'; 'MUT-FPR02' = 'RP13'; 'MUT-FPR03' = 'RP13'; 'MUT-FPR04' = 'RP14'
     'MUT-FPR05' = 'RP12'; 'MUT-FPR06' = 'RP17'; 'MUT-FPR07' = 'RP13'; 'MUT-FPR08' = 'RP13'
     'MUT-FRO01' = 'RO13'; 'MUT-FRO02' = 'RO13'; 'MUT-FRO03' = 'RO12'; 'MUT-FRO04' = 'RO12'
-    'MUT-FRO05' = 'RO08'
+    'MUT-FRO05' = 'RO08'; 'MUT-ROU1' = 'RO14'; 'MUT-ROU2' = 'RO15'; 'MUT-RPS1' = 'F32'
+    'MUT-ROU3' = 'RO16'; 'MUT-ROU4' = 'RO17'; 'MUT-ROU5' = 'RO17'; 'MUT-ROU6' = 'RO17'
+    'MUT-ROU7' = 'RO18'; 'MUT-ROU8' = 'RO18'; 'MUT-ROU9' = 'RO19'
+    'MUT-ROU10' = 'RO20'; 'MUT-ROU11' = 'RO20'; 'MUT-ROU12' = 'RO20'; 'MUT-ROU13' = 'RO18'
     'MUT-EF2' = 'R25'; 'MUT-RV19' = 'R19'; 'MUT-OF12' = 'OF12'
     'MUT-DPH1' = 'DPH01|DPH02'; 'MUT-DPH2' = 'DPH04'; 'MUT-DPH3' = 'DPH05'
     'MUT-DPH4' = 'DPH03'; 'MUT-DPH5' = 'DPH06'
@@ -323,6 +326,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-FBG' { 'bga'; break }
         '^MUT-FPR' { 'presets'; break }
         '^MUT-FRO' { 'output'; break }
+        '^MUT-ROU' { 'output'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -6086,6 +6090,66 @@ switch ($Which) {
         Backup 'Features/VideoRender/Pipeline/RenderDiskBudget.cs'
         ReplaceExact 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' '        double mbps = 220 * (width * (double)height / (1920 * 1080)) * (fps / 30.0) * 1.5;' '        double blocks = Math.Ceiling(width / 16.0) * Math.Ceiling(height / 16.0);'
         ReplaceAfter 'Features/VideoRender/Pipeline/RenderDiskBudget.cs' 'internal static long MasterVideoBytes(' '        return checked((long)Math.Ceiling(seconds * mbps * 125000));' '        return checked((long)Math.Ceiling(seconds * fps * (blocks * 1024 + 65536) * 1.1));'
+    }
+    'MUT-ROU1' {
+        # RO14: publish must not overwrite a destination created while rendering.
+        Backup 'Features/VideoRender/Pipeline/RenderOutputCommit.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOutputCommit.cs' '                File.Move(stagingPath, candidate);' '                File.Copy(stagingPath, candidate, true); File.Delete(stagingPath);'
+    }
+    'MUT-ROU2' {
+        Backup 'Features/VideoRender/Pipeline/VideoEncoder.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoEncoder.cs' '                if (File.Exists(stagingPath))
+                    File.Delete(stagingPath);' '                if (File.Exists(finalVideoPath))
+                    File.Delete(finalVideoPath);'
+    }
+    'MUT-ROU3' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        consumeReplay = true;' "        if (cancelRequested) { NotifyCanceled(); yield break; }`n        consumeReplay = true;"
+    }
+    'MUT-ROU4' {
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'RenderOutputCommit.CleanupAbandonedStaging(directory);' 'System.GC.KeepAlive(directory);'
+    }
+    'MUT-ROU5' {
+        Backup 'Features/VideoRender/Pipeline/RenderOutputCommit.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOutputCommit.cs' 'FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);' 'FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.DeleteOnClose);'
+    }
+    'MUT-ROU6' {
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '                Features.VideoRender.RenderRecovery.Refresh(Path.Combine(modEntry.Path, "RenderTemp"));' ''
+    }
+    'MUT-ROU7' {
+        Backup 'Features/VideoRender/Pipeline/RenderOutputCommit.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOutputCommit.cs' '                throw new InvalidDataException("Mux staging path does not match its output directory");' '                System.GC.KeepAlive(staging);'
+    }
+    'MUT-ROU8' {
+        Backup 'Features/VideoRender/Pipeline/RenderOutputCommit.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderOutputCommit.cs' 'internal static void CleanupAbandonedStaging(string workspace)' '            CleanupStagingRecord(recordPath);' '            try { CleanupStagingRecord(recordPath); } catch { File.Delete(recordPath); throw; }'
+    }
+    'MUT-ROU9' {
+        Backup 'Features/VideoRender/Pipeline/RenderOutputCommit.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderOutputCommit.cs' 'public void Dispose()' '                File.Delete(recordPath);' '                System.GC.KeepAlive(recordPath);'
+    }
+    'MUT-ROU10' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            && (tempDir == null || !File.Exists(Path.Combine(tempDir, "mux-staging.json"))))' '            )'
+    }
+    'MUT-ROU11' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                            throw new IOException("Mux staging cleanup is still pending: " + path);' '                            System.GC.KeepAlive(path);'
+    }
+    'MUT-ROU12' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                    if (File.Exists(Path.Combine(stale, RenderOutputCommit.StagingRecordName))) continue;' ''
+    }
+    'MUT-ROU13' {
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'internal static void Refresh(string root)' '        Result = "";' '        System.GC.KeepAlive(root);'
+    }
+    'MUT-RPS1' {
+        # F32: new replay writes must refuse an occupied destination instead of replacing it.
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' '                    File.Move(temporary, fullPath);' '                    File.Copy(temporary, fullPath, true); File.Delete(temporary);'
     }
     'MUT-FPS01' {
         # FPS01: the real delta-source match must occur exactly once.

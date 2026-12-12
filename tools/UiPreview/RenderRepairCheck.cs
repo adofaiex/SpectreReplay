@@ -122,6 +122,7 @@ internal static class RenderRepairCheck
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using SpectreReplay.Features.VideoRender;
 public sealed partial class JobSubject
 {
@@ -155,6 +156,7 @@ public sealed partial class JobSubject
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using SpectreReplay.Features.VideoRender;
 // A deterministic scheduler, not a claim that real Unity/OS threads were exercised.
 // Start queues the actual production lambda; tests explicitly run it on a worker lane.
@@ -248,13 +250,14 @@ public sealed class VideoEncoder
         FinishLaterTrue = cancel != null && cancel();
         if (FinishLaterTrue) throw new OperationCanceledException("finish canceled");
     }
-    public void MuxWith(string wav, double offset, Func<bool> cancel = null, int gainDb = 0)
+    public string MuxWith(string wav, double offset, Func<bool> cancel = null, int gainDb = 0)
     {
         MuxCount++; MuxPath = wav; MuxOffset = offset;
         MuxInitiallyFalse = cancel != null && !cancel();
         MuxHook?.Invoke();
         MuxLaterTrue = cancel != null && cancel();
         if (MuxLaterTrue) throw new OperationCanceledException("mux canceled");
+        return "out.mp4";
     }
     public static PreStartFailureReason ClassifyPreStartFailure(Exception error) => PreStartFailureReason.Generic;
     public static string PreStartFailureLocalizationKey(PreStartFailureReason reason) => reason.ToString();
@@ -327,6 +330,7 @@ public sealed partial class JobSubject
     private volatile bool cancelRequested, tornDown, finalizeDone;
     private volatile Exception finalizeError;
     private volatile bool finalizeErrorFromMux;
+    private volatile string finalizedOutputPath;
     private VideoEncoder encoder;
     private readonly EncoderPreStartOwnership<VideoEncoder> encoderOwnership = new();
     private VideoFrameSource frames = new();

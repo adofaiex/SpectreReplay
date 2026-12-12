@@ -591,27 +591,31 @@ internal sealed class VideoEncoder : IDisposable
     //                首段；两条路径都保持正时间戳起步。
     //   offset == 0 → 不加任何参数，命令行与无偏移时逐字一致（用户拿到与历史版本
     //                 bit 级相同的合成命令）。
-    internal void MuxWith(string wavPath, double audioOffsetSec, Func<bool> canceled = null, TimeSpan? timeout = null,
+    internal string MuxWith(string wavPath, double audioOffsetSec, Func<bool> canceled = null, TimeSpan? timeout = null,
         int gainDb = 0)
     {
         if (!File.Exists(wavPath))
             throw new InvalidOperationException("mixdown file missing: " + wavPath);
-        string args = RenderMuxPolicy.Arguments(rawVideoPath, wavPath, finalVideoPath, audioOffsetSec, master, gainDb);
+        using var staging = RenderOutputCommit.BeginStaging(finalVideoPath, Path.GetDirectoryName(Path.GetFullPath(rawVideoPath)));
+        string stagingPath = staging.Path;
+        string args = RenderMuxPolicy.Arguments(rawVideoPath, wavPath, stagingPath, audioOffsetSec, master, gainDb);
         try
         {
             RunAndWait(exePath, args, canceled, timeout);
+            if (canceled?.Invoke() == true)
+                throw new OperationCanceledException("mux canceled before output publish");
+            if (!File.Exists(stagingPath) || new FileInfo(stagingPath).Length == 0)
+                throw new InvalidDataException("mux output is missing or empty: " + stagingPath);
+            return RenderOutputCommit.PublishWithoutOverwrite(stagingPath, finalVideoPath);
         }
         catch
         {
-            // **失败的成片必须删掉。** ffmpeg 的 -y 在建进程时就把目标文件截断建好了，
-            // 合成中途失败（管道路径过长 EINVAL、磁盘满、被占用）会在输出目录留下一个
-            // 「看着像成片、点开却打不开」的几 GB 垃圾；玩家往往下次挑片时才撞上。
-            // 已编码的原始流由 RescueMuxFailure 另存成 _videoonly/_audioonly，不陪葬。
-            // （VideoConverter 早就是这么做的，这里补齐同一条止损。）
+            // ffmpeg only writes to this job's unique staging path; never clean up the
+            // user-visible destination on failure or cancellation.
             try
             {
-                if (File.Exists(finalVideoPath))
-                    File.Delete(finalVideoPath);
+                if (File.Exists(stagingPath))
+                    File.Delete(stagingPath);
             }
             catch (Exception ex)
             {

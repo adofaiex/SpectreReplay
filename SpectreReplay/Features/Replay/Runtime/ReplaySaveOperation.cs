@@ -102,11 +102,9 @@ internal sealed class ReplaySaveOperation
             }
             if (!withSound) data.KeybdAudio = default;
             string originalName = data.FileName;
-            if (!TryWrite(originalName))
+            if (!TryWriteUnique(originalName))
             {
-                data.FileName = safeName;
-                if (data.KeybdSoundFileName != null) data.KeybdSoundFileName = safeName + ".wav";
-                if (!TryWrite(safeName)) return;
+                if (!TryWriteUnique(safeName)) return;
             }
             Success = true;
             if (withSound && !data.KeybdAudio.HasData && wav != null)
@@ -114,7 +112,12 @@ internal sealed class ReplaySaveOperation
                 try
                 {
                     WavPath = Path.Combine(directory, data.KeybdSoundFileName);
-                    AtomicFile.WriteAllBytes(WavPath, wav);
+                    if (!AtomicFile.WriteNewAllBytes(WavPath, wav))
+                    {
+                        WavPath = null;
+                        AudioFailed = true;
+                        Error = "Keyboard audio target already exists: " + data.KeybdSoundFileName;
+                    }
                 }
                 catch (Exception ex) { WavPath = null; AudioFailed = true; Error = ex.ToString(); }
             }
@@ -141,8 +144,32 @@ internal sealed class ReplaySaveOperation
         finally { IsCompleted = true; }
     }
 
-    private bool TryWrite(string name)
+    private bool TryWriteUnique(string baseName)
     {
+        const int maxNameAttempts = 10000;
+        for (int suffix = 0; suffix < maxNameAttempts; suffix++)
+        {
+            string name = suffix == 0 ? baseName : baseName + "_" + suffix;
+            if (string.IsNullOrEmpty(name)) return false;
+
+            data.FileName = name;
+            if (data.KeybdSoundFileName != null)
+                data.KeybdSoundFileName = name + ".wav";
+
+            if (withSound && !data.KeybdAudio.HasData && data.KeybdSoundFileName != null
+                && File.Exists(Path.Combine(directory, data.KeybdSoundFileName)))
+                continue;
+
+            if (TryWrite(name, out bool collision)) return true;
+            if (!collision) return false;
+        }
+        Error = "No unused replay filename is available for " + baseName;
+        return false;
+    }
+
+    private bool TryWrite(string name, out bool collision)
+    {
+        collision = false;
         try
         {
             var replay = ReplayDecoder.FromReplayData(data);
@@ -151,7 +178,11 @@ internal sealed class ReplaySaveOperation
             if (!noEncryption) bytes = ReplayCrypto.EncryptCore(bytes);
             string path = Path.GetFullPath(Path.Combine(directory, name)
                 + (noEncryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension));
-            AtomicFile.WriteAllBytes(path, bytes);
+            if (!AtomicFile.WriteNewAllBytes(path, bytes))
+            {
+                collision = true;
+                return false;
+            }
             SavedPath = path;
             return true;
         }

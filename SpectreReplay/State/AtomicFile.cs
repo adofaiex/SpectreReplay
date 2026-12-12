@@ -24,6 +24,36 @@ namespace SpectreReplay
         internal static void WriteAllBytes(string path, byte[] data)
             => Write(path, tmp => File.WriteAllBytes(tmp, data));
 
+        internal static bool WriteNewAllBytes(string path, byte[] data)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));
+            string fullPath = Path.GetFullPath(path);
+            string directory = Path.GetDirectoryName(fullPath);
+            if (string.IsNullOrEmpty(directory)) throw new ArgumentException("path has no directory", nameof(path));
+
+            Directory.CreateDirectory(directory);
+            string temporary = Path.Combine(directory,
+                "." + Path.GetFileName(fullPath) + ".new." + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.WriteAllBytes(temporary, data);
+                try
+                {
+                    File.Move(temporary, fullPath);
+                    return true;
+                }
+                catch (IOException) when (File.Exists(fullPath))
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); }
+                catch { }
+            }
+        }
+
         private static void Write(string path, Action<string> write)
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));

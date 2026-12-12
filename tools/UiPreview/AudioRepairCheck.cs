@@ -168,6 +168,12 @@ namespace SpectreReplay
     public static class AtomicFile
     {
         public static void WriteAllBytes(string path, byte[] bytes) => File.WriteAllBytes(path, bytes);
+        public static bool WriteNewAllBytes(string path, byte[] bytes)
+        {
+            if (File.Exists(path)) return false;
+            File.WriteAllBytes(path, bytes);
+            return true;
+        }
     }
     public static class Debug
     {

@@ -82,6 +82,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     // 失败发生在 mux 阶段还是排空阶段：两者的补救方式不同（mux 失败时视频流已完整，
     // 值得把 raw 流抢救出来；排空失败则没有可救的成品）
     private volatile bool finalizeErrorFromMux;
+    private volatile string finalizedOutputPath;
     // 音画偏移快照（秒）：合成时把整条混音轨平移这个量，复现实机音画关系。
     // 主线程 Phases 里落值（校准读游戏静态属性），工作线程只读 —— Thread.Start
     // 自带 happens-before，无需 volatile（double 也没有 volatile 可用）。
@@ -1186,17 +1187,17 @@ internal sealed class VideoRenderJob : MonoBehaviour
         VideoRender.Current.MuxSeconds = muxSeconds;
         Debug.Log("[SpectreReplay] " + VideoRender.Diagnostics());
 
-        if (cancelRequested || finalizeError is OperationCanceledException)
+        if (!string.IsNullOrEmpty(finalizedOutputPath))
         {
-            // 取消只删除可能截断的目标文件，不消费源回放，也不进入硬件失败重试。
-            try
-            {
-                if (File.Exists(outputPath)) File.Delete(outputPath);
-            }
-            catch (Exception cleanupEx)
-            {
-                Debug.Log("[SpectreReplay] canceled render output cleanup failed: " + cleanupEx.Message);
-            }
+            outputPath = finalizedOutputPath;
+            VideoRender.Current.Output = outputPath;
+        }
+
+        if ((cancelRequested || finalizeError is OperationCanceledException)
+            && string.IsNullOrEmpty(finalizedOutputPath))
+        {
+            // MuxWith publishes only after a complete uncanceled mux. Cancellation cleans
+            // its private staging file, never a path that may belong to someone else.
             NotifyCanceled();
             yield break;
         }
@@ -1214,8 +1215,6 @@ internal sealed class VideoRenderJob : MonoBehaviour
             System.Runtime.ExceptionServices.ExceptionDispatchInfo
                 .Capture(finalizeError).Throw();
         }
-
-        if (cancelRequested) { NotifyCanceled(); yield break; }
 
         consumeReplay = true;
         ConsumeLoadedReplay();
@@ -1264,6 +1263,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         finalizeDone = false;
         finalizeError = null;
         finalizeErrorFromMux = false;
+        finalizedOutputPath = null;
         VideoEncoder enc = encoder;
         string wav = wavPath;
         double audioOffset = muxAudioOffsetSec;
@@ -1278,7 +1278,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 try
                 {
                     SaveRecoveryRecord(wav, audioOffset);
-                    enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb);
+                    finalizedOutputPath = enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb);
                 }
                 catch (Exception muxEx)
                 {
@@ -1891,6 +1891,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 try
                 {
                     if (Directory.GetLastWriteTimeUtc(stale) > cutoff) continue;
+                    if (File.Exists(Path.Combine(stale, RenderOutputCommit.StagingRecordName))) continue;
                     if (RenderRecovery.RetainWorkspace(stale)) continue;
                     Directory.Delete(stale, true);
                 }
@@ -2380,7 +2381,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 临时目录同理：里面正是工作线程还在读的 raw 视频与 wav。它对 tempDir 的
         // 使用一直持续到 RunAndWait 返回，提前 Delete 会让合成中途失败。
         // 留一个 RenderTemp 目录（几百 MB）远好过毁掉用户等了很久的成片。
-        if (canDeleteTempNow && !preserveWorkspace)
+        if (canDeleteTempNow && !preserveWorkspace
+            && (tempDir == null || !File.Exists(Path.Combine(tempDir, "mux-staging.json"))))
         {
             try
             {
@@ -2491,7 +2493,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     cleanupEncoder => cleanupEncoder.Dispose(),
                     cleanupEncoder => cleanupEncoder.HasActiveWorker,
                     path => Directory.Exists(path),
-                    path => Directory.Delete(path, true),
+                    path =>
+                    {
+                        if (File.Exists(Path.Combine(path, "mux-staging.json")))
+                            throw new IOException("Mux staging cleanup is still pending: " + path);
+                        Directory.Delete(path, true);
+                    },
                     () => DateTime.UtcNow >= cleanupDeadline,
                     () => System.Threading.Thread.Sleep(100),
                     ex => Debug.LogException(ex));

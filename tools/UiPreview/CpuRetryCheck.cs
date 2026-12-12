@@ -420,7 +420,7 @@ namespace SpectreReplay.Features.VideoRender {
         internal static void WarmUp(bool? masterOverride = null) { }
         internal static ProbeSnapshot ReadProbeSnapshot() => new();
     }
-    internal static class RenderRecovery { internal static bool Busy; }
+    internal static class RenderRecovery { internal static bool Busy; internal static void Refresh(string root) { } }
     internal static class VideoRenderQueue { internal static bool AutoStartRequested; internal static void Pause() { } internal static void OnFinished(SpectreAPI.RenderEndStatus status, object replay) { } }
     internal static class RenderOutputPolicy { internal static bool UseTimelineRange(bool source, double duration, double start, double end) => false; }
     internal sealed class RenderControlResult { internal string JobId, State, Output, Error; internal double Progress; internal static RenderControlResult Failure(string error) => new() { Error = error }; }

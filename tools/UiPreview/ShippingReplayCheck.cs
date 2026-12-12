@@ -91,7 +91,7 @@ public static class Fixture {
    (failed?"✓ ":"✗ ")+"F21C2 真实后台保存遇到空编码载荷时失败且不写盘、不调用Unity日志"};
  }
 }
-namespace SpectreReplay { static class AtomicFile { public static void WriteAllBytes(string p,byte[] b){Fixture.Writes++;} } }
+namespace SpectreReplay { static class AtomicFile { public static void WriteAllBytes(string p,byte[] b){Fixture.Writes++;} public static bool WriteNewAllBytes(string p,byte[] b){Fixture.Writes++;return true;} } }
 namespace SpectreReplay.Features.Replay {
  class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
  class Stop { public bool SaveQueued;public string AudioPath; } struct Blob {public byte[] Payload;public bool HasData=>Payload!=null;}
@@ -635,6 +635,17 @@ public static string[] Run(){
  Check(op!=null&&op.IsCompleted&&op.WorkerThreadId!=MainId&&EventThreads.All(t=>t==MainId),"F21 容器/键音编码与原子写盘在后台，结果仅主线程发布");
  Saved.Clear();EventThreads.Clear();var retry=NewData("invalid:name");SpectreState.SaveFile(savedData:retry);Wait(()=>Saved.Count==1);
  Check(Saved.Count==1&&Saved[0].EndsWith(".psprp",StringComparison.Ordinal)&&File.Exists(Saved[0])&&Path.GetFileName(Saved[0]).StartsWith("safe",StringComparison.Ordinal),"F12 非法名称失败后只发布安全重试的实际路径");
+ Saved.Clear();EventThreads.Clear();
+ var collisionFirst=NewData("same-name");collisionFirst.KeyEvents[0].KeyCode=65;collisionFirst.HitSnapshots[0].CurrentFloorID=1;
+ SpectreState.SaveFile(savedData:collisionFirst);var collisionFirstOp=collisionFirst.SaveOperation;Wait(()=>collisionFirstOp.IsCompleted);GameObject.TickAll();
+ var collisionSecond=NewData("same-name");collisionSecond.KeyEvents[0].KeyCode=66;collisionSecond.HitSnapshots[0].CurrentFloorID=2;
+ SpectreState.SaveFile(savedData:collisionSecond);var collisionSecondOp=collisionSecond.SaveOperation;Wait(()=>collisionSecondOp.IsCompleted);GameObject.TickAll();
+ Replay collisionFirstReplay=DecodeSaved(collisionFirstOp.SavedPath),collisionSecondReplay=DecodeSaved(collisionSecondOp.SavedPath);
+ Check(collisionFirstOp.Success&&collisionSecondOp.Success&&collisionFirstOp.SavedPath!=collisionSecondOp.SavedPath
+  &&File.Exists(collisionFirstOp.SavedPath)&&File.Exists(collisionSecondOp.SavedPath)
+  &&collisionFirstReplay.KeyEvents[0].KeyCode==65&&collisionFirstReplay.HitSnapshots[0].CurrentFloorID==1
+  &&collisionSecondReplay.KeyEvents[0].KeyCode==66&&collisionSecondReplay.HitSnapshots[0].CurrentFloorID==2,
+  "F32 same replay filename preserves both snapshots and publishes the suffixed path without replacing the first");
  Saved.Clear();EventThreads.Clear();byte[] first=Wav(1),next=Wav(2);string tmp=Path.Combine(Root,"tmp.wav");File.WriteAllBytes(tmp,first);
  var rec=new Recorder{currentFilePath=tmp,Expected=Hash(first)};var audio=NewData("audio");audio.KeybdSoundFileName="audio.wav";audio.KeybdSoundHash=Hash(first);audio.KeybdSoundStop=rec.LastStop;
  bool accepted=SpectreState.SaveFile(savedData:audio);audio.KeyEvents[0].KeyCode=66;audio.HitSnapshots[0].CurrentFloorID=9;audio.CursorTrack[0].X=0.9f;audio.Reset();rec.Seal();

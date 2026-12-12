@@ -644,12 +644,13 @@ public sealed class VideoEncoder
 {
     public bool ReadFileOnWorker;
     public void FinishVideo(Func<bool> canceled) { }
-    public void MuxWith(string wav, double offset, Func<bool> canceled, int gainDb = 0)
+    public string MuxWith(string wav, double offset, Func<bool> canceled, int gainDb = 0)
     {
         if (UnityEngine.AudioRenderer.Stops != 1) throw new Exception("AudioRenderer still owns output during mux");
         if (System.Threading.Thread.CurrentThread.ManagedThreadId == UnityEngine.AudioRenderer.Owner) throw new Exception("mux on main");
         using var f = new FileStream(wav, FileMode.Open, FileAccess.Read, FileShare.Read);
         ReadFileOnWorker = f.Length == 60;
+        return "out.mov";
     }
 }
 public sealed partial class AudioJobSubject
@@ -667,6 +668,7 @@ public sealed partial class AudioJobSubject
     private volatile bool finalizeDone;
     private volatile Exception finalizeError;
     private volatile bool finalizeErrorFromMux;
+    private volatile string finalizedOutputPath;
     public bool Finish()
     { StartFinalizeOnWorker(); return finalizeWorker.Join(2000) && finalizeDone && finalizeError == null && encoder.ReadFileOnWorker; }
 }

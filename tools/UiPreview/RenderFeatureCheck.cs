@@ -136,7 +136,7 @@ internal static class RenderFeatureCheck
             Real("RenderDiskBudget.cs").Replace("internal static class RenderDiskBudget", "internal static class ActualDiskBudget"));
         string prune = CSharpSyntaxTree.ParseText(Real("VideoRenderJob.cs")).GetRoot().DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "PruneStaleRenderTemps").ToFullString();
-        failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
+        failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderOutputCommit.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
             SrcUtil.Source(Driver.ProjectDir, "State/AtomicFile.cs"), CleanupBoundary.Replace("__PRUNE__", prune));
         failures += RunBgaOffline();
         return failures;

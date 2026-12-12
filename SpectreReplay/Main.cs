@@ -230,6 +230,7 @@ namespace SpectreReplay
                 // 只在装配成功时挂上热键监听；禁用会销毁窗口，下次启用必须重建。
                 Features.VideoRender.VideoRender.Installed = true;
                 Features.VideoRender.RenderControl.Install();
+                Features.VideoRender.RenderRecovery.Refresh(Path.Combine(modEntry.Path, "RenderTemp"));
                 Ui.ModernSettingsWindow.Ensure();
                 return true;
             }
