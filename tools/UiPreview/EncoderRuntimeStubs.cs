@@ -17,8 +17,8 @@ namespace SpectreReplay
 {
     internal static class Main
     {
-        internal static ModStub mod;
-        internal sealed class ModStub { internal string Path; }
+        internal static LoaderStub Loader = new();
+        internal sealed class LoaderStub { internal string Path = "fixture"; }
     }
 
     internal static class Settings
