@@ -179,6 +179,7 @@ internal static class ShippingUiCheck
                 .Select(statement => statement.ToString().Replace("return;", "return false;", StringComparison.Ordinal));
             return RunFixture(RenderCloseFixture
                 .Replace("__START__", start, StringComparison.Ordinal)
+                .Replace("__OPEN_FROM_HOST__", Method("Ui/ModernSettingsWindow.cs", "OpenFromHost").ToString(), StringComparison.Ordinal)
                 .Replace("__CLOSE__", Method("Ui/ModernSettingsWindow.cs", "CloseForRender").ToString(), StringComparison.Ordinal)
                 .Replace("__SET_OPEN__", Method("Ui/ModernSettingsWindow.cs", "SetOpen").ToString(), StringComparison.Ordinal)
                 .Replace("__TOGGLE__", Method("Ui/ModernSettingsWindow.cs", "Toggle").ToString(), StringComparison.Ordinal)
@@ -743,8 +744,8 @@ using SpectreReplay.Loader;
 public class Fixture
 {
     static Fixture _instance = new();
-    static bool _open = true, _closing;
-    bool _closeForRender, _returnToHost = true, _escapeHeld, _awaitingCapture, _presented, _followDetailRow;
+    static bool _open, _closing;
+    bool _closeForRender, _returnToHost, _escapeHeld, _awaitingCapture, _presented, _followDetailRow;
     float _show = 1f, _pageT;
     double _lastFadeTime;
     float _scale;
@@ -766,6 +767,7 @@ public class Fixture
     void AdvanceNavigation() { }
     void ReleaseGlass() { }
     bool DrawsWindow() { __DRAW_GUARDS__ return true; }
+    __OPEN_FROM_HOST__
     __SET_OPEN__
     __TOGGLE__
     __CLOSE__
@@ -775,6 +777,8 @@ public class Fixture
 
     public static bool[] Run()
     {
+        OpenFromHost();
+        bool handedOff = _open && !Main.Loader.NativeSettingsWindowOpen;
         StartRender();
         bool rejected = _instance.DrawsWindow() && _open;
         Features.VideoRender.VideoRender.Throw = true;
@@ -809,7 +813,7 @@ public class Fixture
         bool typing = _open;
         Settings.WindowButton = (int)KeyCode.F8;
         _instance.Update();
-        return new[] { rejected && failed && hidden && closed && waiting && restored, reopened, typing && !_open };
+        return new[] { handedOff && rejected && failed && hidden && closed && waiting && restored, reopened, typing && !_open };
     }
 }
 namespace Features.VideoRender
@@ -1211,8 +1215,7 @@ static class FileBrowser { public static int Calls; public static string PickFol
 static class Debug { public static void LogWarning(string text) { } }
 static class Input { public static bool GetKeyDown(KeyCode code) => true; }
 static class UiInputBlock { public static void Clear() { } }
-class ModEntry { }
-static class ModernSettingsWindow { public static int Opens; public static bool IsOpen, IsClosing; public static void OpenFromUmm() => Opens++; }
+static class ModernSettingsWindow { public static int Opens; public static bool IsOpen, IsClosing; public static void OpenFromHost() => Opens++; }
 enum KeyCode { Escape }
 static class Mathf { public static bool Approximately(float a, float b) => Math.Abs(a-b) < 0.00001; public static float Clamp(float v, float a, float b) => Math.Clamp(v,a,b); public static int Clamp(int v, int a, int b) => Math.Clamp(v,a,b); public static float Round(float v) => (float)Math.Round(v); }
 class GUIStyle { }
