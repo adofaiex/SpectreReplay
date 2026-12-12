@@ -165,7 +165,7 @@ Unity 的 `AudioRenderer` 从采集环形缓冲里消费的样本数，**就等�
 
 ## 技术栈
 
-- **C# / .NET Framework 4.8.1** —— 共享核心与加载器适配程序集的目标框架，与游戏 Mono 和 MelonLoader 环境兼容。
+- **C# / .NET Standard 2.1** —— 共享核心与加载器适配程序集使用与游戏 Unity 模块一致的目标框架。
 - **Unity 6000.3.25f1**、游戏 **3.3.1**（正式版）与 **3.4.0**（alpha，构建 **r150**）、**UnityModManager 0.33** 与 **MelonLoader**。
 - **Harmony** 做运行时方法补丁，含 Transpiler。
 - **IMGUI 全自绘**独立设置窗口：圆角九宫格底图、窗口软投影、自绘滑条、开关与输入框——没有一个是原生控件。

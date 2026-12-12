@@ -165,7 +165,7 @@ On the compile side this has been checked against three separate `Assembly-CShar
 
 ## Tech stack
 
-- **C# / .NET Framework 4.8.1** for the shared core and loader adapters, matching the game's Mono and MelonLoader runtime.
+- **C# / .NET Standard 2.1** for the shared core and loader adapters, matching the Unity modules shipped with the game.
 - **Unity 6000.3.25f1**, game **3.3.1** (release branch) and **3.4.0** (alpha, build **r150**), **UnityModManager 0.33** and **MelonLoader**.
 - **Harmony** for runtime method patching, including transpilers.
 - **Self-drawn IMGUI** for the standalone settings window: rounded nine-slice background textures, a soft window drop shadow, custom sliders, toggles and text fields — no stock controls.

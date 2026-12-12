@@ -149,7 +149,7 @@ namespace SpectreReplay.Loader.Melon
         {
             if (string.IsNullOrWhiteSpace(directory))
                 throw new InvalidOperationException("MelonLoader did not provide a plugin assembly directory.");
-            path = Path.GetFullPath(directory);
+            path = System.IO.Path.GetFullPath(directory);
             Directory.CreateDirectory(path);
         }
 

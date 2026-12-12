@@ -24,14 +24,15 @@ namespace UiPreview
                 && info.Contains("SpectreReplay.Loader.UMM.UmmEntry.Load", StringComparison.Ordinal),
                 "LDR01 UMM manifest points to its separate loader entry", ref failures);
 
-            Check(coreProject.Contains("<TargetFramework>net481</TargetFramework>", StringComparison.Ordinal)
+            Check(coreProject.Contains("<TargetFramework>netstandard2.1</TargetFramework>", StringComparison.Ordinal)
+                && coreProject.Contains("<DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>", StringComparison.Ordinal)
+                && coreProject.Contains("Reference Include=\"netstandard\"", StringComparison.Ordinal)
                 && !coreProject.Contains("Reference Include=\"UnityModManager\"", StringComparison.Ordinal)
-                && coreProject.Contains("Microsoft.NETFramework.ReferenceAssemblies", StringComparison.Ordinal)
                 && !main.Contains("UnityModManagerNet", StringComparison.Ordinal),
-                "LDR02 shared core targets the loader-compatible framework without UMM API references", ref failures);
+                "LDR02 shared core targets the game's netstandard2.1 API without UMM references", ref failures);
 
             Check(ummProject.Contains("ProjectReference Include=\"..\\SpectreReplay\\SpectreReplay.csproj\"", StringComparison.Ordinal)
-                && ummProject.Contains("Microsoft.NETFramework.ReferenceAssemblies", StringComparison.Ordinal)
+                && ummProject.Contains("<TargetFramework>netstandard2.1</TargetFramework>", StringComparison.Ordinal)
                 && ummProject.Contains("UnityModManager.dll", StringComparison.Ordinal)
                 && ummEntry.Contains("Main.Initialize(new UmmHost(entry))", StringComparison.Ordinal)
                 && ummEntry.Contains("entry.OnToggle", StringComparison.Ordinal)
@@ -39,8 +40,8 @@ namespace UiPreview
                 "LDR03 UMM adapter forwards lifecycle and references the shared core", ref failures);
 
             Check(melonProject.Contains("ProjectReference Include=\"..\\SpectreReplay\\SpectreReplay.csproj\"", StringComparison.Ordinal)
+                && melonProject.Contains("<TargetFramework>netstandard2.1</TargetFramework>", StringComparison.Ordinal)
                 && melonProject.Contains("MelonLoader.dll", StringComparison.Ordinal)
-                && melonProject.Contains("Microsoft.NETFramework.ReferenceAssemblies", StringComparison.Ordinal)
                 && melonProject.Contains("UnityEngine.CoreModule.dll", StringComparison.Ordinal)
                 && melonEntry.Contains("[assembly: MelonInfo", StringComparison.Ordinal)
                 && melonEntry.Contains("Main.Initialize(host)", StringComparison.Ordinal)

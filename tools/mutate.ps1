@@ -6165,9 +6165,9 @@ switch ($Which) {
         ReplaceExact 'SpectreReplay.Loader.Melon/SpectreReplay.Loader.Melon.csproj' 'Reference Include="UnityEngine.CoreModule"' 'Reference Include="UnityEngine.UnavailableModule"'
     }
     'MUT-LDR8-FRAMEWORK' {
-        # Every net481 project needs the reference-assembly package when the developer pack is not installed.
+        # The core must compile against the game's netstandard2.1 contract, not the host framework facade.
         Backup 'SpectreReplay/SpectreReplay.csproj'
-        ReplaceExact 'SpectreReplay/SpectreReplay.csproj' '<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies"' '<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.Broken"'
+        ReplaceExact 'SpectreReplay/SpectreReplay.csproj' 'Reference Include="netstandard"' 'Reference Include="netstandard.Broken"'
     }
     'MUT-LDR9-RELEASE-PATHS' {
         # The download artifact strips the repository-root prefix before this release job packages its files.

@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net481</TargetFramework>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <LangVersion>preview</LangVersion>
     <OutputType>Library</OutputType>
     <RootNamespace>SpectreReplay</RootNamespace>
@@ -46,10 +47,30 @@
 
   <!-- 全部游戏/loader 引用 Private=false：它们由各自的运行时提供，不能混进产品包。 -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <Reference Include="mscorlib">
+      <HintPath>$(AdofaiLibsRoot)\mscorlib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System">
+      <HintPath>$(AdofaiLibsRoot)\System.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Core">
+      <HintPath>$(AdofaiLibsRoot)\System.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Numerics">
+      <HintPath>$(AdofaiLibsRoot)\System.Numerics.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Numerics.Vectors">
+      <HintPath>$(AdofaiLibsRoot)\System.Numerics.Vectors.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Drawing">
+      <HintPath>$(AdofaiLibsRoot)\System.Drawing.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <!-- BrotliStream 编译期需要游戏提供的实现程序集。这个 dll 游戏自带（Managed\System.IO.Compression.dll，
          114688 B），已核实里面 BrotliStream 是 TypeDef 而非 TypeRef —— 也就是说
          运行时确实有实现，不是空转发。Private=false 保证不拷贝进输出目录。 -->
@@ -75,6 +96,10 @@
     </Reference>
     <Reference Include="System.IO.Compression">
       <HintPath>$(AdofaiLibsRoot)\System.IO.Compression.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="netstandard">
+      <HintPath>$(AdofaiLibsRoot)\netstandard.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine">

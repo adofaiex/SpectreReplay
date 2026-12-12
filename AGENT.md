@@ -4,7 +4,7 @@
 > 读完这份就该能改代码、能判断自己有没有真的改对。深挖时看结尾的文档索引。
 > 约定：本文里的路径统一用 `/`，在 PowerShell 里两种分隔符等价。
 
-**English tl;dr.** ADOFAI replay / record / render mod for UnityModManager and MelonLoader (`net481`, game `r150`, Unity `6000.3.25f1`). Shared core has no loader API reference; adapters live in separate assemblies. Build: `dotnet build SpectreReplay.slnx -c Release`. Gate: `tools/verify.ps1` — never trust a green you did not run, and 0 assertions means no verdict. Every new assertion needs a mutant that turns it red (`tools/mutate.ps1 -Which MUT-X`; exit code `2` means the mutant never applied). Localization is generated: edit `tools/i18n/source.json`, run `tools/i18n/gen-locdata.ps1`, never hand-edit `Ui/LocData.cs`. New copy goes only into source.json (see §6.6). Replay files are encrypted and versioned: add, do not change; old files must keep loading.
+**English tl;dr.** ADOFAI replay / record / render mod for UnityModManager and MelonLoader (`netstandard2.1`, game `r150`, Unity `6000.3.25f1`). Shared core has no loader API reference; adapters live in separate assemblies. Build: `dotnet build SpectreReplay.slnx -c Release`. Gate: `tools/verify.ps1` — never trust a green you did not run, and 0 assertions means no verdict. Every new assertion needs a mutant that turns it red (`tools/mutate.ps1 -Which MUT-X`; exit code `2` means the mutant never applied). Localization is generated: edit `tools/i18n/source.json`, run `tools/i18n/gen-locdata.ps1`, never hand-edit `Ui/LocData.cs`. New copy goes only into source.json (see §6.6). Replay files are encrypted and versioned: add, do not change; old files must keep loading.
 
 ## 0. 一句话和三条铁律
 
@@ -20,7 +20,7 @@
 
 | 项 | 值 | 原因 |
 |---|---|---|
-| 目标框架 | 核心与适配器均为 `net481`，`LangVersion preview`，`Deterministic` | UMM 与 MelonLoader 共用共享核心；游戏以 Mono 运行 |
+| 目标框架 | 核心与适配器均为 `netstandard2.1`，`LangVersion preview`，`Deterministic` | 与游戏 Unity 模块的 API 面一致，UMM 与 MelonLoader 共用共享核心 |
 | 游戏基线 | ADOFAI `3.4.0`（build r150），Unity `6000.3.25f1`，UMM `0.33` / MelonLoader | `info.json` 的 `GameVersion` |
 | 构建工具 | .NET SDK 10（`SpectreReplay.slnx` 只有新版 SDK 能开） | 仓库用 slnx |
 | 游戏依赖 | `D:/Projects/adofai-libs`（放在**仓库的上一层**，`..\..\adofai-libs`） | csproj 的 `HintPath` 全是相对路径；可用 `ADOFAI_LIBS` 覆盖。**git 历史按官方更新存旧版反编译**：查 3.4.0 之前的游戏代码用 `git show <hash>:source/...` 逐提交看枚举时代（`feeed7081` = r148，`releaseNumber=148`） |
@@ -39,7 +39,7 @@ SpectreReplay/
   Main.cs                 共享入口：Initialize/OnToggle 装配与拆卸（顺序见 §8.6）
   Loader/IModLoaderHost.cs loader-neutral host contract
   info.json               UMM 模组元数据：Id / EntryMethod / GameVersion / Version
-  SpectreReplay.csproj    net481 共享核心
+  SpectreReplay.csproj    netstandard2.1 共享核心
 SpectreReplay.Loader.UMM/ UMM 入口适配器与 UMM-only API
 SpectreReplay.Loader.Melon/ MelonLoader 入口适配器与 Melon-only API
   Patch/Shared/           补丁基础设施（可被别的模组复用）

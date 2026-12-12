@@ -82,7 +82,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # 一个闸门跑完全部离线验证：共享核心 + UMM/MelonLoader adapters 构建（net481）+
+      # 一个闸门跑完全部离线验证：共享核心 + UMM/MelonLoader adapters 构建（netstandard2.1）+
       # 离线预览套件（net10.0-windows）+ 6 个只读审计。
       # -Ci 只跳过两项依赖本机安装的检查（Steam 部署一致性、上游工作区干净），
       # 其余照常全跑——这与「绿着的闸门其实有几项没跑」的忌讳一致。
