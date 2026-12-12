@@ -96,7 +96,7 @@ internal static class CpuRetryCheck
             "CpuRetryUsed", "CpuRetryRange", "CpuRetryReason", "CpuRetrySettings", "Installed", "TryStartRender",
             "TryStartQueued", "StartRenderInternal", "RequestCpuRetry", "StartCpuRetry", "CancelRender", "CloseJob", "ResetSnapshot");
         string jobMembers = Members(Type(job, "VideoRenderJob"), "Launch", "RequestCancel", "ReportEnd", "TearDown");
-        string mainMembers = Members(Type(Read("Main.cs"), "Main"), "Teardown", "OnToggle", "OnQuitting");
+        string mainMembers = Members(Type(Read("Main.cs"), "Main"), "Teardown", "RetainEffectRemoverSaveProtectionForMelonUnload", "OnToggle", "OnQuitting");
         string disable = Members(Type(Read("Features/EffectRemover/EffectRemover.cs"), "EffectRemover"), "TryPrepareForDisable");
         return """
 using System;
@@ -124,6 +124,9 @@ __MAIN__
     }
 }
 namespace SpectreReplay.Features.EffectRemover {
+    internal static class Patch_LevelDataCopySafety { }
+    internal static class Patch_EditorLoadGameScene { }
+    internal static class Patch_EffectDataSafety { }
     internal static partial class EffectRemover {
 __DISABLE__
     }
@@ -465,6 +468,8 @@ namespace SpectreReplay.PatchShared {
         internal static string LogTag;
         internal static int ApplyFailureCount;
         internal static void UnpatchAll() { }
+        internal static void UnpatchAllExcept(params Type[] preservedPatchClasses) { }
+        internal static bool IsApplied(Type patchClass) => true;
         internal static void Initialize(object assembly) { }
         internal static void Configure(object assembly, int release, int minimum, int maximum) { }
         internal static void SetFeatureToggle(string key, Func<bool> value) { }

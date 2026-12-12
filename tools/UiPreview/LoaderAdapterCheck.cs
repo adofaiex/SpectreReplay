@@ -80,7 +80,7 @@ namespace UiPreview
                 "LDR09 MelonLoader unregister keeps an independent save guard and releases shared loader state", ref failures);
 
             int teardownStart = main.IndexOf("private static bool Teardown(", StringComparison.Ordinal);
-            int teardownEnd = main.IndexOf("private static void RetainEffectRemoverSaveProtectionForMelonUnload()", teardownStart < 0 ? 0 : teardownStart, StringComparison.Ordinal);
+            int teardownEnd = main.IndexOf("private static bool RetainEffectRemoverSaveProtectionForMelonUnload()", teardownStart < 0 ? 0 : teardownStart, StringComparison.Ordinal);
             string teardown = teardownStart >= 0 && teardownEnd > teardownStart
                 ? main.Substring(teardownStart, teardownEnd - teardownStart)
                 : string.Empty;
