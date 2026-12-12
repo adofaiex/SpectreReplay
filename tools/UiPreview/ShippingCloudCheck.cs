@@ -50,7 +50,7 @@ internal static class ShippingCloudCheck
                 + (methods.Contains("CompleteStartupConfigInitialization(", StringComparison.Ordinal) ? "internal static void CompleteProxy() => CompleteStartupConfigInitialization();" : "internal static void CompleteProxy() {}");
             proxies += methods.Contains("CancelStartupRestore(", StringComparison.Ordinal) ? "internal static void CancelProxy() => CancelStartupRestore();" : "internal static void CancelProxy() {}";
             bool teardownHook = main.Members.OfType<MethodDeclarationSyntax>()
-                .Single(m => m.Identifier.ValueText == "Teardown" && m.ParameterList.Parameters.Count == 0)
+                .Single(m => m.Identifier.ValueText == "Teardown")
                 .DescendantNodes().OfType<InvocationExpressionSyntax>()
                 .Any(call => call.Expression.ToString().EndsWith("CloudReplay.CancelStartupRestore", StringComparison.Ordinal));
             string source = Fixture.Replace("__TEARDOWN_HOOK__", teardownHook ? "true" : "false").Replace("__PROXIES__", proxies).Replace("__FIELDS__", fields).Replace("__METHODS__", methods)

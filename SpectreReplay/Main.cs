@@ -193,9 +193,7 @@ namespace SpectreReplay
         /// 会调用它，之后 UMM 还可能再发一次 OnToggle(false)。
         /// 每一步都单独 try：某一步抛异常不能阻断后面的补丁卸载/线程停止。
         /// </summary>
-        private static bool Teardown() => Teardown(forceForLoaderUnload: false);
-
-        private static bool Teardown(bool forceForLoaderUnload)
+        private static bool Teardown(bool forceForLoaderUnload = false)
         {
             bool renderWasInstalled = Features.VideoRender.VideoRender.Installed;
             bool saveProtectionReady = true;

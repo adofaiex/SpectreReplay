@@ -5888,8 +5888,8 @@ switch ($Which) {
     'MUT-FLC09' {
         # LC17: Teardown closes render entry only after synchronous stop callbacks.
         Backup 'Main.cs'
-        ReplaceAfter 'Main.cs' 'private static bool Teardown()' '            Features.VideoRender.VideoRender.Installed = false;' ''
-        ReplaceAfter 'Main.cs' 'private static bool Teardown()' '            Features.VideoRender.RenderControl.Uninstall();' "            Features.VideoRender.VideoRender.Installed = false;`n            Features.VideoRender.RenderControl.Uninstall();"
+        ReplaceAfter 'Main.cs' 'private static bool Teardown(bool forceForLoaderUnload = false)' '            Features.VideoRender.VideoRender.Installed = false;' ''
+        ReplaceAfter 'Main.cs' 'private static bool Teardown(bool forceForLoaderUnload = false)' '            Features.VideoRender.RenderControl.Uninstall();' "            Features.VideoRender.VideoRender.Installed = false;`n            Features.VideoRender.RenderControl.Uninstall();"
     }
     'MUT-FLC10' {
         # LC21: refused disable leaves the previous enabled entry closed.
