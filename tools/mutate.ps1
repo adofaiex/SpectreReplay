@@ -3490,12 +3490,7 @@ switch ($Which) {
     'MUT-EF2' {
         # 关闭模组时不还原去特效谱面。玩家退出模组再保存，写回的是剥过特效的版本。
         Backup 'Main.cs'
-        ReplaceExact 'Main.cs' '            if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())
-            {
-                // UMM 拒绝禁用时补丁与控制服务仍在；恢复入口，但收尾回调期间仍须关门。
-                Features.VideoRender.VideoRender.Installed = renderWasInstalled;
-                return false;
-            }' ''
+        ReplaceExact 'Main.cs' '            if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())' '            if (Features.EffectRemover.EffectRemover.TryPrepareForDisable())'
     }
     'MUT-WS1' {
         # 写入安全回归：配置保存退回直接 WriteAllText。崩溃/断电会留下

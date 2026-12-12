@@ -439,6 +439,7 @@ namespace SpectreReplay.Features.EffectRemover {
         internal static bool ModDisabled;
         private static void RestoreOriginalLevelData() { if (RenderRepairFixture_RenderLifecycle.RejectDisable) throw new InvalidOperationException("controlled save-guard handoff failure"); }
         private static bool HasProtectedEditorData() => false;
+        internal static void PrepareForForcedUnload() { ModDisabled = true; }
         internal static void ResumeAfterEnable() { }
         internal static void RestoreEditorSaveButtons() { }
     }

@@ -17,7 +17,8 @@ internal static class RenderRepairCheck
     internal static bool RejectsUnsafeDisable(string source)
     {
         var teardown = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes()
-            .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Teardown");
+            .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Teardown"
+                && m.ParameterList.Parameters.Count == 0);
         var unpatch = teardown.DescendantNodes().OfType<InvocationExpressionSyntax>()
             .FirstOrDefault(n => n.Expression.ToString() == "SpectrePatchHub.UnpatchAll");
         return unpatch != null && teardown.DescendantNodes().OfType<IfStatementSyntax>().Any(guard =>

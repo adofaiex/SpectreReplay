@@ -86,6 +86,11 @@ $cSpectreCallerNotPorted = @(
     'CodeToGoogleDocCode','CodeToLang','FillColor','Save'
 )
 
+# Main is scanned in isolation from the loader adapters; this public entry point
+# is intentionally called from the MelonLoader adapter in another assembly.
+$melonEntryPath = Join-Path $root 'SpectreReplay.Loader.Melon\MelonEntry.cs'
+$melonEntrySource = if (Test-Path $melonEntryPath) { [IO.File]::ReadAllText($melonEntryPath) } else { '' }
+
 $rows = @()
 foreach ($f in $files) {
     $text = $stripped[$f.FullName]
@@ -118,6 +123,8 @@ foreach ($f in $files) {
         if ($relForCat -match '\\Patch') { $cat = 'A 补丁（Harmony 扫属性发现）' }
         elseif ($pluginCallbackNames -contains $name) { $cat = 'A 插件回调（反射调用）' }
         elseif ($relForCat -match 'SpectreAPI') { $cat = 'B 公开 API 面' }
+        elseif ($relForCat -eq 'Main.cs' -and $name -eq 'ShutdownForMelonUnload' -and
+            $melonEntrySource -match 'Main\.ShutdownForMelonUnload\s*\(') { $cat = 'A MelonLoader adapter lifecycle entry point' }
         # AudioRecorder.VerifyAudioFile 是公开类上的 public 方法；回放装载现用一次性快照字节
         # 校验，但此兼容面仍对外可见，不能因本模组不再内部调用就当成漏接线。
         elseif ($relForCat -eq 'State\AudioRecorder.cs' -and $name -eq 'VerifyAudioFile') { $cat = 'B 公开 API 面（兼容入口）' }
