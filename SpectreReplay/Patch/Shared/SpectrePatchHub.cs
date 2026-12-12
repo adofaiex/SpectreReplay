@@ -326,6 +326,27 @@ internal static class SpectrePatchHub
         }
     }
 
+    public static void UnpatchAllExcept(params Type[] preservedPatchClasses)
+    {
+        AsyncLog.Stop();
+        var preserved = new HashSet<Type>(preservedPatchClasses ?? Array.Empty<Type>());
+        lock (_lock)
+        {
+            for (int i = _specs.Count - 1; i >= 0; i--)
+            {
+                Spec spec = _specs[i];
+                if (spec.Applied && spec.PatchMethod != null
+                    && preserved.Contains(spec.PatchMethod.DeclaringType))
+                    continue;
+
+                if (spec.Applied)
+                    Unapply(spec);
+                if (!spec.Applied)
+                    _specs.RemoveAt(i);
+            }
+        }
+    }
+
     // 某功能当前是否可用（所有相关补丁解析/应用正常）。UI 可用来显示功能可用性；
     // 多值 Feature 的 spec 只要含有该功能名即算相关
     public static bool IsAvailable(string feature)

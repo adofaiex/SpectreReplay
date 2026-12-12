@@ -10,7 +10,9 @@ namespace UiPreview
             string root = Directory.GetParent(projectDirectory).FullName;
             string info = File.ReadAllText(Path.Combine(projectDirectory, "info.json"));
             string coreProject = File.ReadAllText(Path.Combine(projectDirectory, "SpectreReplay.csproj"));
-            string main = File.ReadAllText(Path.Combine(projectDirectory, "Main.cs"));
+            string main = File.ReadAllText(Path.Combine(projectDirectory, "Main.cs")).Replace("\r\n", "\n");
+            string patchHub = File.ReadAllText(Path.Combine(projectDirectory, "Patch", "Shared", "SpectrePatchHub.cs")).Replace("\r\n", "\n");
+            string effectPatches = File.ReadAllText(Path.Combine(projectDirectory, "Features", "EffectRemover", "Patch_EffectRemover.cs")).Replace("\r\n", "\n");
             string modernWindow = File.ReadAllText(Path.Combine(projectDirectory, "Ui", "ModernSettingsWindow.cs"));
             string ummProject = File.ReadAllText(Path.Combine(root, "SpectreReplay.Loader.UMM", "SpectreReplay.Loader.UMM.csproj"));
             string ummEntry = File.ReadAllText(Path.Combine(root, "SpectreReplay.Loader.UMM", "UmmEntry.cs"));
@@ -76,6 +78,34 @@ namespace UiPreview
                 && forcedPrepare.Contains("ModDisabled = true;", StringComparison.Ordinal)
                 && forcedPrepare.Contains("DisabledEffectSaveGuard.Install();", StringComparison.Ordinal),
                 "LDR09 MelonLoader unregister keeps an independent save guard and releases shared loader state", ref failures);
+
+            int teardownStart = main.IndexOf("private static bool Teardown(", StringComparison.Ordinal);
+            int teardownEnd = main.IndexOf("private static void RetainEffectRemoverSaveProtectionForMelonUnload()", teardownStart < 0 ? 0 : teardownStart, StringComparison.Ordinal);
+            string teardown = teardownStart >= 0 && teardownEnd > teardownStart
+                ? main.Substring(teardownStart, teardownEnd - teardownStart)
+                : string.Empty;
+            int retainStart = teardownEnd;
+            int retainEnd = main.IndexOf("private static bool OnToggle(", retainStart < 0 ? 0 : retainStart, StringComparison.Ordinal);
+            string retainProtection = retainStart >= 0 && retainEnd > retainStart
+                ? main.Substring(retainStart, retainEnd - retainStart)
+                : string.Empty;
+            Check(teardown.Contains("preserveCoreSavePatches = true;", StringComparison.Ordinal)
+                && teardown.Contains("saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();", StringComparison.Ordinal)
+                && teardown.Contains("if (!preserveCoreSavePatches)\n                SpectrePatchHub.UnpatchAll();", StringComparison.Ordinal)
+                && forcedShutdown.Contains("saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();", StringComparison.Ordinal)
+                && retainProtection.Contains("UnpatchAllExcept(", StringComparison.Ordinal)
+                && retainProtection.Contains("Patch_LevelDataCopySafety", StringComparison.Ordinal)
+                && retainProtection.Contains("Patch_EffectDataSafety", StringComparison.Ordinal)
+                && retainProtection.Contains("IsApplied(typeof(Features.EffectRemover.Patch_LevelDataCopySafety))", StringComparison.Ordinal)
+                && retainProtection.Contains("IsApplied(typeof(Features.EffectRemover.Patch_EffectDataSafety))", StringComparison.Ordinal)
+                && patchHub.Contains("public static void UnpatchAllExcept(params Type[] preservedPatchClasses)", StringComparison.Ordinal)
+                && patchHub.Contains("preserved.Contains(spec.PatchMethod.DeclaringType)", StringComparison.Ordinal)
+                && effectPatches.Contains("class Patch_LevelDataCopySafety", StringComparison.Ordinal)
+                && effectPatches.Contains("class Patch_EffectDataSafety", StringComparison.Ordinal)
+                && effectPatches.Contains("Safety.Copy(__instance, __result)", StringComparison.Ordinal)
+                && effectPatches.Contains("OnFileWritePrefix(path)", StringComparison.Ordinal)
+                && effectRemover.Contains("private static bool Enabled => !ModDisabled && Settings.EffectRemoverOn;", StringComparison.Ordinal),
+                "LDR10 MelonLoader guard-install failure retains existing save and history protection", ref failures);
 
             Check(!modernWindow.Contains("UnityModManagerNet", StringComparison.Ordinal)
                 && modernWindow.Contains("Main.Loader", StringComparison.Ordinal)

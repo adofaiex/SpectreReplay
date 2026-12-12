@@ -116,7 +116,7 @@ internal static class EffectRemover
         "missTag", "tooEarlyTag", "tooLateTag", "lossTag"
     };
 
-    private static bool Enabled => Settings.EffectRemoverOn;
+    private static bool Enabled => !ModDisabled && Settings.EffectRemoverOn;
 
     // Undo/Redo 会换对象；保存与还原始终查询当前对象的记录，不能查询最近一次 Decode。
     private static LevelData CurrentLevelData

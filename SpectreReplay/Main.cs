@@ -125,6 +125,7 @@ namespace SpectreReplay
             if (!initialized) return true;
 
             bool saveProtectionReady = true;
+            bool emergencySaveGuardInstalled = false;
             try
             {
                 if (IsEnabled) saveProtectionReady = Teardown(forceForLoaderUnload: true);
@@ -136,11 +137,37 @@ namespace SpectreReplay
                 try
                 {
                     Features.EffectRemover.EffectRemover.PrepareForForcedUnload();
+                    saveProtectionReady = true;
+                    emergencySaveGuardInstalled = true;
                     UnityEngine.Debug.LogWarning("[SpectreReplay] Installed the emergency save guard after forced shutdown failed.");
                 }
                 catch (Exception guardError)
                 {
                     UnityEngine.Debug.LogError("[SpectreReplay] Emergency save guard installation failed: " + guardError);
+                    try
+                    {
+                        saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();
+                    }
+                    catch (Exception retentionError)
+                    {
+                        UnityEngine.Debug.LogError("[SpectreReplay] Could not retain existing save protection during forced shutdown: " + retentionError);
+                    }
+                }
+                try
+                {
+                    if (emergencySaveGuardInstalled) SpectrePatchHub.UnpatchAll();
+                }
+                catch (Exception hubError)
+                {
+                    UnityEngine.Debug.LogError("[SpectreReplay] Could not finish patch cleanup during forced shutdown: " + hubError);
+                }
+                try
+                {
+                    PatchManager.UnpatchAll();
+                }
+                catch (Exception patchManagerError)
+                {
+                    UnityEngine.Debug.LogError("[SpectreReplay] Could not remove manual patches during forced shutdown: " + patchManagerError);
                 }
             }
             finally
@@ -197,6 +224,7 @@ namespace SpectreReplay
         {
             bool renderWasInstalled = Features.VideoRender.VideoRender.Installed;
             bool saveProtectionReady = true;
+            bool preserveCoreSavePatches = false;
             Features.VideoRender.VideoRender.Installed = false;
             Features.Cloud.CloudReplay.CancelStartupRestore();
             // 关模组等于设置页没了：把拖动期间攒下的改动先写掉
@@ -233,8 +261,9 @@ namespace SpectreReplay
                     }
                     catch (Exception ex)
                     {
-                        saveProtectionReady = false;
                         UnityEngine.Debug.LogError("[SpectreReplay] MelonLoader cannot cancel unregister and the emergency save guard failed: " + ex);
+                        preserveCoreSavePatches = true;
+                        saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();
                     }
                 }
                 else
@@ -247,7 +276,8 @@ namespace SpectreReplay
             Features.VideoRender.RenderControl.Uninstall();
             Ui.ModernSettingsWindow.Destroy();
             SpectreState.SetGetKeyAsyncEnabled(false);
-            SpectrePatchHub.UnpatchAll();
+            if (!preserveCoreSavePatches)
+                SpectrePatchHub.UnpatchAll();
             PatchManager.UnpatchAll();
             Features.VideoRender.HdrProbe.Stop();
             MainThread.Uninstall();
@@ -259,6 +289,16 @@ namespace SpectreReplay
             try { Features.EffectRemover.EffectRemover.RestoreEditorSaveButtons(); }
             catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时恢复编辑器保存按钮失败：" + ex.Message); }
             return saveProtectionReady;
+        }
+
+        private static bool RetainEffectRemoverSaveProtectionForMelonUnload()
+        {
+            SpectrePatchHub.UnpatchAllExcept(
+                typeof(Features.EffectRemover.Patch_LevelDataCopySafety),
+                typeof(Features.EffectRemover.Patch_EditorLoadGameScene),
+                typeof(Features.EffectRemover.Patch_EffectDataSafety));
+            return SpectrePatchHub.IsApplied(typeof(Features.EffectRemover.Patch_LevelDataCopySafety))
+                && SpectrePatchHub.IsApplied(typeof(Features.EffectRemover.Patch_EffectDataSafety));
         }
 
         private static bool OnToggle(bool isToggled)
