@@ -357,8 +357,8 @@ sealed class SpectrePatchAttribute : Attribute
     public int DisableAfterExceptions;
     public MethodInfo PatchMethod;
 }
-enum PatchType { Prefix, Postfix, Transpiler, Finalizer }
-enum PatchPriority { None, Normal }
+public enum PatchType { Prefix, Postfix, Transpiler, Finalizer }
+public enum PatchPriority { None, Normal }
 static class AccessTools { public static Type TypeByName(string n) => null; }
 static class AsyncLog { public static void Start() {} public static void Stop() {} public static void Warning(string text) {} }
 public static class Fixture

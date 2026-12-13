@@ -352,19 +352,22 @@ public static class RenderRepairFixture_MelonEntry
         second.OnInitializeMelon();
         second.OnUpdate();
         bool registered = waited && resumed && Main.IsEnabled && Main.Starts == 3 && Main.Stops == 2;
+        int previousDisableAttempts = Main.DisableAttempts;
         Main.FailDisable = true;
         original.Value = false;
         second.OnUpdate();
         second.OnUpdate();
-        bool pending = !original.Value && Main.CleanupPending && Main.DisableAttempts == 1 && Main.CleanupRetries == 0;
+        bool pending = !original.Value && Main.CleanupPending
+            && Main.DisableAttempts == previousDisableAttempts + 1 && Main.CleanupRetries == 0;
         UnityEngine.Time.realtimeSinceStartup = 15f;
         second.OnUpdate();
-        pending &= Main.CleanupPending && Main.DisableAttempts == 1 && Main.CleanupRetries == 1;
+        pending &= Main.CleanupPending && Main.DisableAttempts == previousDisableAttempts + 1 && Main.CleanupRetries == 1;
         Main.FailDisable = false;
         second.OnUpdate();
         UnityEngine.Time.realtimeSinceStartup = 19f;
         second.OnUpdate();
-        pending &= Main.CleanupRetries == 1 && Main.CleanupPending && Main.DisableAttempts == 1;
+        pending &= Main.CleanupRetries == 1 && Main.CleanupPending
+            && Main.DisableAttempts == previousDisableAttempts + 1;
         UnityEngine.Time.realtimeSinceStartup = 20f;
         second.OnUpdate();
         pending &= Main.CleanupRetries == 2 && !Main.CleanupPending;
