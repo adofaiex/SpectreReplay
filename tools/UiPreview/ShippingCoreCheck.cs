@@ -461,6 +461,7 @@ public static class Fixture
             && !ReferenceEquals(_specs[0], originalManual) && ! _specs[0].Applied
             && _specs[0].PatchMethod == replacementMethod && !originalManual.Applied;
 
+        _specs.Clear();
         FailingUnpatchIds.Add("stubborn");
         var protectedPatch = new Spec { Id = "protected", PatchMethod = typeof(Guard).GetMethod(nameof(Guard.Save)), Applied = true };
         stubborn = new Spec { Id = "stubborn", PatchMethod = typeof(Targets).GetMethod(nameof(Targets.Found)), Applied = true };
