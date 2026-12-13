@@ -61,7 +61,7 @@ internal static class CpuRetryCheck
                 Read("Features/VideoRender/Pipeline/RenderStageTiming.cs"),
                 Read("Features/VideoRender/Control/RenderControlJobs.cs"),
                 Read("Features/VideoRender/Pipeline/EncoderPreStartOwnership.cs"), LifecycleFixture);
-            total += 25;
+            total += 28;
         }
         catch (Exception ex) { Check(false, "⑤ 生命周期源码提取失败：" + ex.Message); }
 
@@ -96,8 +96,8 @@ internal static class CpuRetryCheck
             "CpuRetryUsed", "CpuRetryRange", "CpuRetryReason", "CpuRetrySettings", "Installed", "TryStartRender",
             "TryStartQueued", "StartRenderInternal", "RequestCpuRetry", "StartCpuRetry", "CancelRender", "CloseJob", "ResetSnapshot");
         string jobMembers = Members(Type(job, "VideoRenderJob"), "Launch", "RequestCancel", "ReportEnd", "TearDown");
-        string mainMembers = Members(Type(Read("Main.cs"), "Main"), "Teardown", "RetainEffectRemoverSaveProtectionForMelonUnload", "OnToggle", "OnQuitting");
-        string disable = Members(Type(Read("Features/EffectRemover/EffectRemover.cs"), "EffectRemover"), "TryPrepareForDisable");
+        string mainMembers = Members(Type(Read("Main.cs"), "Main"), "ShutdownForMelonUnload", "Teardown", "RetainEffectRemoverSaveProtectionForMelonUnload", "OnToggle", "OnQuitting");
+        string disable = Members(Type(Read("Features/EffectRemover/EffectRemover.cs"), "EffectRemover"), "TryPrepareForDisable", "PrepareForForcedUnload");
         return """
 using System;
 using System.IO;
@@ -149,7 +149,7 @@ using SpectreReplay.Features.VideoRender;
 public static class RenderRepairFixture_RenderLifecycle
 {
     public static Action ReleaseHook, StopHook, FlushHook;
-    public static bool RejectDisable, FailWindow, InstalledAtControlInstall;
+    public static bool RejectDisable, FailWindow, FailEmergencyGuard, InstalledAtControlInstall;
     private static readonly List<string> results = new();
     private static void Check(bool ok, string label) => results.Add((ok ? "✓ " : "✗ ") + label);
     private static RenderControlResult Status(string id) => RenderControlJobs.Status(id, 0);
@@ -158,7 +158,14 @@ public static class RenderRepairFixture_RenderLifecycle
         ReleaseHook = StopHook = FlushHook = null;
         SpectreAPI.Finished = null;
         SpectreAPI.FinishedCount = 0;
-        RejectDisable = FailWindow = false;
+        RejectDisable = FailWindow = FailEmergencyGuard = false;
+        Main.ResetLoaderSession();
+        SpectreReplay.Features.EffectRemover.EffectRemover.ModDisabled = false;
+        SpectreReplay.Features.EffectRemover.DisabledEffectSaveGuard.InstallCalls = 0;
+        SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied = true;
+        SpectreReplay.PatchShared.SpectrePatchHub.CopyPatchApplied = true;
+        SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls = 0;
+        SpectreReplay.PatchShared.SpectrePatchHub.RetainCalls = 0;
         VideoRender.CloseJob();
         VideoRender.Installed = Settings.RenderOn = true;
         VideoRender.CpuRetryPending = VideoRender.CpuRetryUsed = VideoRender.ForceCpuNextRun = false;
@@ -299,6 +306,28 @@ public static class RenderRepairFixture_RenderLifecycle
         FailWindow = RejectDisable = false;
         Check(Main.Toggle(true) && VideoRender.TryStartRender(VideoRender.RenderRange.Full), "LC25 successful enable recovers after failed enable cleanup");
         VideoRender.Job?.Cleanup();
+
+        Reset(); Main.Toggle(true); RejectDisable = true;
+        Check(Main.Unload() && Main.LoaderSessionReleased && !VideoRender.Installed && !RenderControl.Installed
+            && SpectreReplay.Features.EffectRemover.EffectRemover.ModDisabled
+            && SpectreReplay.Features.EffectRemover.DisabledEffectSaveGuard.InstallCalls == 1
+            && SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls == 1,
+            "LC26 forced shutdown entry installs the emergency guard after handoff failure before releasing loader state");
+
+        Reset(); Main.Toggle(true); RejectDisable = FailEmergencyGuard = true;
+        Check(Main.Unload() && Main.LoaderSessionReleased && !VideoRender.Installed && !RenderControl.Installed
+            && SpectreReplay.Features.EffectRemover.EffectRemover.ModDisabled
+            && SpectreReplay.Features.EffectRemover.DisabledEffectSaveGuard.InstallCalls == 1
+            && SpectreReplay.PatchShared.SpectrePatchHub.RetainCalls == 1
+            && SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls == 0
+            && SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied
+            && SpectreReplay.PatchShared.SpectrePatchHub.CopyPatchApplied,
+            "LC27 forced shutdown entry retains core save and history patches when emergency guard installation fails");
+
+        Reset(); Main.Toggle(true); RejectDisable = FailEmergencyGuard = true;
+        SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied = false;
+        Check(!Main.Unload() && Main.LoaderSessionReleased && !VideoRender.Installed && !RenderControl.Installed,
+            "LC28 unconfirmed save protection returns failure while forced shutdown still clears loader state");
         return results.ToArray();
     }
 }
@@ -325,6 +354,10 @@ namespace UnityEngine {
         public static void LogWarning(object value) { }
         public static void LogError(object value) { }
         public static void LogException(Exception value) { }
+    }
+    public static class Application {
+        public static event Func<bool> wantsToQuit;
+        public static event Action quitting;
     }
 }
 public static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
@@ -362,7 +395,19 @@ namespace SpectreReplay {
     public static partial class Main {
         public static IModLoaderHost Loader = new LoaderStub();
         public static bool IsEnabled;
+        private static bool initialized;
+        private static readonly object LoaderLock = new();
+        private const string ActiveLoaderKey = "SpectreReplay.RenderLifecycleFixture.ActiveLoader";
+        public static void ResetLoaderSession() {
+            Loader = new LoaderStub();
+            initialized = true;
+            IsEnabled = false;
+            AppDomain.CurrentDomain.SetData(ActiveLoaderKey, "fixture");
+        }
+        public static bool LoaderSessionReleased => !initialized && !IsEnabled && Loader == null
+            && AppDomain.CurrentDomain.GetData(ActiveLoaderKey) == null;
         public static bool Toggle(bool enabled) => OnToggle(enabled);
+        public static bool Unload() => ShutdownForMelonUnload();
         public static void Quit() => OnQuitting();
     }
     internal static class MainThread { public static void Install() { } public static void Uninstall() { } }
@@ -372,6 +417,7 @@ namespace SpectreReplay {
 namespace SpectreReplay.Features.Replay {
     public sealed class ReplayData { public List<int> HitSnapshots = new() { 1 }; public void Reset() { } }
     internal static class ManualSaveHotkey { public static void Reset() { } }
+    internal static class ReplaySaveShutdown { internal static bool WantsToQuit() => true; }
     internal static class KeyViewerBridge { public static void Reset() { } }
     internal static class CheryToolsKvBridge { public static void Reset() { } }
     internal static class ReplayInputBridge { public static void Reset() { } }
@@ -442,11 +488,17 @@ namespace SpectreReplay.Features.EffectRemover {
         internal static bool ModDisabled;
         private static void RestoreOriginalLevelData() { if (RenderRepairFixture_RenderLifecycle.RejectDisable) throw new InvalidOperationException("controlled save-guard handoff failure"); }
         private static bool HasProtectedEditorData() => false;
-        internal static void PrepareForForcedUnload() { ModDisabled = true; }
         internal static void ResumeAfterEnable() { }
         internal static void RestoreEditorSaveButtons() { }
     }
-    internal static class DisabledEffectSaveGuard { internal static void Install() { } }
+    internal static class DisabledEffectSaveGuard {
+        internal static int InstallCalls;
+        internal static void Install() {
+            InstallCalls++;
+            if (RenderRepairFixture_RenderLifecycle.FailEmergencyGuard)
+                throw new InvalidOperationException("controlled emergency guard installation failure");
+        }
+    }
 }
 namespace SpectreReplay.Features.Cloud {
     internal static class CloudReplay { internal static void CancelStartupRestore() { } internal static void PrepareForExit() { } internal static void RestoreOnStartup() { } }
@@ -467,9 +519,12 @@ namespace SpectreReplay.PatchShared {
     internal static class SpectrePatchHub {
         internal static string LogTag;
         internal static int ApplyFailureCount;
-        internal static void UnpatchAll() { }
-        internal static void UnpatchAllExcept(params Type[] preservedPatchClasses) { }
-        internal static bool IsApplied(Type patchClass) => true;
+        internal static bool SavePatchApplied, CopyPatchApplied;
+        internal static int UnpatchCalls, RetainCalls;
+        internal static void UnpatchAll() { UnpatchCalls++; SavePatchApplied = CopyPatchApplied = false; }
+        internal static void UnpatchAllExcept(params Type[] preservedPatchClasses) { RetainCalls++; }
+        internal static bool IsApplied(Type patchClass) => patchClass == typeof(SpectreReplay.Features.EffectRemover.Patch_EffectDataSafety)
+            ? SavePatchApplied : patchClass == typeof(SpectreReplay.Features.EffectRemover.Patch_LevelDataCopySafety) && CopyPatchApplied;
         internal static void Initialize(object assembly) { }
         internal static void Configure(object assembly, int release, int minimum, int maximum) { }
         internal static void SetFeatureToggle(string key, Func<bool> value) { }

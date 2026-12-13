@@ -84,6 +84,11 @@ namespace UiPreview
             string teardown = teardownStart >= 0 && teardownEnd > teardownStart
                 ? main.Substring(teardownStart, teardownEnd - teardownStart)
                 : string.Empty;
+            int handoffStart = teardown.IndexOf("if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())", StringComparison.Ordinal);
+            int handoffEnd = teardown.IndexOf("Features.VideoRender.RenderControl.Uninstall();", handoffStart < 0 ? 0 : handoffStart, StringComparison.Ordinal);
+            string forcedHandoff = handoffStart >= 0 && handoffEnd > handoffStart
+                ? teardown.Substring(handoffStart, handoffEnd - handoffStart)
+                : string.Empty;
             int retainStart = teardownEnd;
             int retainEnd = main.IndexOf("private static bool OnToggle(", retainStart < 0 ? 0 : retainStart, StringComparison.Ordinal);
             string retainProtection = retainStart >= 0 && retainEnd > retainStart
@@ -106,6 +111,13 @@ namespace UiPreview
                 && effectPatches.Contains("OnFileWritePrefix(path)", StringComparison.Ordinal)
                 && effectRemover.Contains("private static bool Enabled => !ModDisabled && Settings.EffectRemoverOn;", StringComparison.Ordinal),
                 "LDR10 MelonLoader guard-install failure retains existing save and history protection", ref failures);
+
+            Check(forcedHandoff.Contains("if (forceForLoaderUnload)", StringComparison.Ordinal)
+                && forcedHandoff.Contains("PrepareForForcedUnload();", StringComparison.Ordinal)
+                && forcedHandoff.Contains("preserveCoreSavePatches = true;", StringComparison.Ordinal)
+                && forcedHandoff.Contains("saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();", StringComparison.Ordinal)
+                && forcedHandoff.Contains("return false;", StringComparison.Ordinal),
+                "LDR11 failed save-protection handoff has a forced-loader path and retains core patches when the emergency guard fails", ref failures);
 
             Check(!modernWindow.Contains("UnityModManagerNet", StringComparison.Ordinal)
                 && modernWindow.Contains("Main.Loader", StringComparison.Ordinal)
