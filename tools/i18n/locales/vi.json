@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Luôn hiển thị số phím nhấn đồng thời tối đa trong kết quả",
     "replay.maxusedkeys.tip": "Trò chơi thường chỉ hiển thị dòng này sau khi nhấn hơn 10 phím cùng lúc; khi bật, mức tối đa sẽ xuất hiện trên mọi màn hình kết quả.",
     "timeline.floor.hint": "Ô",
+    "timeline.start.hint": "Từ",
+    "timeline.end.hint": "Đến",
     "playback.idle": "Chưa tải bản phát lại. Nhấn \"Phát lại\" ở một tệp bên dưới.",
     "playback.idle_err": "Lần tải trước thất bại: {0}",
     "playback.empty": "Chưa có bản phát lại. Hãy chơi một màn, bản ghi sẽ tự động được lưu.",

@@ -34,6 +34,9 @@ internal static class DisabledEffectSaveGuard
     private static Hook[] Hooks() => new[]
     {
         new Hook(AccessTools.Method(typeof(scnEditor), "SaveLevel"), nameof(SavePrefix), true),
+        // 导出会在写盘后直接复制原文件。只挡住写入会让游戏把旧谱面打进压缩包。
+        new Hook(AccessTools.Method(typeof(scnEditor), "ExportLevel"), nameof(ExportPrefix), true),
+        new Hook(AccessTools.Method(typeof(scnEditor), "PublishToSteam"), nameof(ExportPrefix), true),
         new Hook(AccessTools.Method(typeof(RDFile), "WriteAllText", new[] { typeof(string), typeof(string), typeof(System.Text.Encoding) }), nameof(FileWritePrefix), true),
         new Hook(AccessTools.Method(typeof(scnGame), "LoadLevel"), nameof(LoadedPostfix)),
         new Hook(AccessTools.Method(typeof(LevelData), "Copy"), nameof(CopyPostfix)),
@@ -164,6 +167,9 @@ internal static class DisabledEffectSaveGuard
         // 不因当前对象干净而清除其它历史副本的标记。
         return EffectRemover.OnSaveLevelPrefix(__instance);
     }
+
+    private static bool ExportPrefix(scnEditor __instance)
+        => !callbacksEnabled || EffectRemover.OnExportLevelPrefix(__instance);
 
     private static bool FileWritePrefix(string path)
         => !callbacksEnabled || EffectRemover.OnFileWritePrefix(path);

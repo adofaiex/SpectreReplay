@@ -101,8 +101,9 @@ using SpectreReplay.Features.EffectRemover;
 namespace SpectreReplay {
 __ATOMIC__
 __HELPER__
+interface ILegacyDataHost { void MigrateLegacyDataDirectory(); }
 static class Main {
-    internal sealed class Entry { internal string Path = "mod"; }
+    internal class Entry { internal string Path = "mod"; internal void LogWarning(string text) { } }
     internal static Entry Loader = new Entry();
     internal static void LoadInitial(Entry loader) { Loader = loader; __STARTUP__ }
 }

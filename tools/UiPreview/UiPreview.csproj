@@ -30,7 +30,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 文案表（Loc）链接真实源码。LocData 是 14 语言 × 518 键的数据表，由
+    <!-- 文案表（Loc）链接真实源码。LocData 是 14 语言 × 650 键的数据表，由
          _gen_locdata.py 生成；Loc.cs 里只剩选择逻辑。两个都必须链——
          漏了 LocData 就是编译错误（正是我们要的失败方式）。 -->
     <Compile Include="..\..\SpectreReplay\Ui\Loc.cs" Link="Real\Loc.cs" />
@@ -73,6 +73,8 @@
          收错 → 判定被篡改。 -->
     <Compile Include="..\..\SpectreReplay\Features\Replay\Runtime\HitAdvanceGuard.cs" Link="Real\HitAdvanceGuard.cs" />
     <Compile Include="..\..\SpectreReplay\State\AtomicFile.cs" Link="Real\AtomicFile.cs" />
+    <Compile Include="..\..\SpectreReplay\Loader\LegacyDataPaths.cs" Link="Real\LegacyDataPaths.cs" />
+    <Compile Include="..\..\SpectreReplay.Loader.Melon\LegacyDataMigration.cs" Link="Real\LegacyDataMigration.cs" />
     <Compile Include="..\..\SpectreReplay\Features\EffectRemover\SnapshotRestoreGuard.cs" Link="Real\SnapshotRestoreGuard.cs" />
     <Compile Include="..\..\SpectreReplay\Features\EffectRemover\EffectDataSafety.cs" Link="Real\EffectDataSafety.cs" />
     <Compile Include="..\..\SpectreReplay\Features\EffectRemover\DisabledEffectSaveGuard.cs" Link="Real\DisabledEffectSaveGuard.cs" />

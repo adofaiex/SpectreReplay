@@ -276,9 +276,27 @@ $followupExpected = @{
     'MUT-LDR7-UNITY' = 'LDR04'; 'MUT-LDR8-FRAMEWORK' = 'LDR02'
     'MUT-LDR9-RELEASE-PATHS' = 'LDR07'; 'MUT-LDR10-MIGRATION' = 'LDR08'
     'MUT-LDR11-MELON-UNREGISTER' = 'LDR09'
-    'MUT-LDR12-SAVE-GUARD-FAILURE' = 'LDR10|LC27'
-    'MUT-LDR13-FORCED-HANDOFF' = 'LDR11|LC26'
-    'MUT-LDR14-UNCONFIRMED-GUARD' = 'LC28'
+    'MUT-LDR12-SAVE-GUARD-FAILURE' = 'LDR10|LDR13'
+    'MUT-LDR13-FORCED-HANDOFF' = 'LDR11|LDR12'
+    'MUT-LDR14-UNCONFIRMED-GUARD' = 'LDR14'
+    'MUT-LDR15-ROLLBACK' = 'LDR15'
+    'MUT-LDR16-RETRY' = 'LDR16'
+    'MUT-LDR17-UNLOAD-RETRY' = 'LDR17'
+    'MUT-LDR18-CONFIG' = 'LDR18'
+    'MUT-LDR19-MOVE' = 'LDR19'
+    'MUT-LDR20-WORKSPACE' = 'LDR20'
+    'MUT-LDR21-RECOVERY' = 'LDR21'
+    'MUT-LDR22-AMBIGUOUS-TRACK' = 'LDR22'
+    'MUT-LDR23-PREFERENCE' = 'LDR23'
+    'MUT-LDR24-SCENE' = 'LDR24'
+    'MUT-LDR25-PARTIAL-GUARD' = 'LDR25'
+    'MUT-LDR26-LINKED-ROOT' = 'LDR26'
+    'MUT-LDR27-UNPATCH-TRACKING' = 'LDR27'
+    'MUT-LDR28-CLEANUP-STATUS' = 'LDR28'
+    'MUT-LDR29-MELON-CLEANUP-RETRY' = 'LDR29'
+    'MUT-LDR30-MANUAL-REPLACE' = 'LDR30'
+    'MUT-LDR31-LINKED-ENTRY' = 'LDR26'
+    'MUT-SG08' = 'SG07'; 'MUT-UIR10' = 'UT12'
     'MUT-EF2' = 'R25'; 'MUT-RV19' = 'R19'; 'MUT-OF12' = 'OF12'
     'MUT-DPH1' = 'DPH01|DPH02'; 'MUT-DPH2' = 'DPH04'; 'MUT-DPH3' = 'DPH05'
     'MUT-DPH4' = 'DPH03'; 'MUT-DPH5' = 'DPH06'
@@ -336,6 +354,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-FRO' { 'output'; break }
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
+        '^MUT-(SG08|UIR10)$' { 'all'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -3999,6 +4018,11 @@ switch ($Which) {
         Backup 'Features\EffectRemover\DisabledEffectSaveGuard.cs'
         ReplaceExact 'Features\EffectRemover\DisabledEffectSaveGuard.cs' '            try { Release(); }' '            try { }'
     }
+    'MUT-SG08' {
+        # 独立保护漏掉直接发布入口，游戏会继续打包磁盘上的旧谱面。
+        Backup 'Features\EffectRemover\DisabledEffectSaveGuard.cs'
+        ReplaceExact 'Features\EffectRemover\DisabledEffectSaveGuard.cs' '        new Hook(AccessTools.Method(typeof(scnEditor), "PublishToSteam"), nameof(ExportPrefix), true),' ''
+    }
     'MUT-QC1' {
         # R39：Decode 失败也进入去特效，退回旧的无状态检查。
         Backup 'Features\EffectRemover\Patch_EffectRemover.cs'
@@ -4674,6 +4698,11 @@ switch ($Which) {
         # UT11 原生接管在捕获判断之前提前放行，输入框无法隔离玩法输入。
         Backup 'Features/Replay/Patches/Patch_InputInjection.cs'
         ReplaceAfter 'Features/Replay/Patches/Patch_InputInjection.cs' 'internal static void GetMain_Postfix(' '        if (!ManagedInput.Active) return;' '        if (!ManagedInput.Active || ManagedInput.NativeTakeover) return;'
+    }
+    'MUT-UIR10' {
+        # 退回只在创建控件时翻译，切换语言后持续显示旧标签。
+        Backup 'Ui/Timeline/TimelineOverlay.cs'
+        ReplaceAfter 'Ui/Timeline/TimelineOverlay.cs' 'private void Update()' '        RefreshLocalizedLabels();' ''
     }
     'MUT-ASR15' {
         # AS08 RemoveListener不关闭接纳门，已在途回调在同步采样后重复入队。
@@ -5891,18 +5920,18 @@ switch ($Which) {
     'MUT-FLC09' {
         # LC17: Teardown closes render entry only after synchronous stop callbacks.
         Backup 'Main.cs'
-        ReplaceAfter 'Main.cs' 'private static bool Teardown(bool forceForLoaderUnload = false)' '            Features.VideoRender.VideoRender.Installed = false;' ''
-        ReplaceAfter 'Main.cs' 'private static bool Teardown(bool forceForLoaderUnload = false)' '            Features.VideoRender.RenderControl.Uninstall();' "            Features.VideoRender.VideoRender.Installed = false;`n            Features.VideoRender.RenderControl.Uninstall();"
+        ReplaceAfter 'Main.cs' 'private static bool Teardown(bool force = false)' '            Features.VideoRender.VideoRender.Installed = false;' ''
+        ReplaceAfter 'Main.cs' 'private static bool Teardown(bool force = false)' 'try { Features.VideoRender.RenderControl.Uninstall();' 'try { Features.VideoRender.VideoRender.Installed = false; Features.VideoRender.RenderControl.Uninstall();'
     }
     'MUT-FLC10' {
         # LC21: refused disable leaves the previous enabled entry closed.
         Backup 'Main.cs'
-        ReplaceExact 'Main.cs' '                Features.VideoRender.VideoRender.Installed = renderWasInstalled;' ''
+        ReplaceExact 'Main.cs' 'Features.VideoRender.VideoRender.Installed = renderWasInstalled;' ''
     }
     'MUT-FLC11' {
         # LC24: failed enable lets Teardown rollback reopen an invalid entry.
         Backup 'Main.cs'
-        ReplaceAfter 'Main.cs' 'UnityEngine.Debug.LogError("[SpectreReplay] 装配失败：" + ex);' '                Features.VideoRender.VideoRender.Installed = false;' ''
+        ReplaceExact 'Main.cs' 'if (!Teardown(force: true))' 'if (!Teardown())'
     }
     'MUT-FLC12' {
         # LC23: quit flush callbacks can still launch a new render.
@@ -6151,29 +6180,117 @@ switch ($Which) {
         ReplaceExact 'repo:.github/workflows/build.yml' "build/SpectreReplay/bin/Release/SpectreReplay.dll" "build/SpectreReplay/SpectreReplay/bin/Release/SpectreReplay.dll"
     }
     'MUT-LDR10-MIGRATION' {
-        # Legacy files must never replace data already present in the shared target directory.
-        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
-        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'File.Move(fullSource, destination)' 'File.Copy(fullSource, destination, true)'
+        # Leaving the migration helper disconnected hides all the legacy data at startup.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' 'legacy.MigrateLegacyDataDirectory();' ''
     }
     'MUT-LDR11-MELON-UNREGISTER' {
         # MelonLoader cannot cancel unregister, so the adapter must use the forced safety handoff.
         Backup 'Main.cs'
-        ReplaceExact 'Main.cs' 'Teardown(forceForLoaderUnload: true)' 'Teardown()'
+        ReplaceExact 'Main.cs' 'return Teardown(force: true);' 'return Teardown();'
     }
     'MUT-LDR12-SAVE-GUARD-FAILURE' {
         # Failed emergency-hook installation must leave the core's existing save guard patches active.
         Backup 'Main.cs'
-        ReplaceExact 'Main.cs' 'if (!preserveCoreSavePatches)' 'if (preserveCoreSavePatches)'
+        ReplaceExact 'Main.cs' 'if (!retainedSavePatches)' ''
     }
     'MUT-LDR13-FORCED-HANDOFF' {
-        # Deleting only the normal forced branch must be caught even while the outer exception fallback remains.
+        # A failed handoff still needs the emergency owner before ordinary patches can be removed.
         Backup 'Main.cs'
-        ReplaceAfter 'Main.cs' 'if (forceForLoaderUnload)' 'Features.EffectRemover.EffectRemover.PrepareForForcedUnload();' 'System.GC.KeepAlive(forceForLoaderUnload);'
+        ReplaceAfter 'Main.cs' 'if (!force)' 'Features.EffectRemover.EffectRemover.PrepareForForcedUnload();' ''
     }
     'MUT-LDR14-UNCONFIRMED-GUARD' {
         # A retained history hook alone cannot confirm that the file-write guard is still installed.
         Backup 'Main.cs'
-        ReplaceAfter 'Main.cs' 'private static bool RetainEffectRemoverSaveProtectionForMelonUnload()' '&& SpectrePatchHub.IsApplied(typeof(Features.EffectRemover.Patch_EffectDataSafety));' '&& true;'
+        ReplaceAfter 'Main.cs' 'private static bool RetainEffectRemoverSaveProtection()' '&& SpectrePatchHub.IsApplied(typeof(Features.EffectRemover.Patch_EffectDataSafety));' ';'
+    }
+    'MUT-LDR15-ROLLBACK' {
+        # Closing the render gate alone still leaks services when ordinary disable is refused.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' 'if (!Teardown(force: true))' 'Features.VideoRender.VideoRender.Installed = false; if (!Teardown())'
+    }
+    'MUT-LDR16-RETRY' {
+        # Reinitializing while retained save hooks still protect the edited level removes that protection.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' 'if (CleanupPending && !RetryPendingCleanup()) return false;' 'if (CleanupPending && !retainedSavePatches && !RetryPendingCleanup()) return false;'
+    }
+    'MUT-LDR17-UNLOAD-RETRY' {
+        # Unregister used to skip a failed enable, even with unconfirmed protection.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' 'if (!IsEnabled && !CleanupPending) return true;' 'if (!IsEnabled) return true;'
+    }
+    'MUT-LDR18-CONFIG' {
+        # Moving the files alone leaves the configured replay path pointing at the old directory.
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'new[] { "savepath", "render_output_dir" }' 'new[] { "render_output_dir" }'
+    }
+    'MUT-LDR19-MOVE' {
+        # Copy instead of move leaves a stale recording in the legacy directory.
+        Backup 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs' 'File.Move(entry, destination);' 'File.Copy(entry, destination);'
+    }
+    'MUT-LDR20-WORKSPACE' {
+        # The old per-file migration could combine unrelated tracks in one workspace.
+        Backup 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs' '!directory || workspaces ||' '!directory ||'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs' 'else if (workspaces) Directory.Move(entry, destination);' 'else if (workspaces && !Directory.Exists(destination)) Directory.Move(entry, destination);'
+    }
+    'MUT-LDR21-RECOVERY' {
+        # The recovered file would be exported to the old path despite the moved tracks.
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'record.Output = paths.Relocate(record.Output);' ''
+    }
+    'MUT-LDR22-AMBIGUOUS-TRACK' {
+        # A leftover source track makes the namesake at the destination ambiguous.
+        Backup 'Loader/LegacyDataPaths.cs'
+        ReplaceExact 'Loader/LegacyDataPaths.cs' 'if (File.Exists(path)) throw new InvalidDataException("Ambiguous legacy render track: " + path);' ''
+    }
+    'MUT-LDR23-PREFERENCE' {
+        # Melon keeps the category in memory during unregister, so duplicate creation throws.
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'enabledPreference = existing ?? category.CreateEntry(' 'enabledPreference = category.CreateEntry('
+    }
+    'MUT-LDR24-SCENE' {
+        # Re-registration in the same scene may receive no new scene-initialized callback.
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'sceneInitialized = existing != null && UnityEngine.SceneManagement.SceneManager.GetActiveScene().isLoaded;' ''
+    }
+    'MUT-LDR25-PARTIAL-GUARD' {
+        # Dropping failed declarations makes a partially installed guard look complete.
+        Backup 'Patch/Shared/SpectrePatchHub.cs'
+        ReplaceAfter 'Patch/Shared/SpectrePatchHub.cs' 'public static void UnpatchAllExcept(' 'if (spec.PatchMethod != null' 'if (spec.Applied && spec.PatchMethod != null'
+    }
+    'MUT-LDR26-LINKED-ROOT' {
+        # Skipping a linked or partial legacy migration without retaining its root loses access to saved data.
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'if (!moved && Directory.Exists(legacyRoot)) path = legacyRoot;' ''
+    }
+    'MUT-LDR27-UNPATCH-TRACKING' {
+        # Forgetting a failed hook makes the next teardown or initialization unable to retry its removal.
+        Backup 'Patch/Shared/SpectrePatchHub.cs'
+        ReplaceAfter 'Patch/Shared/SpectrePatchHub.cs' 'public static void UnpatchAll()' 'if (failed)' 'if (failed) { _specs.Clear(); }'
+        ReplaceAfter 'Patch/Shared/SpectrePatchHub.cs' 'public static void UnpatchAllExcept(' 'if (failed)' 'if (failed) { _specs.Clear(); }'
+        ReplaceAfter 'Patch/Shared/SpectrePatchHub.cs' 'public static bool IsApplied(Type patchClass)' 'if (!s.Applied || s.UnapplyFailed)' 'if (!s.Applied)'
+    }
+    'MUT-LDR28-CLEANUP-STATUS' {
+        # Reporting a partial teardown as successful lets the loader turn off with live patches.
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' 'return saveProtectionReady && cleanupComplete;' 'return saveProtectionReady;'
+    }
+    'MUT-LDR29-MELON-CLEANUP-RETRY' {
+        # A disabled preference must not strand hooks left by an incomplete MelonLoader shutdown.
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceAfter 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'public override void OnUpdate()' 'if (Main.CleanupPending && UnityEngine.Time.realtimeSinceStartup >= nextEnableRetry)' ''
+    }
+    'MUT-LDR30-MANUAL-REPLACE' {
+        # Replacing a manual hook after failed unpatch must preserve its old owner for retry.
+        Backup 'Patch/Shared/SpectrePatchHub.cs'
+        ReplaceAfter 'Patch/Shared/SpectrePatchHub.cs' 'if (old.Applied) Unapply(old);' 'if (old.Applied)' 'if (old.Applied && !old.UnapplyFailed)'
+    }
+    'MUT-LDR31-LINKED-ENTRY' {
+        # A skipped nested reparse point must fail migration so the legacy root stays active.
+        Backup 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs'
+        ReplaceAfter 'repo:SpectreReplay.Loader.Melon/LegacyDataMigration.cs' 'if ((attributes & FileAttributes.ReparsePoint) != 0)' 'complete = false;' 'complete = true;'
     }
     'MUT-RPS1' {
         # F32: new replay writes must refuse an occupied destination instead of replacing it.

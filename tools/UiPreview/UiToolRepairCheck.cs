@@ -80,11 +80,13 @@ internal static class UiToolRepairCheck
             string[] names = { "GetMain_Postfix", "GetState_Postfix", "GetStateKeys_PostfixOld", "GetStateKeys_Postfix", "IsGameplayAction" };
             string consumers = string.Join("\n", names.Select(n => Method("Features/Replay/Patches/Patch_InputInjection.cs", n).WithAttributeLists(default).ToString()));
             var type = Compile(TimelineUpdateFixture.Replace("__UPDATE__", Method("Ui/Timeline/TimelineOverlay.cs", "Update").ToString(), StringComparison.Ordinal)
+                .Replace("__LABELS__", Method("Ui/Timeline/TimelineOverlay.cs", "RefreshLocalizedLabels").ToString(), StringComparison.Ordinal)
                 .Replace("__CONSUMERS__", consumers, StringComparison.Ordinal));
             var results = (bool[])type.GetMethod("Run").Invoke(null, null);
             Check(results[0], "UT09 实际Update隐藏路径清拖拽/悬停/焦点状态，再显示不恢复旧拖拽");
             Check(results[1], "UT10 三个时间轴输入框聚焦时捕获输入且停止旧拖拽，失焦恢复");
             Check(results[2], "UT11 焦点捕获经真实RDInput补丁阻断托管/原生玩法输入，保留界面动作");
+            Check(results[3], "UT12 时间轴隐藏切换和显示时自动跟随语言，刷新标题、选区和提示且保留输入");
         }, "UT09 时间轴隐藏路径执行");
         const string charSource = """
 char quote = '"'; // remove-one
@@ -281,10 +283,13 @@ public class Fixture
     int _dragMode;
     static bool InLevelScene = true;
     Canvas _canvas = new Canvas();
-    InputField _floorSeekField, _selStartField, _selEndField;
+    InputField _floorSeekField = new(), _selStartField = new(), _selEndField = new();
+    Text _titleText = new(), _selectionLabel = new();
+    string _labelLanguage;
     void HandleInput(ReplayTimelineState state) { polled = true; _inputCaptured = false; TimelineController.SetInputCaptured(false); }
     void UpdateVisuals(ReplayTimelineState state) { drawn = true; }
     __UPDATE__
+    __LABELS__
     __CONSUMERS__
     public static bool[] Run()
     {
@@ -349,11 +354,38 @@ public class Fixture
         ManagedInput.Active = false; TimelineController.Captured = true;
         int inactive = 7; GetMain_Postfix(ref inactive, ButtonState.IsDown);
         blocked &= inactive == 7;
-        return new[] { result, focused, blocked };
+        var overlay = new Fixture();
+        var editing = overlay._selStartField;
+        editing.text = "0012";
+        editing.isFocused = true;
+        bool Matches(string language) => overlay._titleText.text == "⠿ " + language + "/playback.current"
+            && overlay._selectionLabel.text == language + "/timeline.selection"
+            && overlay._floorSeekField.placeholder.text == language + "/timeline.floor.hint"
+            && editing.placeholder.text == language + "/timeline.start.hint"
+            && overlay._selEndField.placeholder.text == language + "/timeline.end.hint";
+        overlay.RefreshLocalizedLabels();
+        bool localized = Matches("en");
+        ModernSettingsWindow.IsOpen = true;
+        Loc.Language = "zh";
+        overlay.Update();
+        ModernSettingsWindow.IsOpen = false;
+        overlay.Update();
+        localized &= Matches("zh");
+        Loc.Language = "fr";
+        overlay.Update();
+        localized &= Matches("fr") && overlay._selStartField == editing && editing.isFocused && editing.text == "0012";
+        return new[] { result, focused, blocked, localized };
     }
 }
 class Canvas { public bool enabled; }
-class InputField { public bool isFocused; }
+class Text { public string text; }
+class InputField { public bool isFocused; public string text; public Text placeholder = new(); }
+static class Loc
+{
+    public static string CurrentLanguage, Language = "en";
+    public static void RefreshLanguage() => CurrentLanguage = Language;
+    public static string T(string key) => CurrentLanguage + "/" + key;
+}
 class ReplayTimelineState { public object Source; public double Duration; }
 static class TimelineController
 {

@@ -74,6 +74,8 @@ internal sealed class TimelineOverlay : MonoBehaviour
     private Image _playhead;
     private TimelineMarkersGraphic _markers;
     private Text _titleText;
+    private Text _selectionLabel;
+    private string _labelLanguage;
     private Text _timeText;
     private Text _rangeText;
     private InputField _floorSeekField;
@@ -201,7 +203,6 @@ internal sealed class TimelineOverlay : MonoBehaviour
         _titleText.color = TextSecondary;
         SetAnchors(_titleText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
             new Vector2(Padding, titleY), new Vector2(180f, TitleRowH));
-        _titleText.text = "⠿ " + Loc.T("playback.current");
 
         // 标题栏拖拽区：覆盖整行，透明
         _resizeHandle = CreateRect("ResizeHandle", _root);
@@ -233,7 +234,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
         SetAnchors(floorRow, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
             new Vector2(Padding, infoY), new Vector2(180f, InfoRowH));
 
-        _floorSeekField = CreateInputField("FloorSeek", floorRow, _font, Loc.T("timeline.floor.hint"), 40f);
+        _floorSeekField = CreateInputField("FloorSeek", floorRow, _font, 40f);
         // 输入框自身定位由 RectTransform 锚点控制，不另设 position
 
         var floorTotal = CreateText("FloorTotal", floorRow, _font, 11, TextAnchor.MiddleLeft);
@@ -249,13 +250,12 @@ internal sealed class TimelineOverlay : MonoBehaviour
         SetAnchors(selRow, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
             new Vector2(Padding + 200f, infoY), new Vector2(180f, InfoRowH));
 
-        var selLabel = CreateText("SelLabel", selRow, _font, 9, TextAnchor.MiddleLeft);
-        selLabel.color = TextSecondary;
-        SetAnchors(selLabel.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
+        _selectionLabel = CreateText("SelLabel", selRow, _font, 9, TextAnchor.MiddleLeft);
+        _selectionLabel.color = TextSecondary;
+        SetAnchors(_selectionLabel.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
             new Vector2(0f, 0f), new Vector2(56f, 16f));
-        selLabel.text = Loc.T("timeline.selection");
 
-        _selStartField = CreateInputField("SelStart", selRow, _font, "起", 34f);
+        _selStartField = CreateInputField("SelStart", selRow, _font, 34f);
         SetAnchors((RectTransform)_selStartField.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
             new Vector2(62f, 0f), new Vector2(34f, 16f));
 
@@ -265,13 +265,14 @@ internal sealed class TimelineOverlay : MonoBehaviour
             new Vector2(118f, 0f), new Vector2(14f, 12f));
         arrow.text = "→";
 
-        _selEndField = CreateInputField("SelEnd", selRow, _font, "止", 34f);
+        _selEndField = CreateInputField("SelEnd", selRow, _font, 34f);
         SetAnchors((RectTransform)_selEndField.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
             new Vector2(134f, 0f), new Vector2(34f, 16f));
 
         // Enter 提交回调
         _selStartField.onEndEdit.AddListener(_ => OnSelStartSubmit());
         _selEndField.onEndEdit.AddListener(_ => OnSelEndSubmit());
+        RefreshLocalizedLabels();
 
         // ── 轨道 ────────────────────────────────────────────
         float trackY = (PanelHeight - TrackHeight) / 2f;
@@ -350,6 +351,19 @@ internal sealed class TimelineOverlay : MonoBehaviour
         }
     }
 
+    private void RefreshLocalizedLabels()
+    {
+        Loc.RefreshLanguage();
+        if (_labelLanguage == Loc.CurrentLanguage) return;
+
+        _titleText.text = "⠿ " + Loc.T("playback.current");
+        _selectionLabel.text = Loc.T("timeline.selection");
+        ((Text)_floorSeekField.placeholder).text = Loc.T("timeline.floor.hint");
+        ((Text)_selStartField.placeholder).text = Loc.T("timeline.start.hint");
+        ((Text)_selEndField.placeholder).text = Loc.T("timeline.end.hint");
+        _labelLanguage = Loc.CurrentLanguage;
+    }
+
     private void Update()
     {
         var state = TimelineController.State;
@@ -376,6 +390,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
             return;
         }
 
+        RefreshLocalizedLabels();
         if (!_canvas.enabled) _canvas.enabled = true;
 
         if (ReplayPlayer.TryGetSongPosition(out double songPos))
@@ -601,7 +616,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
                 _selEndField.text = (selEndF + 1).ToString();
         }
 
-        _rangeText.text = Loc.T("timeline.selection") + " " + FormatTime(state.Selection.Start) + " → " + FormatTime(state.Selection.End)
+        _rangeText.text = _selectionLabel.text + " " + FormatTime(state.Selection.Start) + " → " + FormatTime(state.Selection.End)
             + "  (" + FormatTime(state.Selection.Duration) + ")";
 
         // 刻度尺
@@ -831,7 +846,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
         return text;
     }
 
-    private static InputField CreateInputField(string name, Transform parent, Font font, string placeholder, float width)
+    private static InputField CreateInputField(string name, Transform parent, Font font, float width)
     {
         var rect = CreateRect(name, parent);
         rect.anchorMin = new Vector2(0f, 0.5f);
@@ -857,7 +872,9 @@ internal sealed class TimelineOverlay : MonoBehaviour
         phObj.rectTransform.offsetMin = new Vector2(4f, 0f);
         phObj.rectTransform.offsetMax = new Vector2(-4f, 0f);
         field.placeholder = phObj;
-        phObj.text = placeholder;
+        phObj.resizeTextForBestFit = true;
+        phObj.resizeTextMinSize = 7;
+        phObj.resizeTextMaxSize = 10;
 
         field.contentType = InputField.ContentType.IntegerNumber;
         return field;

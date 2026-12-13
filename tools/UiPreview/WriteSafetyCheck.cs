@@ -39,7 +39,7 @@ internal static class WriteSafetyCheck
         Check(cloud.Contains("AtomicFile.WriteAllBytes(localPath", StringComparison.Ordinal)
             && !System.Text.RegularExpressions.Regex.IsMatch(cloud, @"(?<!Atomic)File\.WriteAllBytes\(localPath"),
             "② 云恢复本地落盘走原子写入");
-        Check(main.Contains("private static bool Teardown(bool forceForLoaderUnload = false)", StringComparison.Ordinal),
+        Check(main.Contains("private static bool Teardown(bool force = false)", StringComparison.Ordinal),
             "③ 有统一收尾方法");
         Check(main.Contains("SpectrePatchHub.UnpatchAll();", StringComparison.Ordinal)
             && main.Contains("PatchManager.UnpatchAll();", StringComparison.Ordinal)

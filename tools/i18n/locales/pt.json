@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Mostrar sempre o máximo de teclas simultâneas nos resultados",
     "replay.maxusedkeys.tip": "O jogo normalmente só mostra esta linha após pressionar mais de 10 teclas ao mesmo tempo; ao ativar, o máximo aparece em todos os resultados.",
     "timeline.floor.hint": "Chão",
+    "timeline.start.hint": "De",
+    "timeline.end.hint": "Até",
     "playback.idle": "Nenhum replay carregado. Pressione \"Reproduzir\" em um arquivo abaixo.",
     "playback.idle_err": "A última carga falhou: {0}",
     "playback.empty": "Ainda não há replays. Jogue uma fase e um será salvo automaticamente.",

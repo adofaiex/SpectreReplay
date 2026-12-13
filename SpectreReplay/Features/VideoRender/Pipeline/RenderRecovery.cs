@@ -61,6 +61,12 @@ internal static class RenderRecovery
         if (new FileInfo(marker).Length > 65536) throw new InvalidDataException("Recovery record too large");
         var json = JObject.Parse(File.ReadAllText(marker));
         var record = json.ToObject<RenderRecoveryRecord>();
+        if (Main.LegacyPaths is LegacyDataPaths paths)
+        {
+            record.Video = paths.RelocateTrack(marker, record.Video);
+            record.Audio = paths.RelocateTrack(marker, record.Audio);
+            record.Output = paths.Relocate(record.Output);
+        }
         if (json["Version"]?.Type != JTokenType.Integer || (record.Version != 1 && record.Version != 2)
             || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)
             || (record.Version == 2 && (json["Master"]?.Type != JTokenType.Boolean || json["GainDb"]?.Type != JTokenType.Integer))

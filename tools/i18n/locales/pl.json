@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Zawsze pokazuj maksymalną liczbę jednoczesnych klawiszy w wynikach",
     "replay.maxusedkeys.tip": "Gra zwykle pokazuje ten wiersz tylko po wciśnięciu ponad 10 klawiszy naraz; po włączeniu maksimum pojawia się na każdym ekranie wyników.",
     "timeline.floor.hint": "Podłoga",
+    "timeline.start.hint": "Od",
+    "timeline.end.hint": "Do",
     "playback.idle": "Nie wczytano powtórki. Naciśnij „Odtwórz” przy pliku poniżej.",
     "playback.idle_err": "Ostatnie wczytanie nie powiodło się: {0}",
     "playback.empty": "Nie ma jeszcze powtórek. Zagraj poziom, a powtórka zapisze się automatycznie.",

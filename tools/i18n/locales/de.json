@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Maximal gleichzeitig gedrückte Tasten immer in den Ergebnissen anzeigen",
     "replay.maxusedkeys.tip": "Das Spiel zeigt diese Zeile normalerweise nur, wenn mehr als 10 Tasten gleichzeitig gedrückt wurden. Aktiviert erscheint der Maximalwert bei jedem Ergebnis.",
     "timeline.floor.hint": "Boden",
+    "timeline.start.hint": "Von",
+    "timeline.end.hint": "Bis",
     "playback.idle": "Kein Replay geladen. Drücke unten bei einer Datei auf „Wiedergabe“.",
     "playback.idle_err": "Der letzte Ladevorgang ist fehlgeschlagen: {0}",
     "playback.empty": "Noch keine Replays. Spiele ein Level, dann wird automatisch eines gespeichert.",

@@ -40,6 +40,7 @@ internal static class PatchManager
             _delegateCache.Clear();
             _methodCache.Clear();
             _fieldCache.Clear();
+            _sceneIsLoading = false;
             _isQuitting = false; // 重置
         }
         Application.quitting -= OnApplicationQuitting;
@@ -356,6 +357,9 @@ internal static class PatchManager
     {
         // 设置退出标志，阻止新的轮询操作
         _isQuitting = true;
+        Application.quitting -= OnApplicationQuitting;
+        SceneManager.sceneUnloaded -= OnSceneUnloaded;
+        SceneManager.sceneLoaded -= OnSceneLoaded;
 
         CancellationTokenSource cts;
         Task task;
@@ -364,6 +368,7 @@ internal static class PatchManager
             cts = _lazyPollCts;
             task = _lazyPollTask;
             _lazyPollCts = null;
+            _lazyPollTask = null;
             cts?.Cancel();
         }
 
@@ -387,23 +392,7 @@ internal static class PatchManager
             }
         }
 
-        // Cancel 只改状态、不释放资源：CTS 内部挂着 WaitHandle（未取消时是
-        // ManualResetEvent），不 Dispose 就会一直占着原生句柄。每次 mod 开关都会走
-        // 一次 UnpatchAll → 反复开关mod 就在反复泄漏。任务此刻已结束（上面等过），
-        // Dispose 是安全的。
-        if (cts != null)
-        {
-            try
-            {
-                cts.Dispose();
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[PatchManager] 释放延迟挂载的取消源失败: {e.Message}");
-            }
-        }
-
-        Application.quitting -= OnApplicationQuitting;
+        // ApplyLazyPatchesAsyncCore owns the cancellation source, including after a timeout.
         lock (_lock)
         {
             _harmony?.UnpatchAll(_harmonyId);

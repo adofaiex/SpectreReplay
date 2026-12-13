@@ -1,5 +1,10 @@
 using System;
 using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using SpectreReplay.Features.VideoRender;
+using SpectreReplay.Loader.Melon;
 
 namespace UiPreview
 {
@@ -69,8 +74,7 @@ namespace UiPreview
                 : string.Empty;
             Check(deinitialization.Contains("Main.ShutdownForMelonUnload()", StringComparison.Ordinal)
                 && deinitialization.Contains("initialized = false;", StringComparison.Ordinal)
-                && forcedShutdown.Contains("Teardown(forceForLoaderUnload: true)", StringComparison.Ordinal)
-                && forcedShutdown.Contains("PrepareForForcedUnload()", StringComparison.Ordinal)
+                && forcedShutdown.Contains("return Teardown(force: true);", StringComparison.Ordinal)
                 && forcedShutdown.Contains("initialized = false;", StringComparison.Ordinal)
                 && forcedShutdown.Contains("Loader = null;", StringComparison.Ordinal)
                 && forcedShutdown.Contains("IsEnabled = false;", StringComparison.Ordinal)
@@ -80,7 +84,7 @@ namespace UiPreview
                 "LDR09 MelonLoader unregister keeps an independent save guard and releases shared loader state", ref failures);
 
             int teardownStart = main.IndexOf("private static bool Teardown(", StringComparison.Ordinal);
-            int teardownEnd = main.IndexOf("private static bool RetainEffectRemoverSaveProtectionForMelonUnload()", teardownStart < 0 ? 0 : teardownStart, StringComparison.Ordinal);
+            int teardownEnd = main.IndexOf("private static bool RetainEffectRemoverSaveProtection()", teardownStart < 0 ? 0 : teardownStart, StringComparison.Ordinal);
             string teardown = teardownStart >= 0 && teardownEnd > teardownStart
                 ? main.Substring(teardownStart, teardownEnd - teardownStart)
                 : string.Empty;
@@ -94,10 +98,7 @@ namespace UiPreview
             string retainProtection = retainStart >= 0 && retainEnd > retainStart
                 ? main.Substring(retainStart, retainEnd - retainStart)
                 : string.Empty;
-            Check(teardown.Contains("preserveCoreSavePatches = true;", StringComparison.Ordinal)
-                && teardown.Contains("saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();", StringComparison.Ordinal)
-                && teardown.Contains("if (!preserveCoreSavePatches)\n                SpectrePatchHub.UnpatchAll();", StringComparison.Ordinal)
-                && forcedShutdown.Contains("saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();", StringComparison.Ordinal)
+            Check(teardown.Contains("if (!retainedSavePatches)\n                try { SpectrePatchHub.UnpatchAll();", StringComparison.Ordinal)
                 && retainProtection.Contains("UnpatchAllExcept(", StringComparison.Ordinal)
                 && retainProtection.Contains("Patch_LevelDataCopySafety", StringComparison.Ordinal)
                 && retainProtection.Contains("Patch_EffectDataSafety", StringComparison.Ordinal)
@@ -112,10 +113,10 @@ namespace UiPreview
                 && effectRemover.Contains("private static bool Enabled => !ModDisabled && Settings.EffectRemoverOn;", StringComparison.Ordinal),
                 "LDR10 MelonLoader guard-install failure retains existing save and history protection", ref failures);
 
-            Check(forcedHandoff.Contains("if (forceForLoaderUnload)", StringComparison.Ordinal)
+            Check(forcedHandoff.Contains("if (!force)", StringComparison.Ordinal)
                 && forcedHandoff.Contains("PrepareForForcedUnload();", StringComparison.Ordinal)
-                && forcedHandoff.Contains("preserveCoreSavePatches = true;", StringComparison.Ordinal)
-                && forcedHandoff.Contains("saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();", StringComparison.Ordinal)
+                && forcedHandoff.Contains("retainedSavePatches = true;", StringComparison.Ordinal)
+                && forcedHandoff.Contains("saveProtectionReady = RetainEffectRemoverSaveProtection();", StringComparison.Ordinal)
                 && forcedHandoff.Contains("return false;", StringComparison.Ordinal),
                 "LDR11 failed save-protection handoff has a forced-loader path and retains core patches when the emergency guard fails", ref failures);
 
@@ -142,10 +143,39 @@ namespace UiPreview
                 && buildWorkflow.Contains("$melon = 'build/SpectreReplay.Loader.Melon/bin/Release/SpectreReplay.Loader.Melon.dll'", StringComparison.Ordinal),
                 "LDR07 release packaging follows the paths preserved by the build artifact", ref failures);
 
-            Check(melonEntry.Contains("MigrateLegacyDataDirectory(loaderDirectory, dataDirectory)", StringComparison.Ordinal)
-                && melonEntry.Contains("File.Move(fullSource, destination)", StringComparison.Ordinal)
-                && melonEntry.Contains("IsLegacyLoaderBinary(relativePath)", StringComparison.Ordinal),
-                "LDR08 legacy Melon data is moved without overwriting existing files or moving old loader binaries", ref failures);
+            int migrationCall = main.IndexOf("legacy.MigrateLegacyDataDirectory();", StringComparison.Ordinal);
+            int ownership = main.IndexOf("SetData(ActiveLoaderKey, loader.LoaderName)", StringComparison.Ordinal);
+            Check(ownership >= 0 && migrationCall > ownership
+                && migrationCall < main.IndexOf("CloudReplay.CaptureStartupConfigState(", StringComparison.Ordinal)
+                && main.Contains("new LegacyDataPaths(legacy.LegacyDataDirectory, host.Path)", StringComparison.Ordinal)
+                && melonEntry.Contains("LegacyDataMigration.Move(legacyRoot, path, LogWarning)", StringComparison.Ordinal),
+                "LDR08 legacy data migrates only after loader ownership is accepted and before configuration load", ref failures);
+
+            // Creating a real directory symlink can require elevated permissions on Windows.
+            string migration = File.ReadAllText(Path.Combine(root, "SpectreReplay.Loader.Melon", "LegacyDataMigration.cs"));
+            int reparseCheck = migration.IndexOf("if ((attributes & FileAttributes.ReparsePoint) != 0)", StringComparison.Ordinal);
+            int reparseEnd = reparseCheck >= 0
+                ? migration.IndexOf("bool directory", reparseCheck, StringComparison.Ordinal) : -1;
+            string reparseHandling = reparseEnd > reparseCheck
+                ? migration.Substring(reparseCheck, reparseEnd - reparseCheck) : string.Empty;
+            Check(migration.Contains("if (IsLinkedDirectory(legacyRoot) || IsLinkedDirectory(dataRoot))", StringComparison.Ordinal)
+                && migration.Contains("(File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0", StringComparison.Ordinal)
+                && reparseHandling.Contains("complete = false;", StringComparison.Ordinal)
+                && migration.Contains("for (int i = moved.Count - 1; i >= 0; i--)", StringComparison.Ordinal)
+                && migration.Contains("complete = false;", StringComparison.Ordinal)
+                && melonEntry.Contains("if (!moved && Directory.Exists(legacyRoot)) path = legacyRoot;", StringComparison.Ordinal)
+                && melonEntry.Contains("LegacyDataDirectory = moved ? legacyRoot : null;", StringComparison.Ordinal)
+                && main.Contains("!string.IsNullOrEmpty(legacy.LegacyDataDirectory)", StringComparison.Ordinal),
+                "LDR26 rejected or partial migration rolls moved files back and keeps the old data root active", ref failures);
+
+            failures += CheckLegacyMigration();
+
+            var melonType = CSharpSyntaxTree.ParseText(melonEntry).GetRoot().DescendantNodes()
+                .OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "SpectreReplayMelon");
+            // An in-memory assembly has no location. Only substitute the assembly path.
+            string entry = melonType.ToString().Replace("typeof(SpectreReplayMelon).Assembly.Location",
+                "Path.Combine(Path.GetTempPath(), \"loader.dll\")", StringComparison.Ordinal);
+            failures += RenderRepairCheck.RunFixture("MelonEntry", MelonFixture.Replace("__ENTRY__", entry, StringComparison.Ordinal));
 
             return failures;
         }
@@ -155,5 +185,198 @@ namespace UiPreview
             Console.WriteLine("    " + (passed ? "✓ " : "✗ ") + label);
             if (!passed) failures++;
         }
+
+        private static int CheckLegacyMigration()
+        {
+            int failures = 0;
+            var temp = Directory.CreateTempSubdirectory("spectre-loader-");
+            var previous = SpectreReplay.Main.LegacyPaths;
+            try
+            {
+                string oldRoot = Path.Combine(temp.FullName, "SpectreReplay-melon");
+                string newRoot = Path.Combine(temp.FullName, "SpectreReplay");
+                string oldJob = Path.Combine(oldRoot, "RenderTemp", "job_moved");
+                string newJob = Path.Combine(newRoot, "RenderTemp", "job_moved");
+                string oldConflict = Path.Combine(oldRoot, "RenderTemp", "job_conflict");
+                string newConflict = Path.Combine(newRoot, "RenderTemp", "job_conflict");
+                Directory.CreateDirectory(oldJob);
+                Directory.CreateDirectory(oldConflict);
+                Directory.CreateDirectory(newConflict);
+                File.WriteAllText(Path.Combine(oldRoot, "Configs.json"), "old");
+                File.WriteAllText(Path.Combine(newRoot, "Configs.json"), "current");
+                File.WriteAllText(Path.Combine(oldRoot, "SpectreReplay.Loader.Melon.dll"), "loader");
+                File.WriteAllText(Path.Combine(oldRoot, "take.srm"), "take");
+                File.WriteAllText(Path.Combine(oldConflict, "audio.wav"), "other audio");
+                File.WriteAllText(Path.Combine(newConflict, "temp_video.mp4"), "current video");
+                string video = Path.Combine(oldJob, "temp_video.mp4"), audio = Path.Combine(oldJob, "audio.wav");
+                File.WriteAllText(video, "video");
+                File.WriteAllText(audio, "audio");
+                RenderRecovery.Save(oldJob, video, audio, Path.Combine(oldRoot, "renders", "take.mp4"), 0.125, false);
+                RenderRecovery.MarkComplete(oldJob);
+
+                LegacyDataMigration.Move(oldRoot, newRoot, _ => { });
+                LegacyDataMigration.Move(oldRoot, newRoot, _ => { });
+                SpectreReplay.Main.LegacyPaths = new SpectreReplay.LegacyDataPaths(oldRoot, newRoot);
+                bool passed = File.Exists(Path.Combine(oldRoot, "SpectreReplay.Loader.Melon.dll"))
+                    && !File.Exists(Path.Combine(newRoot, "SpectreReplay.Loader.Melon.dll"))
+                    && File.ReadAllText(Path.Combine(newRoot, "Configs.json")) == "current"
+                    && File.ReadAllText(Path.Combine(oldRoot, "Configs.json")) == "old"
+                    && !File.Exists(Path.Combine(oldRoot, "take.srm")) && File.ReadAllText(Path.Combine(newRoot, "take.srm")) == "take"
+                    && !Directory.Exists(oldJob);
+                Check(passed, "LDR19 repeated migration preserves loader binaries and both copies of conflicting files", ref failures);
+                Check(File.Exists(Path.Combine(oldConflict, "audio.wav")) && !File.Exists(Path.Combine(newConflict, "audio.wav"))
+                    && File.ReadAllText(Path.Combine(newConflict, "temp_video.mp4")) == "current video",
+                    "LDR20 conflicting render workspaces are never merged", ref failures);
+
+                string marker = Path.Combine(newJob, RenderRecovery.Marker);
+                string original = File.ReadAllText(marker);
+                var loaded = RenderRecovery.Load(marker);
+                Check(loaded.Video == Path.Combine(newJob, "temp_video.mp4") && loaded.Audio == Path.Combine(newJob, "audio.wav")
+                    && loaded.Output == Path.Combine(newRoot, "renders", "take.mp4") && loaded.AudioOffset == 0.125
+                    && File.ReadAllText(marker) == original,
+                    "LDR21 recovery resolves the moved tracks and output without rewriting the marker", ref failures);
+
+                Directory.CreateDirectory(oldJob);
+                File.WriteAllText(audio, "different audio");
+                bool rejected = false;
+                try { RenderRecovery.Load(marker); } catch (InvalidDataException) { rejected = true; }
+                Check(rejected, "LDR22 recovery refuses a track present in both locations", ref failures);
+            }
+            catch (Exception ex) { Check(false, "LDR19-22 legacy migration behavior: " + ex.Message, ref failures); }
+            finally
+            {
+                SpectreReplay.Main.LegacyPaths = previous;
+                temp.Delete(true);
+            }
+            return failures;
+        }
+
+        private const string MelonFixture = """
+using System;
+using System.Collections.Generic;
+using System.IO;
+using MelonLoader;
+using SpectreReplay.Loader.Melon;
+namespace UnityEngine { public static class Time { public static float realtimeSinceStartup = 10f; } }
+namespace UnityEngine.SceneManagement
+{
+    public static class SceneManager { public static Scene GetActiveScene() => new Scene(); }
+    public struct Scene { public bool isLoaded => true; }
+}
+namespace MelonLoader
+{
+    public abstract class MelonMod
+    {
+        public abstract void OnInitializeMelon();
+        public abstract void OnSceneWasInitialized(int buildIndex, string sceneName);
+        public abstract void OnUpdate();
+        public abstract void OnDeinitializeMelon();
+    }
+    public static class MelonLogger
+    {
+        public static int Errors;
+        public static void Error(string text) { Errors++; }
+        public static void Warning(string text) { }
+    }
+    public static class MelonPreferences
+    {
+        public static readonly MelonPreferences_Category Category = new();
+        public static MelonPreferences_Category CreateCategory(string id, string display) => Category;
+        public static void Save() { }
+    }
+    public sealed class MelonPreferences_Entry<T> { public T Value; }
+    public sealed class MelonPreferences_Category
+    {
+        private readonly Dictionary<string, object> entries = new();
+        public MelonPreferences_Entry<T> GetEntry<T>(string id) => entries.TryGetValue(id, out var value) ? (MelonPreferences_Entry<T>)value : null;
+        public MelonPreferences_Entry<T> CreateEntry<T>(string id, T value, string display)
+        {
+            if (entries.ContainsKey(id)) throw new InvalidOperationException("duplicate entry");
+            var entry = new MelonPreferences_Entry<T> { Value = value };
+            entries.Add(id, entry);
+            return entry;
+        }
+    }
+}
+namespace SpectreReplay.Loader.Melon
+{
+    internal sealed class MelonHost { internal MelonHost(string directory) { } }
+    internal static class Main
+    {
+        internal static bool IsEnabled, CleanupPending, FailDisable;
+        internal static int CleanupRetries, DisableAttempts;
+        internal static int Starts, Stops;
+        internal static bool Initialize(MelonHost host) { Starts++; return true; }
+        internal static bool SetEnabled(bool value)
+        {
+            if (!value) DisableAttempts++;
+            if (!value && FailDisable) { CleanupPending = true; return false; }
+            IsEnabled = value;
+            return true;
+        }
+        internal static bool RetryPendingCleanup()
+        {
+            CleanupRetries++;
+            if (FailDisable) return false;
+            IsEnabled = CleanupPending = false;
+            return true;
+        }
+        internal static bool ShutdownForMelonUnload() { Stops++; IsEnabled = false; return true; }
+    }
+    __ENTRY__
+}
+public static class RenderRepairFixture_MelonEntry
+{
+    public static string[] Run()
+    {
+        var first = new SpectreReplayMelon();
+        first.OnInitializeMelon();
+        first.OnUpdate();
+        bool waited = !Main.IsEnabled;
+        first.OnSceneWasInitialized(0, "scnGame");
+        var original = MelonPreferences.Category.GetEntry<bool>("Enabled");
+        bool started = Main.IsEnabled && original.Value;
+        original.Value = false;
+        first.OnUpdate();
+        first.OnDeinitializeMelon();
+        var second = new SpectreReplayMelon();
+        second.OnInitializeMelon();
+        second.OnUpdate();
+        bool reused = started && Main.Starts == 2 && Main.Stops == 1 && MelonLogger.Errors == 0
+            && ReferenceEquals(original, MelonPreferences.Category.GetEntry<bool>("Enabled"))
+            && !original.Value && !Main.IsEnabled;
+        original.Value = true;
+        second.OnUpdate();
+        bool resumed = Main.IsEnabled;
+        second.OnDeinitializeMelon();
+        second.OnInitializeMelon();
+        second.OnUpdate();
+        bool registered = waited && resumed && Main.IsEnabled && Main.Starts == 3 && Main.Stops == 2;
+        Main.FailDisable = true;
+        original.Value = false;
+        second.OnUpdate();
+        second.OnUpdate();
+        bool pending = !original.Value && Main.CleanupPending && Main.DisableAttempts == 1 && Main.CleanupRetries == 0;
+        UnityEngine.Time.realtimeSinceStartup = 15f;
+        second.OnUpdate();
+        pending &= Main.CleanupPending && Main.DisableAttempts == 1 && Main.CleanupRetries == 1;
+        Main.FailDisable = false;
+        second.OnUpdate();
+        UnityEngine.Time.realtimeSinceStartup = 19f;
+        second.OnUpdate();
+        pending &= Main.CleanupRetries == 1 && Main.CleanupPending && Main.DisableAttempts == 1;
+        UnityEngine.Time.realtimeSinceStartup = 20f;
+        second.OnUpdate();
+        pending &= Main.CleanupRetries == 2 && !Main.CleanupPending;
+        return new[] {
+            (reused ? "✓ " : "✗ ") + "LDR23 Melon re-registration reuses the disabled preference without duplicate creation",
+            (registered ? "✓ " : "✗ ")
+                + "LDR24 initial enable waits for the scene, re-registration resumes in an already loaded scene",
+            (pending && Main.CleanupRetries == 2 && !Main.CleanupPending && !Main.IsEnabled && !original.Value ? "✓ " : "✗ ")
+                + "LDR29 a partial disable retries on a timer and keeps the user's disabled preference"
+        };
+    }
+}
+""";
     }
 }

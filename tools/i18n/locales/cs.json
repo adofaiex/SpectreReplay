@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Vždy zobrazit maximální počet současně stisknutých kláves ve výsledcích",
     "replay.maxusedkeys.tip": "Hra obvykle zobrazuje tento řádek jen po stisknutí více než 10 kláves najednou; po zapnutí se maximum objeví na každé obrazovce výsledků.",
     "timeline.floor.hint": "Podlaha",
+    "timeline.start.hint": "Od",
+    "timeline.end.hint": "Do",
     "playback.idle": "Není načten žádný záznam. Stiskněte „Přehrát“ u souboru níže.",
     "playback.idle_err": "Poslední načtení selhalo: {0}",
     "playback.empty": "Zatím žádné záznamy. Zahrajte úroveň a záznam se uloží automaticky.",

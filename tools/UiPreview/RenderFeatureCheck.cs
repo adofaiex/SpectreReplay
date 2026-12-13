@@ -137,6 +137,7 @@ internal static class RenderFeatureCheck
         string prune = CSharpSyntaxTree.ParseText(Real("VideoRenderJob.cs")).GetRoot().DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "PruneStaleRenderTemps").ToFullString();
         failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderOutputCommit.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Loader/LegacyDataPaths.cs"),
             SrcUtil.Source(Driver.ProjectDir, "State/AtomicFile.cs"), CleanupBoundary.Replace("__PRUNE__", prune));
         failures += RunBgaOffline();
         return failures;
@@ -1052,6 +1053,7 @@ using System.IO;
 using Newtonsoft.Json.Linq;
 using SpectreReplay.Features.VideoRender;
 public static class Debug { public static void Log(string text) { } }
+namespace SpectreReplay { static class Main { internal static LegacyDataPaths LegacyPaths => null; } }
 namespace SpectreReplay.Ui { public static class Loc { public static string F(string key, params object[] args) => key; } }
 namespace SpectreReplay.Features.VideoRender {
 public static class VideoRender { public static bool Active => false; }

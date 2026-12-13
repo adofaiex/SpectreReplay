@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "結算詳情始終顯示最大同時按鍵數",
     "replay.maxusedkeys.tip": "遊戲預設只在同時按過 10 個以上按鍵時顯示這一行；開啟後任何一局結算都會顯示最大同時按鍵數。",
     "timeline.floor.hint": "地板",
+    "timeline.start.hint": "起",
+    "timeline.end.hint": "止",
     "playback.idle": "還沒載入回放。在下面的列表裡點「回放」即可。",
     "playback.idle_err": "上一次的載入失敗了：{0}",
     "playback.empty": "還沒有回放檔案。打一局關卡就會自動保存。",

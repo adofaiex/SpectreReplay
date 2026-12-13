@@ -61,7 +61,7 @@ internal static class CpuRetryCheck
                 Read("Features/VideoRender/Pipeline/RenderStageTiming.cs"),
                 Read("Features/VideoRender/Control/RenderControlJobs.cs"),
                 Read("Features/VideoRender/Pipeline/EncoderPreStartOwnership.cs"), LifecycleFixture);
-            total += 28;
+            total += 32;
         }
         catch (Exception ex) { Check(false, "⑤ 生命周期源码提取失败：" + ex.Message); }
 
@@ -96,7 +96,7 @@ internal static class CpuRetryCheck
             "CpuRetryUsed", "CpuRetryRange", "CpuRetryReason", "CpuRetrySettings", "Installed", "TryStartRender",
             "TryStartQueued", "StartRenderInternal", "RequestCpuRetry", "StartCpuRetry", "CancelRender", "CloseJob", "ResetSnapshot");
         string jobMembers = Members(Type(job, "VideoRenderJob"), "Launch", "RequestCancel", "ReportEnd", "TearDown");
-        string mainMembers = Members(Type(Read("Main.cs"), "Main"), "ShutdownForMelonUnload", "Teardown", "RetainEffectRemoverSaveProtectionForMelonUnload", "OnToggle", "OnQuitting");
+        string mainMembers = Members(Type(Read("Main.cs"), "Main"), "retainedSavePatches", "cleanupPending", "CleanupPending", "RetryPendingCleanup", "ShutdownForMelonUnload", "Teardown", "RetainEffectRemoverSaveProtection", "OnToggle", "OnQuitting");
         string disable = Members(Type(Read("Features/EffectRemover/EffectRemover.cs"), "EffectRemover"), "TryPrepareForDisable", "PrepareForForcedUnload");
         return """
 using System;
@@ -166,6 +166,8 @@ public static class RenderRepairFixture_RenderLifecycle
         SpectreReplay.PatchShared.SpectrePatchHub.CopyPatchApplied = true;
         SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls = 0;
         SpectreReplay.PatchShared.SpectrePatchHub.RetainCalls = 0;
+        SpectreReplay.PatchShared.SpectrePatchHub.InitializeCalls = 0;
+        SpectreReplay.PatchShared.SpectrePatchHub.FailUnpatch = false;
         VideoRender.CloseJob();
         VideoRender.Installed = Settings.RenderOn = true;
         VideoRender.CpuRetryPending = VideoRender.CpuRetryUsed = VideoRender.ForceCpuNextRun = false;
@@ -312,7 +314,7 @@ public static class RenderRepairFixture_RenderLifecycle
             && SpectreReplay.Features.EffectRemover.EffectRemover.ModDisabled
             && SpectreReplay.Features.EffectRemover.DisabledEffectSaveGuard.InstallCalls == 1
             && SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls == 1,
-            "LC26 forced shutdown entry installs the emergency guard after handoff failure before releasing loader state");
+            "LDR12 forced shutdown entry installs the emergency guard after handoff failure before releasing loader state");
 
         Reset(); Main.Toggle(true); RejectDisable = FailEmergencyGuard = true;
         Check(Main.Unload() && Main.LoaderSessionReleased && !VideoRender.Installed && !RenderControl.Installed
@@ -322,12 +324,42 @@ public static class RenderRepairFixture_RenderLifecycle
             && SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls == 0
             && SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied
             && SpectreReplay.PatchShared.SpectrePatchHub.CopyPatchApplied,
-            "LC27 forced shutdown entry retains core save and history patches when emergency guard installation fails");
+            "LDR13 forced shutdown entry retains core save and history patches when emergency guard installation fails");
 
         Reset(); Main.Toggle(true); RejectDisable = FailEmergencyGuard = true;
         SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied = false;
         Check(!Main.Unload() && Main.LoaderSessionReleased && !VideoRender.Installed && !RenderControl.Installed,
-            "LC28 unconfirmed save protection returns failure while forced shutdown still clears loader state");
+            "LDR14 unconfirmed save protection returns failure while forced shutdown still clears loader state");
+
+        Reset(); FailWindow = RejectDisable = true;
+        Check(!Main.Toggle(true) && !Main.IsEnabled && !RenderControl.Installed && !MainThread.Installed
+            && SpectreReplay.Features.EffectRemover.DisabledEffectSaveGuard.InstallCalls == 1
+            && SpectreReplay.PatchShared.SpectrePatchHub.UnpatchCalls == 1
+            && Main.Unload() && Main.LoaderSessionReleased,
+            "LDR15 failed enable tears down services and hands off protection before the loader can skip disable");
+
+        Reset(); FailWindow = RejectDisable = FailEmergencyGuard = true;
+        bool rolledBack = !Main.Toggle(true) && !Main.IsEnabled && !RenderControl.Installed && !MainThread.Installed
+            && SpectreReplay.PatchShared.SpectrePatchHub.RetainCalls == 1
+            && SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied && SpectreReplay.PatchShared.SpectrePatchHub.CopyPatchApplied;
+        FailWindow = false;
+        bool safeRetry = !Main.Toggle(true) && SpectreReplay.PatchShared.SpectrePatchHub.InitializeCalls == 1;
+        FailEmergencyGuard = RejectDisable = false;
+        Check(rolledBack && safeRetry && Main.Toggle(true) && Main.IsEnabled && MainThread.Installed && RenderControl.Installed,
+            "LDR16 retry leaves retained core hooks in place until the previous protection can be handed off");
+
+        Reset(); FailWindow = RejectDisable = FailEmergencyGuard = true;
+        SpectreReplay.PatchShared.SpectrePatchHub.SavePatchApplied = false;
+        Check(!Main.Toggle(true) && !Main.IsEnabled && !Main.Unload() && Main.LoaderSessionReleased
+            && SpectreReplay.PatchShared.SpectrePatchHub.RetainCalls == 2,
+            "LDR17 unregister after failed enable retries unconfirmed protection and reports failure");
+
+        Reset(); Main.Toggle(true);
+        SpectreReplay.PatchShared.SpectrePatchHub.FailUnpatch = true;
+        bool disableRefused = !Main.Toggle(false) && Main.IsEnabled && Main.CleanupPending;
+        SpectreReplay.PatchShared.SpectrePatchHub.FailUnpatch = false;
+        Check(disableRefused && Main.Toggle(false) && !Main.IsEnabled && !Main.CleanupPending,
+            "LDR28 failed cleanup keeps the loader enabled until the tracked patch is removed on retry");
         return results.ToArray();
     }
 }
@@ -402,6 +434,8 @@ namespace SpectreReplay {
             Loader = new LoaderStub();
             initialized = true;
             IsEnabled = false;
+            retainedSavePatches = false;
+            cleanupPending = false;
             AppDomain.CurrentDomain.SetData(ActiveLoaderKey, "fixture");
         }
         public static bool LoaderSessionReleased => !initialized && !IsEnabled && Loader == null
@@ -410,7 +444,11 @@ namespace SpectreReplay {
         public static bool Unload() => ShutdownForMelonUnload();
         public static void Quit() => OnQuitting();
     }
-    internal static class MainThread { public static void Install() { } public static void Uninstall() { } }
+    internal static class MainThread {
+        internal static bool Installed;
+        public static void Install() { Installed = true; }
+        public static void Uninstall() { Installed = false; }
+    }
     internal static class PatchManager { public static void Initialize(object value) { } public static void UnpatchAll() { } }
     internal static class AudioRecorder { public static void StopAllMicrophones() { } }
 }
@@ -520,12 +558,13 @@ namespace SpectreReplay.PatchShared {
         internal static string LogTag;
         internal static int ApplyFailureCount;
         internal static bool SavePatchApplied, CopyPatchApplied;
-        internal static int UnpatchCalls, RetainCalls;
-        internal static void UnpatchAll() { UnpatchCalls++; SavePatchApplied = CopyPatchApplied = false; }
+        internal static int UnpatchCalls, RetainCalls, InitializeCalls;
+        internal static bool FailUnpatch;
+        internal static void UnpatchAll() { UnpatchCalls++; if (FailUnpatch) throw new InvalidOperationException("controlled unpatch failure"); SavePatchApplied = CopyPatchApplied = false; }
         internal static void UnpatchAllExcept(params Type[] preservedPatchClasses) { RetainCalls++; }
         internal static bool IsApplied(Type patchClass) => patchClass == typeof(SpectreReplay.Features.EffectRemover.Patch_EffectDataSafety)
             ? SavePatchApplied : patchClass == typeof(SpectreReplay.Features.EffectRemover.Patch_LevelDataCopySafety) && CopyPatchApplied;
-        internal static void Initialize(object assembly) { }
+        internal static void Initialize(object assembly) { InitializeCalls++; }
         internal static void Configure(object assembly, int release, int minimum, int maximum) { }
         internal static void SetFeatureToggle(string key, Func<bool> value) { }
         internal static void ShowApplyFailureSummary() { }

@@ -18,6 +18,7 @@ namespace SpectreReplay
     internal static class Main
     {
         internal static LoaderStub Loader = new();
+        internal static LegacyDataPaths LegacyPaths;
         internal sealed class LoaderStub { internal string Path = "fixture"; }
     }
 

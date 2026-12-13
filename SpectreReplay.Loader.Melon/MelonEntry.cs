@@ -18,18 +18,19 @@ namespace SpectreReplay.Loader.Melon
 
         public override void OnInitializeMelon()
         {
+            if (initialized) return;
             try
             {
                 var category = MelonPreferences.CreateCategory("SpectreReplay", "Spectre Replay");
-                enabledPreference = category.CreateEntry("Enabled", true, "Enable Spectre Replay");
+                // Melon preferences survive unregister. A new instance may also miss the
+                // scene callback that was delivered to its predecessor.
+                var existing = category.GetEntry<bool>("Enabled");
+                enabledPreference = existing ?? category.CreateEntry("Enabled", true, "Enable Spectre Replay");
+                sceneInitialized = existing != null && UnityEngine.SceneManagement.SceneManager.GetActiveScene().isLoaded;
+                nextEnableRetry = 0f;
 
                 string loaderDirectory = Path.GetDirectoryName(typeof(SpectreReplayMelon).Assembly.Location);
                 string dataDirectory = Path.Combine(loaderDirectory, "SpectreReplay");
-                try { MigrateLegacyDataDirectory(loaderDirectory, dataDirectory); }
-                catch (Exception migrationError)
-                {
-                    MelonLogger.Warning("[SpectreReplay] Could not migrate legacy data directory: " + migrationError);
-                }
                 var host = new MelonHost(dataDirectory);
                 initialized = Main.Initialize(host);
             }
@@ -43,13 +44,24 @@ namespace SpectreReplay.Loader.Melon
         public override void OnSceneWasInitialized(int buildIndex, string sceneName)
         {
             sceneInitialized = true;
-            if (initialized && enabledPreference != null && enabledPreference.Value && !Main.IsEnabled)
+            if (initialized && enabledPreference != null && enabledPreference.Value && !Main.IsEnabled && !Main.CleanupPending)
                 TryEnable();
         }
 
         public override void OnUpdate()
         {
             if (!initialized || !sceneInitialized || enabledPreference == null) return;
+
+            if (Main.CleanupPending)
+            {
+                if (UnityEngine.Time.realtimeSinceStartup < nextEnableRetry) return;
+                if (!Main.RetryPendingCleanup())
+                {
+                    nextEnableRetry = UnityEngine.Time.realtimeSinceStartup + 5f;
+                    return;
+                }
+                nextEnableRetry = 0f;
+            }
 
             if (enabledPreference.Value)
             {
@@ -61,6 +73,13 @@ namespace SpectreReplay.Loader.Melon
             if (!Main.IsEnabled) return;
             if (!Main.SetEnabled(false))
             {
+                // A partial teardown has already stopped services. Keep the user's
+                // disabled preference while cleanup retries, even across restarts.
+                if (Main.CleanupPending)
+                {
+                    nextEnableRetry = UnityEngine.Time.realtimeSinceStartup + 5f;
+                    return;
+                }
                 enabledPreference.Value = true;
                 MelonPreferences.Save();
                 MelonLogger.Warning("[SpectreReplay] The current editor state prevented disabling the mod. It remains enabled.");
@@ -73,7 +92,7 @@ namespace SpectreReplay.Loader.Melon
             try
             {
                 if (!Main.ShutdownForMelonUnload())
-                    MelonLogger.Error("[SpectreReplay] MelonLoader cannot cancel unregister and save protection could not be confirmed. Avoid saving the currently edited level.");
+                    MelonLogger.Error("[SpectreReplay] MelonLoader cannot cancel unregister and cleanup or save protection could not be confirmed. Avoid saving the currently edited level.");
             }
             catch (Exception ex)
             {
@@ -82,6 +101,8 @@ namespace SpectreReplay.Loader.Melon
             finally
             {
                 initialized = false;
+                sceneInitialized = false;
+                enabledPreference = null;
             }
         }
 
@@ -91,68 +112,12 @@ namespace SpectreReplay.Loader.Melon
             if (!Main.SetEnabled(true))
                 MelonLogger.Warning("[SpectreReplay] Enable failed. The loader will retry shortly.");
         }
-
-        private static void MigrateLegacyDataDirectory(string loaderDirectory, string dataDirectory)
-        {
-            string legacyRoot = Path.GetFullPath(Path.Combine(loaderDirectory, "SpectreReplay-melon"));
-            string dataRoot = Path.GetFullPath(dataDirectory);
-            string legacyPrefix = legacyRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar;
-            if (string.Equals(legacyRoot, dataRoot, StringComparison.OrdinalIgnoreCase)
-                || !Directory.Exists(legacyRoot)) return;
-
-            Directory.CreateDirectory(dataRoot);
-            int copied = 0;
-            int keptExisting = 0;
-            foreach (string sourceFile in Directory.GetFiles(legacyRoot, "*", SearchOption.AllDirectories))
-            {
-                string fullSource = Path.GetFullPath(sourceFile);
-                string relativePath = fullSource.Substring(legacyPrefix.Length);
-                if (IsLegacyLoaderBinary(relativePath)) continue;
-
-                string destination = Path.Combine(dataRoot, relativePath);
-                if (File.Exists(destination))
-                {
-                    keptExisting++;
-                    continue;
-                }
-
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(destination));
-                    File.Move(fullSource, destination);
-                    copied++;
-                }
-                catch (Exception copyError)
-                {
-                    MelonLogger.Warning("[SpectreReplay] Could not migrate " + relativePath + ": " + copyError.Message);
-                }
-            }
-
-            MelonLogger.Msg("[SpectreReplay] Legacy data migration moved " + copied + " file(s) to " + dataRoot
-                + (keptExisting > 0 ? " and kept " + keptExisting + " existing file(s) unchanged." : "."));
-        }
-
-        private static bool IsLegacyLoaderBinary(string relativePath)
-        {
-            if (relativePath.IndexOf(Path.DirectorySeparatorChar) >= 0
-                || relativePath.IndexOf(Path.AltDirectorySeparatorChar) >= 0) return false;
-
-            return string.Equals(relativePath, "SpectreReplay.dll", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(relativePath, "SpectreReplay.Loader.Melon.dll", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(relativePath, "SpectreReplay.pdb", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(relativePath, "SpectreReplay.Loader.Melon.pdb", StringComparison.OrdinalIgnoreCase)
-                || relativePath.StartsWith("SpectreReplay.dll.", StringComparison.OrdinalIgnoreCase)
-                || relativePath.StartsWith("SpectreReplay.Loader.Melon.dll.", StringComparison.OrdinalIgnoreCase)
-                || relativePath.StartsWith("SpectreReplay.pdb.", StringComparison.OrdinalIgnoreCase)
-                || relativePath.StartsWith("SpectreReplay.Loader.Melon.pdb.", StringComparison.OrdinalIgnoreCase);
-        }
     }
 
-    internal sealed class MelonHost : IModLoaderHost
+    internal sealed class MelonHost : IModLoaderHost, ILegacyDataHost
     {
         private const string ModId = "com.spectre.replay";
-        private readonly string path;
+        private string path;
 
         internal MelonHost(string directory)
         {
@@ -167,6 +132,23 @@ namespace SpectreReplay.Loader.Melon
         public string Name => "Spectre Replay";
         public string Author => "HitMargin";
         public string Path => path;
+        public string LegacyDataDirectory { get; private set; }
+        public void MigrateLegacyDataDirectory()
+        {
+            string legacyRoot = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path), "SpectreReplay-melon");
+            bool moved;
+            try { moved = LegacyDataMigration.Move(legacyRoot, path, LogWarning); }
+            catch
+            {
+                LegacyDataDirectory = null;
+                if (Directory.Exists(legacyRoot)) path = legacyRoot;
+                throw;
+            }
+            LegacyDataDirectory = moved ? legacyRoot : null;
+            // Keep old storage active when safety checks or a partial migration reject the move.
+            if (!moved && Directory.Exists(legacyRoot)) path = legacyRoot;
+        }
+
         public string HomePage => "https://github.com/adofaiex/SpectreReplay";
         public Version CurrentVersion => new Version("0.3.10");
         public bool HasNativeSettingsWindow => false;

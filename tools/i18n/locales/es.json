@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Mostrar siempre el máximo de teclas simultáneas en los resultados",
     "replay.maxusedkeys.tip": "El juego normalmente muestra esta fila solo tras pulsar más de 10 teclas a la vez; al activarlo, el máximo aparece en todos los resultados.",
     "timeline.floor.hint": "Piso",
+    "timeline.start.hint": "De",
+    "timeline.end.hint": "A",
     "playback.idle": "No hay ninguna repetición cargada. Pulsa «Repetición» en un archivo de abajo.",
     "playback.idle_err": "La última carga falló: {0}",
     "playback.empty": "Aún no hay repeticiones. Juega un nivel y se guardará una automáticamente.",

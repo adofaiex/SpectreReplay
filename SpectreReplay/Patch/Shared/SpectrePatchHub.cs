@@ -40,6 +40,7 @@ internal static class SpectrePatchHub
         public bool VersionSkipped; // 版本门控跳过（MinVersion/MaxVersion 不匹配）：不算失败，IsAvailable 忽略
         public Harmony Owner;
         public bool Applied;
+        public bool UnapplyFailed;
         public bool AutoDisabled;   // 异常达阈值自动卸载后置位：Refresh 不再重挂，重新 Initialize 才恢复
     }
 
@@ -204,6 +205,12 @@ internal static class SpectrePatchHub
             {
                 Spec old = _specs[existing];
                 if (old.Applied) Unapply(old);
+                if (old.Applied)
+                {
+                    AsyncLog.Warning("[" + LogTag + "] " + old.Id
+                        + " → 旧手动补丁卸载失败，保留原登记并取消替换");
+                    return;
+                }
                 _specs.RemoveAt(existing);
             }
             var expr = ParseFeatures(feature);
@@ -317,25 +324,36 @@ internal static class SpectrePatchHub
     {
         // 停日志泵并同步清空队列：mod 关闭/重扫时已入队记录不丢
         AsyncLog.Stop();
+        bool failed = false;
         lock (_lock)
         {
-            foreach (Spec spec in _specs)
+            for (int i = _specs.Count - 1; i >= 0; i--)
+            {
+                Spec spec = _specs[i];
                 if (spec.Applied)
                     Unapply(spec);
-            _specs.Clear();
+                if (!spec.Applied)
+                    _specs.RemoveAt(i);
+                else
+                    failed = true;
+            }
         }
+        if (failed)
+            throw new InvalidOperationException("One or more SpectrePatch hooks could not be removed; their state was retained for retry.");
     }
 
     public static void UnpatchAllExcept(params Type[] preservedPatchClasses)
     {
         AsyncLog.Stop();
         var preserved = new HashSet<Type>(preservedPatchClasses ?? Array.Empty<Type>());
+        bool failed = false;
         lock (_lock)
         {
             for (int i = _specs.Count - 1; i >= 0; i--)
             {
                 Spec spec = _specs[i];
-                if (spec.Applied && spec.PatchMethod != null
+                // 保留整个保护类的声明，缺失的钩子也必须参与 IsApplied 的完整性判断。
+                if (spec.PatchMethod != null
                     && preserved.Contains(spec.PatchMethod.DeclaringType))
                     continue;
 
@@ -343,8 +361,12 @@ internal static class SpectrePatchHub
                     Unapply(spec);
                 if (!spec.Applied)
                     _specs.RemoveAt(i);
+                else
+                    failed = true;
             }
         }
+        if (failed)
+            throw new InvalidOperationException("One or more non-preserved SpectrePatch hooks could not be removed; their state was retained for retry.");
     }
 
     // 某功能当前是否可用（所有相关补丁解析/应用正常）。UI 可用来显示功能可用性；
@@ -379,7 +401,7 @@ internal static class SpectrePatchHub
                 if (s.PatchMethod == null || s.PatchMethod.DeclaringType != patchClass)
                     continue;
                 any = true;
-                if (!s.Applied) return false;
+                if (!s.Applied || s.UnapplyFailed) return false;
             }
             return any;
         }
@@ -694,6 +716,7 @@ internal static class SpectrePatchHub
                     // 多目标（AllOverloads）时逐目标置位：后面的目标应用失败，
                     // 已挂上的也要能被卸载路径清到
                     spec.Applied = true;
+                    spec.UnapplyFailed = false;
                     done++;
                 }
                 else
@@ -1319,7 +1342,13 @@ internal static class SpectrePatchHub
                 }
             }
         // 保留残留 owner 的状态，禁止 Refresh 把同一补丁再挂一次；下一次卸载可重试。
-        if (!failed) spec.Applied = false;
+        if (failed)
+            spec.UnapplyFailed = true;
+        else
+        {
+            spec.Applied = false;
+            spec.UnapplyFailed = false;
+        }
     }
 
     // —— 异常兜底（共享 finalizer）———————————————————————

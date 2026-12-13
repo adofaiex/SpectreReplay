@@ -15,6 +15,8 @@ internal sealed class scnEditor
     internal static scnEditor instance;
     internal ADOFAI.LevelData levelData;
     public void SaveLevel() { }
+    public void ExportLevel(bool uploadToSteam = false) { }
+    public void PublishToSteam(object updateId) { }
     public void LoadGameScene() { }
     public void UndoOrRedo() { }
 }
@@ -35,6 +37,7 @@ namespace SpectreReplay.Features.EffectRemover
         internal static readonly EffectDataSafety Safety = new EffectDataSafety();
         internal static bool ProtectedHistory = true;
         internal static bool OnSaveLevelPrefix(scnEditor editor) => false;
+        internal static bool OnExportLevelPrefix(scnEditor editor) => !Safety.IsStripped(editor.levelData);
         internal static bool OnFileWritePrefix(string path) => false;
         internal static void RefreshEditorSaveButtons(scnEditor editor) { }
         internal static bool HasProtectedEditorData() => ProtectedHistory;

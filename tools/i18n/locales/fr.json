@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Toujours afficher le nombre maximal de touches simultanées dans les résultats",
     "replay.maxusedkeys.tip": "Le jeu n'affiche normalement cette ligne qu'après avoir appuyé sur plus de 10 touches simultanément ; activé, le maximum apparaît sur chaque écran de résultat.",
     "timeline.floor.hint": "Sol",
+    "timeline.start.hint": "De",
+    "timeline.end.hint": "À",
     "playback.idle": "Aucun replay chargé. Appuyez sur « Lecture » sur un fichier ci-dessous.",
     "playback.idle_err": "Le dernier chargement a échoué : {0}",
     "playback.empty": "Aucun replay pour l'instant. Jouez un niveau et il sera sauvegardé automatiquement.",

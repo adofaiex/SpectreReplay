@@ -2,6 +2,14 @@ using System;
 
 namespace SpectreReplay.Loader
 {
+    /// <summary>Called only after this host has acquired the shared loader slot.</summary>
+    public interface ILegacyDataHost
+    {
+        /// <summary>Source root for path relocation, or null when migration is unsafe.</summary>
+        string LegacyDataDirectory { get; }
+        void MigrateLegacyDataDirectory();
+    }
+
     /// <summary>Loader callbacks expressed without loader-specific API types.</summary>
     public sealed class ModLoaderCallbacks
     {

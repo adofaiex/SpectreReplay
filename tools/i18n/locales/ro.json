@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "Arată mereu numărul maxim de taste simultane în rezultate",
     "replay.maxusedkeys.tip": "Jocul afișează de obicei acest rând doar după apăsarea a peste 10 taste simultan; activat, maximul apare pe fiecare ecran de rezultate.",
     "timeline.floor.hint": "Podea",
+    "timeline.start.hint": "De la",
+    "timeline.end.hint": "La",
     "playback.idle": "Nicio reluare încărcată. Apasă „Redă” la un fișier mai jos.",
     "playback.idle_err": "Ultima încărcare a eșuat: {0}",
     "playback.empty": "Încă nu există reluări. Joacă un nivel și una se salvează automat.",

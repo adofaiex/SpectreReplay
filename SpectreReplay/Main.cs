@@ -17,9 +17,22 @@ namespace SpectreReplay
         private const string ActiveLoaderKey = "SpectreReplay.ActiveLoader";
         private static readonly object LoaderLock = new object();
         private static bool initialized;
+        // 独立保护安装失败后，核心的保存补丁可能比启用会话活得更久。
+        private static bool retainedSavePatches;
+        private static bool cleanupPending;
 
         public static IModLoaderHost Loader { get; private set; }
         public static bool IsEnabled { get; private set; }
+        public static bool CleanupPending => cleanupPending || retainedSavePatches;
+        internal static LegacyDataPaths LegacyPaths
+        {
+            get
+            {
+                var host = Loader;
+                return host is ILegacyDataHost legacy && !string.IsNullOrEmpty(legacy.LegacyDataDirectory)
+                    ? new LegacyDataPaths(legacy.LegacyDataDirectory, host.Path) : null;
+            }
+        }
 
         public static bool Initialize(IModLoaderHost loader)
         {
@@ -51,6 +64,11 @@ namespace SpectreReplay
             UnityEngine.Debug.Log("[SpectreReplay] Initialize() via " + loader.LoaderName);
             try
             {
+                if (loader is ILegacyDataHost legacy)
+                {
+                    try { legacy.MigrateLegacyDataDirectory(); }
+                    catch (Exception ex) { loader.LogWarning("[SpectreReplay] Could not migrate legacy data directory: " + ex); }
+                }
                 // 必须早于载入/归一化：Settings.check 可能先把默认配置写出来。
                 Features.Cloud.CloudReplay.CaptureStartupConfigState(Path.Combine(loader.Path, "Configs.json"));
                 try
@@ -60,7 +78,6 @@ namespace SpectreReplay
                 }
                 finally { Features.Cloud.CloudReplay.CompleteStartupConfigInitialization(); }
                 WavLoader.reset();
-                Ui.Timeline.TimelineOverlay.Ensure();
 
                 loader.BindCallbacks(new ModLoaderCallbacks
                 {
@@ -102,8 +119,8 @@ namespace SpectreReplay
 
         public static bool Shutdown()
         {
-            if (!initialized) return true;
-            if (IsEnabled && !OnToggle(false)) return false;
+            if (!initialized) return !CleanupPending;
+            if ((IsEnabled || CleanupPending) && !OnToggle(false)) return false;
 
             Application.wantsToQuit -= ReplaySaveShutdown.WantsToQuit;
             Application.quitting -= OnQuitting;
@@ -122,53 +139,19 @@ namespace SpectreReplay
         // shared loader marker, while making one last attempt to preserve save safety.
         public static bool ShutdownForMelonUnload()
         {
-            if (!initialized) return true;
+            // A previous unregister may have left hooks for the next initialization.
+            // Only the registered host owns the AppDomain slot and quit callbacks.
+            if (!initialized) return !CleanupPending;
 
-            bool saveProtectionReady = true;
-            bool emergencySaveGuardInstalled = false;
             try
             {
-                if (IsEnabled) saveProtectionReady = Teardown(forceForLoaderUnload: true);
+                if (!IsEnabled && !CleanupPending) return true;
+                return Teardown(force: true);
             }
-            catch (Exception ex)
+            catch
             {
-                saveProtectionReady = false;
-                UnityEngine.Debug.LogError("[SpectreReplay] MelonLoader forced shutdown failed: " + ex);
-                try
-                {
-                    Features.EffectRemover.EffectRemover.PrepareForForcedUnload();
-                    saveProtectionReady = true;
-                    emergencySaveGuardInstalled = true;
-                    UnityEngine.Debug.LogWarning("[SpectreReplay] Installed the emergency save guard after forced shutdown failed.");
-                }
-                catch (Exception guardError)
-                {
-                    UnityEngine.Debug.LogError("[SpectreReplay] Emergency save guard installation failed: " + guardError);
-                    try
-                    {
-                        saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();
-                    }
-                    catch (Exception retentionError)
-                    {
-                        UnityEngine.Debug.LogError("[SpectreReplay] Could not retain existing save protection during forced shutdown: " + retentionError);
-                    }
-                }
-                try
-                {
-                    if (emergencySaveGuardInstalled) SpectrePatchHub.UnpatchAll();
-                }
-                catch (Exception hubError)
-                {
-                    UnityEngine.Debug.LogError("[SpectreReplay] Could not finish patch cleanup during forced shutdown: " + hubError);
-                }
-                try
-                {
-                    PatchManager.UnpatchAll();
-                }
-                catch (Exception patchManagerError)
-                {
-                    UnityEngine.Debug.LogError("[SpectreReplay] Could not remove manual patches during forced shutdown: " + patchManagerError);
-                }
+                cleanupPending = true;
+                throw;
             }
             finally
             {
@@ -182,7 +165,26 @@ namespace SpectreReplay
                     AppDomain.CurrentDomain.SetData(ActiveLoaderKey, null);
                 }
             }
-            return saveProtectionReady;
+        }
+
+        public static bool RetryPendingCleanup()
+        {
+            if (!CleanupPending) return true;
+            if (!initialized) return false;
+            try
+            {
+                // Retained core hooks are safe for forced unregister, but reinitializing
+                // the hub would remove them. Wait for the independent guard first.
+                if (!Teardown(force: true) || retainedSavePatches) return false;
+                IsEnabled = false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                cleanupPending = true;
+                UnityEngine.Debug.LogError("[SpectreReplay] Cleanup retry failed: " + ex);
+                return false;
+            }
         }
 
         public static void Log(string message)
@@ -195,6 +197,8 @@ namespace SpectreReplay
         private static void OnQuitting()
         {
             Features.VideoRender.VideoRender.Installed = false;
+            try { Features.VideoRender.RenderControl.Uninstall(); }
+            catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] Render control shutdown failed: " + ex); }
             try
             {
                 // **云同步必须先失能再落盘，顺序不能反。** 退出时序里游戏自己的
@@ -205,7 +209,6 @@ namespace SpectreReplay
                 // 拦不住，整个进程跟着崩。失能后 OnConfigSaved 见 Ready=false
                 // 静默早退，本地照写；退出瞬间的写入本来也赶不上 Steam 客户端
                 // 的批量上传，下次会话第一次写盘会全量补传。
-                Features.VideoRender.RenderControl.Uninstall();
                 Features.Cloud.CloudReplay.PrepareForExit();
                 Ui.OnGui.FlushConfig();
             }
@@ -220,13 +223,14 @@ namespace SpectreReplay
         /// 会调用它，之后 UMM 还可能再发一次 OnToggle(false)。
         /// 每一步都单独 try：某一步抛异常不能阻断后面的补丁卸载/线程停止。
         /// </summary>
-        private static bool Teardown(bool forceForLoaderUnload = false)
+        private static bool Teardown(bool force = false)
         {
             bool renderWasInstalled = Features.VideoRender.VideoRender.Installed;
             bool saveProtectionReady = true;
-            bool preserveCoreSavePatches = false;
+            bool cleanupComplete = true;
             Features.VideoRender.VideoRender.Installed = false;
-            Features.Cloud.CloudReplay.CancelStartupRestore();
+            try { Features.Cloud.CloudReplay.CancelStartupRestore(); }
+            catch (Exception ex) { CleanupError(ex); }
             // 关模组等于设置页没了：把拖动期间攒下的改动先写掉
             try { Ui.OnGui.FlushConfig(); }
             catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时落盘失败：" + ex.Message); }
@@ -240,58 +244,71 @@ namespace SpectreReplay
             // 否则它会带着钉扎时钟继续跑，而它依赖的补丁马上就不在了。
             // 三步都自带「没在跑就早退」的守卫，空闲时关模组只是三次空调用。
             try { SpectreState.PlayActions.StopPlaying(); }
-            catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时停止回放失败：" + ex.Message); }
+            catch (Exception ex) { CleanupError(ex); }
             try { SpectreState.PlayActions.StopRecording(); }
-            catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时停止录制失败：" + ex.Message); }
+            catch (Exception ex) { CleanupError(ex); }
             try { Features.Replay.ManualSaveHotkey.Reset(); }
-            catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时复位手动保存热键失败：" + ex.Message); }
+            catch (Exception ex) { CleanupError(ex); }
             try { Features.VideoRender.VideoRender.CancelRender(); }
-            catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时取消渲染失败：" + ex.Message); }
+            catch (Exception ex) { CleanupError(ex); }
 
             // 原地编辑会阻止快照回滚。必须先把残留谱面的保存保护交接给独立 owner，
             // 交接失败时保留普通补丁并拒绝禁用，不能只靠禁用按钮挡 Ctrl+S。
             if (!Features.EffectRemover.EffectRemover.TryPrepareForDisable())
             {
-                if (forceForLoaderUnload)
+                if (!force)
                 {
-                    try
-                    {
-                        Features.EffectRemover.EffectRemover.PrepareForForcedUnload();
-                        UnityEngine.Debug.LogWarning("[SpectreReplay] MelonLoader cannot cancel unregister; the emergency save guard will remain active.");
-                    }
-                    catch (Exception ex)
-                    {
-                        UnityEngine.Debug.LogError("[SpectreReplay] MelonLoader cannot cancel unregister and the emergency save guard failed: " + ex);
-                        preserveCoreSavePatches = true;
-                        saveProtectionReady = RetainEffectRemoverSaveProtectionForMelonUnload();
-                    }
-                }
-                else
-                {
-                    // UMM 拒绝禁用时补丁与控制服务仍在；恢复入口，但收尾回调期间仍须关门。
+                    // 普通禁用可拒绝。启用失败与 Melon 注销则必须继续拆除其它服务。
                     Features.VideoRender.VideoRender.Installed = renderWasInstalled;
                     return false;
                 }
+                try
+                {
+                    Features.EffectRemover.EffectRemover.PrepareForForcedUnload();
+                    retainedSavePatches = false;
+                    UnityEngine.Debug.LogWarning("[SpectreReplay] The emergency save guard will remain active after cleanup.");
+                }
+                catch (Exception ex)
+                {
+                    UnityEngine.Debug.LogError("[SpectreReplay] Emergency save guard installation failed: " + ex);
+                    retainedSavePatches = true;
+                    try { saveProtectionReady = RetainEffectRemoverSaveProtection(); }
+                    catch (Exception retentionError)
+                    {
+                        saveProtectionReady = false;
+                        cleanupComplete = false;
+                        UnityEngine.Debug.LogError("[SpectreReplay] Could not confirm core save protection: " + retentionError);
+                    }
+                }
             }
-            Features.VideoRender.RenderControl.Uninstall();
-            Ui.ModernSettingsWindow.Destroy();
-            SpectreState.SetGetKeyAsyncEnabled(false);
-            if (!preserveCoreSavePatches)
-                SpectrePatchHub.UnpatchAll();
-            PatchManager.UnpatchAll();
-            Features.VideoRender.HdrProbe.Stop();
-            MainThread.Uninstall();
-            AudioRecorder.StopAllMicrophones();
-            Ui.Timeline.TimelineOverlay.Destroy();
-            Features.Replay.TimelineController.Clear();
+            else retainedSavePatches = false;
+
+            try { Features.VideoRender.RenderControl.Uninstall(); } catch (Exception ex) { CleanupError(ex); }
+            try { Ui.ModernSettingsWindow.Destroy(); } catch (Exception ex) { CleanupError(ex); }
+            try { SpectreState.SetGetKeyAsyncEnabled(false); } catch (Exception ex) { CleanupError(ex); }
+            if (!retainedSavePatches)
+                try { SpectrePatchHub.UnpatchAll(); } catch (Exception ex) { CleanupError(ex); }
+            try { PatchManager.UnpatchAll(); } catch (Exception ex) { CleanupError(ex); }
+            try { Features.VideoRender.HdrProbe.Stop(); } catch (Exception ex) { CleanupError(ex); }
+            try { MainThread.Uninstall(); } catch (Exception ex) { CleanupError(ex); }
+            try { AudioRecorder.StopAllMicrophones(); } catch (Exception ex) { CleanupError(ex); }
+            try { Ui.Timeline.TimelineOverlay.Destroy(); } catch (Exception ex) { CleanupError(ex); }
+            try { Features.Replay.TimelineController.Clear(); } catch (Exception ex) { CleanupError(ex); }
             // 去特效关闭后按当前 LevelData 与原文件路径刷新保存按钮；若当前对象
             // 仍被保护，SaveLevel 与 RDFile 写盘入口都会拦截覆盖。
             try { Features.EffectRemover.EffectRemover.RestoreEditorSaveButtons(); }
-            catch (Exception ex) { UnityEngine.Debug.LogWarning("[SpectreReplay] 收尾时恢复编辑器保存按钮失败：" + ex.Message); }
-            return saveProtectionReady;
+            catch (Exception ex) { CleanupError(ex); }
+            cleanupPending = !cleanupComplete;
+            return saveProtectionReady && cleanupComplete;
+
+            void CleanupError(Exception ex)
+            {
+                cleanupComplete = false;
+                UnityEngine.Debug.LogError("[SpectreReplay] Cleanup failed: " + ex);
+            }
         }
 
-        private static bool RetainEffectRemoverSaveProtectionForMelonUnload()
+        private static bool RetainEffectRemoverSaveProtection()
         {
             SpectrePatchHub.UnpatchAllExcept(
                 typeof(Features.EffectRemover.Patch_LevelDataCopySafety),
@@ -303,6 +320,9 @@ namespace SpectreReplay
 
         private static bool OnToggle(bool isToggled)
         {
+            if (!initialized) return false;
+            if (CleanupPending && !RetryPendingCleanup()) return false;
+            if (isToggled == IsEnabled) return true;
             if (!isToggled)
             {
                 bool stopped = Teardown();
@@ -408,12 +428,17 @@ namespace SpectreReplay
             catch (Exception ex)
             {
                 UnityEngine.Debug.LogError("[SpectreReplay] 装配失败：" + ex);
-                // 装配失败不是 UMM 拒绝禁用，不能让收尾的拒绝路径重新放行渲染。
-                Features.VideoRender.VideoRender.Installed = false;
-                // 启用失败可能发生在补丁/线程/UI 已部分安装之后。必须主动收尾，
-                // Loader adapters may not retry a rejected disable callback.
-                try { Teardown(); }
-                catch (Exception cleanup) { UnityEngine.Debug.LogWarning("[SpectreReplay] 装配失败后的收尾异常：" + cleanup.Message); }
+                // 适配器收到启用失败后可能不会再请求禁用，必须在这里完成回滚。
+                try
+                {
+                    if (!Teardown(force: true))
+                        UnityEngine.Debug.LogError("[SpectreReplay] 装配回滚未能确认保存保护或完成全部收尾。");
+                }
+                catch (Exception cleanup)
+                {
+                    cleanupPending = true;
+                    UnityEngine.Debug.LogWarning("[SpectreReplay] 装配失败后的收尾异常：" + cleanup.Message);
+                }
                 IsEnabled = false;
                 return false;
             }

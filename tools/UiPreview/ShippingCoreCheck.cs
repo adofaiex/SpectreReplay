@@ -30,7 +30,8 @@ internal static class ShippingCoreCheck
                 .GetRoot().DescendantNodes().OfType<FieldDeclarationSyntax>()
                 .Where(f => f.Declaration.Variables.Any(v => used.Contains(v.Identifier.ValueText)))
                 .Select(f => f.ToString()));
-            bool[] result = Execute(config, Source("State/AtomicFile.cs"), Source("State/AppearanceSettings.cs"), ConfigFixture.Replace("__FIELDS__", fields));
+            bool[] result = Execute(config, Source("State/AtomicFile.cs"), Source("State/AppearanceSettings.cs"),
+                Source("Loader/LegacyDataPaths.cs"), ConfigFixture.Replace("__FIELDS__", fields));
             string[] labels =
             {
                 "SC01 旧扁平RenderOn经完整真实载入/迁移后保持且持久化",
@@ -51,7 +52,8 @@ internal static class ShippingCoreCheck
                 "SC20 非空历史Colors只校验对象形状，载入/验证无副作用",
                 "OF15 真实配置缺键保留默认模拟/种子，已设值保存载入往返一致",
                 "UI-APPEARANCE 尺寸及独立 RGBA 经真实存取恢复，错误颜色不部分覆盖",
-                "UI-CLASSIC 默认和重置使用旧版灰白色；两套旧预设升级，自定义配色原样往返"
+                "UI-CLASSIC 默认和重置使用旧版灰白色；两套旧预设升级，自定义配色原样往返",
+                "LDR18 已迁移的回放与渲染目录随配置重定位，保留外部路径、未知字段和云恢复只读语义"
             };
             for (int i = 0; i < result.Length; i++) Check(result[i], labels[i]);
         }
@@ -64,14 +66,18 @@ internal static class ShippingCoreCheck
             string count = root.DescendantNodes().OfType<PropertyDeclarationSyntax>()
                 .Single(p => p.Identifier.ValueText == "ApplyFailureCount").ToString();
             string fixture = HubFixture.Replace("__METHODS__", string.Join("\n", new[]
-                { "Initialize", "Resolve", "IsAvailable", "RecordApplyFailure" }.Select(Method)) + "\n" + count);
+                { "Initialize", "Resolve", "IsAvailable", "RecordApplyFailure", "PatchManual", "UnpatchAll", "UnpatchAllExcept", "IsApplied" }
+                .Select(Method)) + "\n" + count);
             bool[] result = Execute(fixture);
             Check(result[0], "SC04 未知版本缺少必要分叉时Replay不可用，而非正常版本跳过");
             Check(result[1], "SC05 真实Initialize把解析失败纳入故障账本与当前计数");
             Check(result[2], "SC06 当前失败计数随恢复更新，不依赖历史账本");
             Check(result[3], "SC07 已知旧版分叉不误报，较新版本仍按实际签名fail-open");
+            Check(result[4], "LDR25 保留保护补丁时仍记录未安装的钩子，全部挂载后才确认保护完整");
+            Check(result[5], "LDR27 卸载失败保留补丁账本并报告失败，重试成功后再清除记录");
+            Check(result[6], "LDR30 手动补丁替换遇卸载失败时保留原条目，重试后才替换");
         }
-        catch (Exception ex) { Check(false, "SC04-07 真实补丁分支执行: " + (ex.InnerException ?? ex).Message); }
+        catch (Exception ex) { Check(false, "SC04-07/LDR25/LDR27/LDR30 真实补丁分支执行: " + (ex.InnerException ?? ex).Message); }
         return failed;
     }
 
@@ -110,6 +116,36 @@ public static class Fixture
         return Settings.RenderOn;
     }
     static string Snapshot() => string.Join("|", typeof(Settings).GetFields().Select(f => f.Name + ":" + Newtonsoft.Json.JsonConvert.SerializeObject(f.GetValue(null))));
+    static bool LegacyPaths(string dir)
+    {
+        string oldRoot = Path.Combine(dir, "SpectreReplay-melon");
+        string newRoot = Path.Combine(dir, "SpectreReplay");
+        Main.LegacyPaths = new LegacyDataPaths(oldRoot, newRoot);
+        var config = new JObject {
+            ["Strings"] = new JObject { ["savepath"] = oldRoot + Path.DirectorySeparatorChar,
+                ["render_output_dir"] = Path.Combine(oldRoot, "renders") },
+            ["Unknown"] = oldRoot
+        };
+        File.WriteAllText(path, config.ToString());
+        ConfigManager.LoadConfigs(path);
+        string migrated = File.ReadAllText(path);
+        var saved = JObject.Parse(migrated);
+        bool relocated = Settings.SavePath == newRoot && Settings.RenderOutputDir == Path.Combine(newRoot, "renders")
+            && (string)saved["Strings"]["savepath"] == newRoot && (string)saved["Strings"]["render_output_dir"] == Settings.RenderOutputDir
+            && (string)saved["Unknown"] == oldRoot;
+        ConfigManager.LoadConfigs(path);
+        relocated &= File.ReadAllText(path) == migrated;
+        string external = oldRoot + "-other";
+        config["Strings"]["savepath"] = external;
+        config["Strings"]["render_output_dir"] = "relative";
+        File.WriteAllText(path, config.ToString());
+        ConfigManager.LoadConfigs(path);
+        relocated &= Settings.SavePath == external && Settings.RenderOutputDir == "relative" && File.ReadAllText(path) == config.ToString();
+        string flat = new JObject { ["OutputDir"] = oldRoot }.ToString();
+        File.WriteAllText(path, flat);
+        return relocated && ConfigManager.TryLoadConfigs(path, out _) && Settings.RenderOutputDir == newRoot
+            && File.ReadAllText(path) == flat;
+    }
     static bool ClassicPalette()
     {
         var old = JObject.Parse("""{"Backdrop":"#090F1356","Panel":"#0F171D2E","Row":"#0E1C226C","Text":"#F4F6F6FF","Description":"#BFC7CDFF","Accent":"#8EB8E8FF","Selection":"#315477C4","Button":"#26394FA8","Input":"#363D458F","WidthPercent":77,"SidebarGroups":false}""");
@@ -264,13 +300,14 @@ public static class Fixture
             appearance &= ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.Windowed;
             File.WriteAllText(path, """{"Appearance":{"WidthPercent":94,"Accent":"invalid"}}""");
             appearance &= !ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.WidthPercent == 77;
-            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette() };
+            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette(), LegacyPaths(dir) };
         }
         finally { Directory.Delete(dir, true); }
     }
 }
 namespace SpectreReplay
 {
+    internal static class Main { internal static LegacyDataPaths LegacyPaths; }
     public static class Settings
     {
         __FIELDS__
@@ -314,17 +351,23 @@ sealed class SpectrePatchAttribute : Attribute
     public Type ClassType;
     public int MinVersion, MaxVersion;
     public bool AllOverloads;
+    public PatchType PatchType;
+    public PatchPriority Priority;
+    public bool TryingCatch;
+    public int DisableAfterExceptions;
     public MethodInfo PatchMethod;
 }
+enum PatchType { Prefix, Postfix, Transpiler, Finalizer }
+enum PatchPriority { None, Normal }
 static class AccessTools { public static Type TypeByName(string n) => null; }
-static class AsyncLog { public static void Start() {} }
+static class AsyncLog { public static void Start() {} public static void Stop() {} public static void Warning(string text) {} }
 public static class Fixture
 {
     sealed class Spec
     {
         public string Id, Feature, Error, TargetName;
         public string[] FeatureParts;
-        public bool FeatureAnd, VersionSkipped;
+        public bool FeatureAnd, VersionSkipped, Applied, UnapplyFailed;
         public MethodInfo PatchMethod;
         public SpectrePatchAttribute Attr;
         public List<MethodBase> Targets;
@@ -333,14 +376,22 @@ public static class Fixture
     static Expression ParseFeatures(string s) => s == null ? null : new Expression { Parts = new[] { s } };
     static readonly object _lock = new object();
     static readonly List<Spec> _specs = new List<Spec>();
+    static readonly HashSet<string> FailingUnpatchIds = new HashSet<string>(StringComparer.Ordinal);
     static readonly List<string> ApplyFailures = new List<string>();
     static readonly Dictionary<string, Func<bool>> _featureToggles = new Dictionary<string, Func<bool>>();
     static readonly List<int> _guardedMethods = new List<int>(), _guardStats = new List<int>(), _warnedUnregistered = new List<int>();
     static bool failureSummaryShown, _jalibProbed, _initialRefresh;
     static string _ns;
+    static string LogTag = "Fixture";
     static Assembly GameAssembly;
     static int Release, MinSupportedBuild = 141;
-    static void UnpatchAll() { _specs.Clear(); }
+    static void Unapply(Spec spec)
+    {
+        if (FailingUnpatchIds.Contains(spec.Id)) spec.UnapplyFailed = true;
+        else { spec.Applied = false; spec.UnapplyFailed = false; }
+    }
+    static string TargetLabel(MethodBase method) => method.Name;
+    static void Refresh() { }
     static void LogProbe() {}
     static MethodBase FindMethod(Type t, string name, SpectrePatchAttribute a) => t.GetMethod(name, BindingFlags.Public | BindingFlags.Static);
     static List<MethodBase> FindAllOverloads(Type t, string name, SpectrePatchAttribute a) => null;
@@ -369,10 +420,68 @@ public static class Fixture
             && _specs.Single(s => s.Feature == "ReplayOld") is Spec oldBranch
             && !oldBranch.VersionSkipped && oldBranch.Targets?.Count == 1
             && _specs.Single(s => s.Feature == "ReplayNew").VersionSkipped;
-        return new[] { unknown, ledger, current, known };
+        _specs.Clear();
+        var installed = new Spec { PatchMethod = typeof(Guard).GetMethod(nameof(Guard.Save)), Applied = true };
+        var missing = new Spec { PatchMethod = typeof(Guard).GetMethod(nameof(Guard.Write)) };
+        var ordinary = new Spec { PatchMethod = typeof(Targets).GetMethod(nameof(Targets.Found)), Applied = true };
+        _specs.AddRange(new[] { installed, missing, ordinary });
+        UnpatchAllExcept(typeof(Guard));
+        bool partial = !IsApplied(typeof(Guard)) && installed.Applied && !ordinary.Applied
+            && _specs.Count == 2 && _specs.Contains(installed) && _specs.Contains(missing);
+        missing.Applied = true;
+        bool guardComplete = partial && IsApplied(typeof(Guard));
+        _specs.Clear();
+        var stubborn = new Spec { Id = "stubborn", PatchMethod = typeof(Targets).GetMethod(nameof(Targets.Found)), Applied = true };
+        var removable = new Spec { Id = "removable", PatchMethod = typeof(Targets).GetMethod(nameof(Targets.Found)), Applied = true };
+        _specs.AddRange(new[] { stubborn, removable });
+        FailingUnpatchIds.Add("stubborn");
+        bool allThrew = false;
+        try { UnpatchAll(); } catch (InvalidOperationException) { allThrew = true; }
+        bool allTracked = allThrew && _specs.Count == 1 && _specs.Contains(stubborn) && stubborn.Applied
+            && stubborn.UnapplyFailed && !IsApplied(typeof(Targets));
+
+        FailingUnpatchIds.Clear();
+        UnpatchAll();
+        allTracked &= _specs.Count == 0 && !stubborn.Applied && !removable.Applied;
+
+        _specs.Clear();
+        MethodBase manualTarget = typeof(Targets).GetMethod(nameof(Targets.Found));
+        MethodInfo originalMethod = typeof(Guard).GetMethod(nameof(Guard.Save));
+        MethodInfo replacementMethod = typeof(Guard).GetMethod(nameof(Guard.Write));
+        PatchManual(manualTarget, originalMethod, PatchType.Prefix, "replace");
+        Spec originalManual = _specs.Single();
+        originalManual.Applied = true;
+        FailingUnpatchIds.Add(originalManual.Id);
+        PatchManual(manualTarget, replacementMethod, PatchType.Prefix, "replace");
+        bool replacementRetained = _specs.Count == 1 && ReferenceEquals(_specs[0], originalManual)
+            && originalManual.Applied && originalManual.UnapplyFailed;
+        FailingUnpatchIds.Clear();
+        PatchManual(manualTarget, replacementMethod, PatchType.Prefix, "replace");
+        bool replacementRetried = replacementRetained && _specs.Count == 1
+            && !ReferenceEquals(_specs[0], originalManual) && ! _specs[0].Applied
+            && _specs[0].PatchMethod == replacementMethod && !originalManual.Applied;
+
+        FailingUnpatchIds.Add("stubborn");
+        var protectedPatch = new Spec { Id = "protected", PatchMethod = typeof(Guard).GetMethod(nameof(Guard.Save)), Applied = true };
+        stubborn = new Spec { Id = "stubborn", PatchMethod = typeof(Targets).GetMethod(nameof(Targets.Found)), Applied = true };
+        _specs.AddRange(new[] { protectedPatch, stubborn });
+        bool exceptThrew = false;
+        try { UnpatchAllExcept(typeof(Guard)); } catch (InvalidOperationException) { exceptThrew = true; }
+        bool exceptTracked = exceptThrew && protectedPatch.Applied && stubborn.Applied
+            && stubborn.UnapplyFailed && !IsApplied(typeof(Targets))
+            && _specs.Count == 2 && _specs.Contains(protectedPatch) && _specs.Contains(stubborn);
+
+        FailingUnpatchIds.Clear();
+        UnpatchAllExcept(typeof(Guard));
+        exceptTracked &= _specs.Count == 1 && protectedPatch.Applied && !stubborn.Applied;
+        UnpatchAll();
+        bool retried = _specs.Count == 0 && !protectedPatch.Applied;
+        return new[] { unknown, ledger, current, known, guardComplete,
+            allTracked && exceptTracked && retried, replacementRetried };
     }
 }
 static class Targets { public static void Found() {} }
+static class Guard { public static void Save() {} public static void Write() {} }
 static class Patches
 {
     [SpectrePatch(Feature = "ReplayOld", MaxVersion = 149, ClassType = typeof(Targets), MethodName = "Found")]

@@ -225,7 +225,7 @@ public static class UiProbe
     private const string Fixture = """
 private const string LogTag = "fixture";
 private enum HarmonyPatchType { All }
-private sealed class Spec { public Owner Owner; public MethodBase[] Targets; public string Id = "fixture"; public bool Applied = true; }
+private sealed class Spec { public Owner Owner; public MethodBase[] Targets; public string Id = "fixture"; public bool Applied = true, UnapplyFailed; }
 private sealed class Owner
 {
     public bool Fail = true;
@@ -243,10 +243,10 @@ public static bool[] Run()
     var owner = new Owner();
     var spec = new Spec { Owner = owner, Targets = new MethodBase[] { method, method } };
     Unapply(spec);
-    bool failedSafely = spec.Applied && owner.Calls == 2 && AsyncLog.Warnings == 1;
+    bool failedSafely = spec.Applied && spec.UnapplyFailed && owner.Calls == 2 && AsyncLog.Warnings == 1;
     owner.Fail = false;
     Unapply(spec);
-    return new[] { failedSafely, !spec.Applied && owner.Calls == 4 };
+    return new[] { failedSafely, !spec.Applied && !spec.UnapplyFailed && owner.Calls == 4 };
 }
 """;
 }

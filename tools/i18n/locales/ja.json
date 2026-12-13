@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "リザルト詳細に最大同時押しキー数を常に表示",
     "replay.maxusedkeys.tip": "ゲームは通常、同時に10キー以上押した場合のみこの行を表示します。有効にすると毎回のリザルトで最大同時押しキー数が表示されます。",
     "timeline.floor.hint": "ブロック",
+    "timeline.start.hint": "開始",
+    "timeline.end.hint": "終了",
     "playback.idle": "リプレイが読み込まれていません。下のリストで「再生」を押してください。",
     "playback.idle_err": "前回の読み込みに失敗しました：{0}",
     "playback.empty": "リプレイがまだありません。レベルをプレイすると自動で保存されます。",

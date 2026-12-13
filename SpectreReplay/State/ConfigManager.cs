@@ -787,6 +787,19 @@ public static class ConfigManager
                 ValidateConfigSection(strs, "Strings", typeof(StringsData));
                 if (strs != null)
                 {
+                    // Flat OutputDir has already been normalized into Strings above. Keep
+                    // unknown config fields intact and use the existing atomic migration write.
+                    if (Main.LegacyPaths is LegacyDataPaths paths)
+                    {
+                        foreach (string key in new[] { "savepath", "render_output_dir" })
+                        {
+                            string original = strs.Value<string>(key);
+                            string updated = paths.Relocate(original);
+                            if (updated == original) continue;
+                            strs[key] = updated;
+                            migrated = true;
+                        }
+                    }
                     Settings.SavePath = strs.Value<string>("savepath") ?? Settings.SavePath;
                     Settings.InputedKey = strs.Value<string>("inputedKey") ?? Settings.InputedKey;
                     Settings.CurrLanguage = strs.Value<string>("currlanguage") ?? Settings.CurrLanguage;

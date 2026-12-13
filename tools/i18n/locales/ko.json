@@ -181,6 +181,8 @@
     "replay.maxusedkeys": "결과 상세에 최대 동시 입력 키 수 항상 표시",
     "replay.maxusedkeys.tip": "게임은 보통 동시에 10개를 초과해 눌렀을 때만 이 줄을 표시합니다. 켜면 모든 결과 화면에 최대 동시 입력 키 수가 표시됩니다.",
     "timeline.floor.hint": "바닥",
+    "timeline.start.hint": "시작",
+    "timeline.end.hint": "끝",
     "playback.idle": "불러온 리플레이가 없습니다. 아래 목록에서 “재생”을 누르세요.",
     "playback.idle_err": "지난 불러오기에 실패했습니다: {0}",
     "playback.empty": "아직 리플레이가 없습니다. 레벨을 플레이하면 자동으로 저장됩니다.",

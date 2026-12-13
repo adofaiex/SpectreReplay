@@ -392,6 +392,16 @@
   "en": "Floor"
  },
  {
+  "key": "timeline.start.hint",
+  "zh": "起",
+  "en": "From"
+ },
+ {
+  "key": "timeline.end.hint",
+  "zh": "止",
+  "en": "To"
+ },
+ {
   "key": "timeline.enable.tip",
   "zh": "在回放时显示屏幕底部的时间轴面板，可拖动 seek 和选区循环。",
   "en": "Show the timeline panel at the bottom of the screen during replay. Drag to seek, set selection range for looping."

@@ -10,9 +10,10 @@ internal static class EffectSaveGuardCheck
     internal static int Run()
     {
         int failed = 0;
-        Check("SG01 六个必需钩子返回null均拒绝交接并清理部分安装", () =>
+        const int HookCount = 8;
+        Check("SG01 八个必需钩子返回null均拒绝交接并清理部分安装", () =>
         {
-            for (int at = 1; at <= 6; at++)
+            for (int at = 1; at <= HookCount; at++)
             {
                 Reset(true);
                 EffectGuardHarness.NullAt = at;
@@ -23,7 +24,7 @@ internal static class EffectSaveGuardCheck
         });
         Check("SG02 非空返回但实际钩子缺失也拒绝交接", () =>
         {
-            for (int at = 1; at <= 6; at++)
+            for (int at = 1; at <= HookCount; at++)
             {
                 Reset(true);
                 EffectGuardHarness.OmitAt = at;
@@ -31,14 +32,14 @@ internal static class EffectSaveGuardCheck
                 Expect(EffectGuardHarness.Count(EffectGuardHarness.Owner) == 0 && !Flag("installed"), "rollback incomplete");
             }
         });
-        Check("SG03 单Harmony安装幂等，释放仅移除自己的六个钩子", () =>
+        Check("SG03 单Harmony安装幂等，释放仅移除自己的八个钩子", () =>
         {
             Reset(false);
             SeedOtherOwner();
             DisabledEffectSaveGuard.Install();
             int calls = EffectGuardHarness.PatchCalls;
             DisabledEffectSaveGuard.Install();
-            Expect(EffectGuardHarness.Count(EffectGuardHarness.Owner) == 6 && calls == EffectGuardHarness.PatchCalls,
+            Expect(EffectGuardHarness.Count(EffectGuardHarness.Owner) == HookCount && calls == EffectGuardHarness.PatchCalls,
                 "duplicate or missing native hooks");
             DisabledEffectSaveGuard.Release();
             Expect(EffectGuardHarness.Count(EffectGuardHarness.Owner) == 0 && EffectGuardHarness.Count("other-owner") == 1,
@@ -50,7 +51,7 @@ internal static class EffectSaveGuardCheck
             Reset(true);
             SeedOtherOwner();
             DisabledEffectSaveGuard.Install();
-            Expect(EffectGuardHarness.Local.Count == 0 && EffectGuardHarness.Count(EffectGuardHarness.Owner) == 6,
+            Expect(EffectGuardHarness.Local.Count == 0 && EffectGuardHarness.Count(EffectGuardHarness.Owner) == HookCount,
                 "bridge scenario not exercised");
             DisabledEffectSaveGuard.Release();
             Expect(EffectGuardHarness.Count(EffectGuardHarness.Owner) == 0 && EffectGuardHarness.Count("other-owner") == 1,
@@ -95,6 +96,25 @@ internal static class EffectSaveGuardCheck
             EffectGuardHarness.IgnoreRelease = false;
             DisabledEffectSaveGuard.Release();
             Expect(EffectGuardHarness.Count(EffectGuardHarness.Owner) == 0, "partial bridge installation remains");
+        });
+        Check("SG07 禁用后拦截受保护谱面的导出和发布，放行干净谱面，释放后旧回调失效", () =>
+        {
+            foreach (string name in new[] { "ExportLevel", "PublishToSteam" })
+            {
+                Reset(false);
+                DisabledEffectSaveGuard.Install();
+                var hooks = EffectGuardHarness.Local[typeof(scnEditor).GetMethod(name)].Prefixes;
+                var prefix = hooks.Find(p => p.owner == EffectGuardHarness.Owner).PatchMethod;
+                var level = new ADOFAI.LevelData();
+                var editor = new scnEditor { levelData = level };
+                bool Allowed() => (bool)prefix.Invoke(null, new object[] { editor });
+                Expect(Allowed(), name + " refused a clean level");
+                EffectRemover.Safety.Track(level, "original");
+                Expect(!Allowed(), name + " allowed a stripped level");
+                DisabledEffectSaveGuard.Release();
+                Expect(Allowed(), name + " remained active after release");
+                EffectRemover.Safety.MarkClean(level);
+            }
         });
         return failed;
 
