@@ -6,6 +6,21 @@ namespace SpectreReplay.Features.EffectRemover;
 /// <summary>同目录临时文件发布：失败不截断旧预设，补拉不留下阻碍重试的半文件。</summary>
 internal static class PresetFile
 {
+    internal static bool WriteNew(string path, byte[] data)
+    {
+        if (File.Exists(path)) return false;
+        try
+        {
+            Write(path, data, overwrite: false);
+            return true;
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // File.Move 拒绝已有目标，也能挡住存在性检查后才出现的同名文件。
+            return false;
+        }
+    }
+
     internal static void Write(string path, byte[] data, bool overwrite)
     {
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

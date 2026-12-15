@@ -298,8 +298,20 @@ internal static class ShippingUiCheck
                 .SelectMany(n => Class("Pages/PlaybackPage.cs", "Pages").Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == n));
             return RunFixture(PlaybackFixture.Replace("__METHODS__", string.Join("\n", methods), StringComparison.Ordinal));
         }, new[] { "SU24 本地/云端装载在总开关off时明确未启用（包括缺键音），不偷偷开启" });
-        Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString() + "\n" + Method("Pages/CloudPanel.cs", "ReportRestore"), StringComparison.Ordinal)),
+        Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString() + "\n" + Method("Pages/CloudPanel.cs", "ReportUpload") + "\n" + Method("Pages/CloudPanel.cs", "ReportRestore"), StringComparison.Ordinal)),
             new[] { "SU29 上传/恢复部分成功同时汇报成功数、失败数、错误，采用警告级别" });
+        Execute(() =>
+        {
+            var page = Class("Pages/PlaybackPage.cs", "Pages");
+            var download = page.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "DownloadCloudReplay");
+            var deleteRoutine = page.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "DeleteCloudReplayRoutine");
+            bool CatchResetsLoading(CatchClauseSyntax clause) => clause.Block.DescendantNodes()
+                .OfType<AssignmentExpressionSyntax>().Any(a => a.Left.ToString() == "_loadingFile" && a.Right.ToString() == "false");
+            bool deleteFinallyResets = deleteRoutine.DescendantNodes().OfType<FinallyClauseSyntax>().Any(clause =>
+                clause.Block.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+                    .Any(a => a.Left.ToString() == "_loadingFile" && a.Right.ToString() == "false"));
+            return new[] { download.DescendantNodes().OfType<CatchClauseSyntax>().Any(CatchResetsLoading) && deleteFinallyResets };
+        }, new[] { "SU31 云端下载启动异常与删除协程结束都会解除操作忙碌锁" });
         Execute(() =>
         {
             var menu = Class("Ui/OnGui.cs", "OnGui").Members.OfType<FieldDeclarationSyntax>()
@@ -1696,10 +1708,13 @@ public static class Fixture
         return new[]{ok};
     }
 }
-struct Result { public int Restored,Uploaded,Failed; public string LastError; }
 static class CloudReplay {
     public struct RestoreResult { public int Restored,Failed; public string LastError; }
-    public static Result UploadAllLocal()=>new(){Uploaded=2,Failed=3,LastError="offline"};
+    public struct UploadResult { public int Uploaded,Skipped,Failed; public string LastError; }
+    public static System.Collections.IEnumerator UploadAllLocalRoutine(Action<UploadResult> completed) {
+        yield return null;
+        completed(new UploadResult{Uploaded=2,Failed=3,LastError="offline"});
+    }
     public static System.Collections.IEnumerator RestoreMissingRoutine(Action<RestoreResult> completed) {
         yield return null;
         completed(new RestoreResult{Restored=2,Failed=3,LastError="offline"});

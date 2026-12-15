@@ -572,7 +572,8 @@ namespace SpectreReplay.Pages
             var r = EffectPresets.Save(_presetName.Text);
             if (!r.Ok)
             {
-                Status.Say("effects.preset.failed", r.Error, Status.Level.Warning);
+                Status.Say(r.Error == "exists" ? "effects.preset.exists" : "effects.preset.failed",
+                    r.Error == "exists" ? null : r.Error, Status.Level.Warning);
                 return;
             }
             _presetName.Text = "";

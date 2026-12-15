@@ -140,6 +140,7 @@ internal static class EffectPresets
             if (name.Length == 0)
                 name = "preset_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
             string fileName = name + ".json";
+            string path = Path.Combine(dir, fileName);
 
             var settings = new JObject
             {
@@ -177,9 +178,12 @@ internal static class EffectPresets
                 ["savedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 ["settings"] = settings,
             };
-            // UTF-8 无 BOM：与 Configs.json 同一口径，方便手工编辑/跨机器分享
-            PresetFile.Write(Path.Combine(dir, fileName), new UTF8Encoding(false).GetBytes(
-                root.ToString(Newtonsoft.Json.Formatting.Indented)), overwrite: true);
+            // UTF-8 无 BOM：与 Configs.json 同一口径，方便手工编辑/跨机器分享。
+            // 保存预设是新建操作，不覆盖已存在文件；WriteNew 也封住检查后的竞态。
+            byte[] bytes = new UTF8Encoding(false).GetBytes(
+                root.ToString(Newtonsoft.Json.Formatting.Indented));
+            if (!PresetFile.WriteNew(path, bytes))
+                return (false, null, "exists");
             return (true, fileName, null);
         }
         catch (Exception ex)

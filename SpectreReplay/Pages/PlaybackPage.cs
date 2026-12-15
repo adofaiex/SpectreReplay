@@ -505,21 +505,47 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                if (!CloudReplay.UploadOne(path, out string err, out bool alreadyCloud))
+                if (_loadingFile) return;
+                _loadingFile = true;
+                if (!CloudReplay.BeginUploadOne(path, out var operation, out string error))
                 {
-                    Debug.LogWarning("[SpectreReplay] 单份上传云端失败（" + err + "）：" + path);
-                    Status.Warn("playback.cloud.failed", CloudErrorText(err));
+                    _loadingFile = false;
+                    Debug.LogWarning("[SpectreReplay] 单份上传云端失败（" + error + "）：" + path);
+                    Status.Warn("playback.cloud.failed", CloudErrorText(error));
                     return;
+                }
+                if (MainThread.StartCoroutine(UploadReplayRoutine(path, operation)) == null)
+                {
+                    _loadingFile = false;
+                    Debug.LogError("[SpectreReplay] cloud replay upload could not start: main-thread pump unavailable");
+                    Status.Warn("playback.cloud.failed", "not_available");
+                }
+            }
+            catch (Exception ex)
+            {
+                _loadingFile = false;
+                Debug.LogWarning("[SpectreReplay] 单份上传云端失败：" + ex);
+                Status.Warn("playback.cloud.failed", ex.GetType().Name);
+            }
+        }
+
+        private static System.Collections.IEnumerator UploadReplayRoutine(string path,
+            Features.Cloud.CloudReplay.UploadOperation operation)
+        {
+            try
+            {
+                while (operation?.Validation != null && !operation.Validation.IsCompleted) yield return null;
+                if (!CloudReplay.CompleteUploadOne(operation, out string error, out bool alreadyCloud))
+                {
+                    Debug.LogWarning("[SpectreReplay] 单份上传云端失败（" + error + "）：" + path);
+                    Status.Warn("playback.cloud.failed", CloudErrorText(error));
+                    yield break;
                 }
                 string name = Path.GetFileNameWithoutExtension(path);
                 if (alreadyCloud) Status.Say("playback.cloud.upload.exists", name);
                 else Status.Say("playback.cloud.uploaded.one", name);
             }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[SpectreReplay] 单份上传云端失败：" + ex);
-                Status.Warn("playback.cloud.failed", ex.GetType().Name);
-            }
+            finally { _loadingFile = false; }
         }
 
         /// <summary>
@@ -561,6 +587,7 @@ namespace SpectreReplay.Pages
             }
             catch (Exception ex)
             {
+                _loadingFile = false;
                 Debug.LogWarning("[SpectreReplay] 云端单份下载失败：" + ex);
                 Status.Warn("playback.cloud.failed", ex.GetType().Name);
             }
@@ -614,21 +641,50 @@ namespace SpectreReplay.Pages
         {
             try
             {
-                if (!CloudReplay.DeleteOne(remoteName, out string err, out bool wavDeleted))
+                if (_loadingFile) return;
+                _loadingFile = true;
+                if (!CloudReplay.BeginDeleteOne(remoteName, out var operation, out string error))
                 {
-                    Debug.LogWarning("[SpectreReplay] 云端单份删除失败（" + err + "）：" + remoteName);
-                    Status.Warn("playback.cloud.failed", CloudErrorText(err));
+                    _loadingFile = false;
+                    Debug.LogWarning("[SpectreReplay] 云端单份删除失败（" + error + "）：" + remoteName);
+                    Status.Warn("playback.cloud.failed", CloudErrorText(error));
                     return;
                 }
-                // 键盘音有没有跟着删掉只写日志：界面上「删掉了」是同一件事，
-                // 而旧回放本来就可能没有 wav，写成两句话只会让人以为漏删了。
-                Debug.Log("[SpectreReplay] 已从云端删除 " + remoteName + (wavDeleted ? "（含键盘音）" : "（无配套键盘音）"));
-                Status.Say("playback.cloud.deleted", Path.GetFileNameWithoutExtension(remoteName));
+                if (MainThread.StartCoroutine(DeleteCloudReplayRoutine(remoteName, operation)) == null)
+                {
+                    _loadingFile = false;
+                    Debug.LogError("[SpectreReplay] cloud replay delete could not start: main-thread pump unavailable");
+                    Status.Warn("playback.cloud.failed", "not_available");
+                }
             }
             catch (Exception ex)
             {
+                _loadingFile = false;
                 Debug.LogWarning("[SpectreReplay] 云端单份删除失败：" + ex);
                 Status.Warn("playback.cloud.failed", ex.GetType().Name);
+            }
+        }
+
+        private static System.Collections.IEnumerator DeleteCloudReplayRoutine(string remoteName,
+            Features.Cloud.CloudReplay.DeleteOperation operation)
+        {
+            try
+            {
+                while (operation?.Validation != null && !operation.Validation.IsCompleted) yield return null;
+                if (!CloudReplay.CompleteDeleteOne(operation, out string error, out bool wavDeleted))
+                {
+                    Debug.LogWarning("[SpectreReplay] 云端单份删除失败（" + error + "）：" + remoteName);
+                    Status.Warn("playback.cloud.failed", CloudErrorText(error));
+                    yield break;
+                }
+                // 键盘音有没有跟着删掉只写日志，界面上仍视为同一次删除。
+                Debug.Log("[SpectreReplay] 已从云端删除 " + remoteName + (wavDeleted ? "（含键盘音）" : "（无配套键盘音）"));
+                Status.Say("playback.cloud.deleted", Path.GetFileNameWithoutExtension(remoteName));
+            }
+            finally
+            {
+                _pendingCloudDelete = "";
+                _loadingFile = false;
             }
         }
         private static bool _loadingFile;

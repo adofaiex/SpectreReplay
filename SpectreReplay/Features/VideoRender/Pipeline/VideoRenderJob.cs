@@ -1484,6 +1484,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
         {
             if (cancelRequested)
                 yield break;
+            // 等待起跑时全局回放仍可能被外部入口替换；作业只能接管启动时绑定的对象。
+            if (!ReferenceEquals(sourceReplay, SpectreState.data))
+            {
+                cancelRequested = true;
+                yield break;
+            }
             long pollMs = _jobClock.ElapsedMilliseconds;
             if (lastPollMs >= 0 && pollMs - lastPollMs >= 200)
                 LogTiming("gap-wait", (pollMs - lastPollMs) + "ms");

@@ -12,6 +12,7 @@ internal sealed class ReplayReadOperation
 {
     private static readonly object DecodeLock = new object();
     internal ReplayData Data { get; private set; }
+    internal byte[] Raw { get; private set; }
     internal string Error { get; private set; }
     internal int WorkerThreadId { get; private set; }
 
@@ -22,6 +23,7 @@ internal sealed class ReplayReadOperation
         try
         {
             byte[] raw = BoundedFile.Read(path, BoundedFile.MaxReplayBytes);
+            result.Raw = raw;
             result.Data = Decode(raw, path);
         }
         catch (Exception ex) { result.Error = ex.Message; }
@@ -39,6 +41,7 @@ internal sealed class ReplayReadOperation
             if (raw == null) throw new InvalidDataException("replay data is missing");
             if (raw.Length > BoundedFile.MaxReplayBytes)
                 throw new InvalidDataException("replay exceeds byte limit " + BoundedFile.MaxReplayBytes);
+            result.Raw = raw;
             result.Data = Decode(raw, sourceName);
         }
         catch (Exception ex) { result.Error = ex.Message; }

@@ -76,6 +76,8 @@ internal static class VideoRender
     internal static Snapshot Current { get; } = new Snapshot();
     internal static VideoRenderJob Job { get; private set; }
     internal static bool Active => Job != null;
+    // 准备/等待起跑也占用这份回放；进入合成后已不再消费输入，允许换装且正常消费不自取消。
+    internal static bool ReplayInputInUse => (Active && CurrentPhase != Phase.Finalizing) || CpuRetryPending;
     internal static bool CapturesWholeScreen => Job?.CapturesWholeScreen == true;
 
     // 后端中途失败 → CPU 重跑（只自动一次）。ForceCpuNextRun 只在 Launch 读取，

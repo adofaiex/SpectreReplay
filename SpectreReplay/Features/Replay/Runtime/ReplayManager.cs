@@ -278,8 +278,8 @@ internal static class ReplayManager
             return false;
 
         // 只有完整解码成功后才切换会话；失败读取必须保留旧回放/录制与其音频。
-        // 替换是外部中断；先取消捕获，不能让 StopPlaying 被当成自然耗尽并发布短片。
-        if (SpectreReplay.Features.VideoRender.VideoRender.CaptureInProgress)
+        // 替换是外部中断；等待起跑也必须取消，捕获期更不能把 StopPlaying 当成自然耗尽。
+        if (SpectreReplay.Features.VideoRender.VideoRender.ReplayInputInUse)
             SpectreReplay.Features.VideoRender.VideoRender.CancelRender();
         SpectreState.PlayActions.StopPlaying();
         SpectreState.PlayActions.StopRecording();
@@ -411,7 +411,7 @@ internal static class ReplayManager
             return false;
 
         // 与文件装载相同：解码验证成功前不触碰旧会话；成功后才停录放并替换音频。
-        if (SpectreReplay.Features.VideoRender.VideoRender.CaptureInProgress)
+        if (SpectreReplay.Features.VideoRender.VideoRender.ReplayInputInUse)
             SpectreReplay.Features.VideoRender.VideoRender.CancelRender();
         SpectreState.PlayActions.StopPlaying();
         SpectreState.PlayActions.StopRecording();

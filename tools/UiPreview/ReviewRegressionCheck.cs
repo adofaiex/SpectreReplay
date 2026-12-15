@@ -263,11 +263,11 @@ internal static class ReviewRegressionCheck
             "R43 主项目构建、预览器构建与运行均按原生退出码判红");
 
         string unloadReplay = Body(state, "UnloadReplay");
-        Check(Before(unloadReplay, "if (Features.VideoRender.VideoRender.CaptureInProgress)",
+        Check(Before(unloadReplay, "if (Features.VideoRender.VideoRender.ReplayInputInUse)",
                 "Features.VideoRender.VideoRender.CancelRender();")
             && Before(unloadReplay, "Features.VideoRender.VideoRender.CancelRender();", "PlayActions.StopPlaying();")
             && Before(phases, "VideoRender.CaptureInProgress = false;", "ConsumeLoadedReplay();"),
-            "R44 捕获中卸载先取消再停回放，正常合成完成后消费不取消");
+            "R44 等待起跑/捕获中卸载先取消再停回放，正常合成完成后消费不取消");
 
         string recorder = Read("State/AudioRecorder.cs");
         string recorderCleanup = Body(recorder, "Cleanup");
