@@ -235,6 +235,10 @@ static class ReplayManager {
 }
 namespace Pages { static class Pages { internal static int Invalidations; internal static void InvalidateReplayList(){Invalidations++;} } }
 sealed class ReplayReadOperation {
+    internal sealed class FileSnapshot : IDisposable {
+        internal byte[] Raw; internal string Error;
+        public void Dispose() {}
+    }
     internal ReplayData Data;
     internal string Error;
     internal byte[] Raw;
@@ -247,6 +251,8 @@ sealed class ReplayReadOperation {
         ReplayManager.ReadReplayData(out ReplayData data,bytes,name);
         return Task.FromResult(new ReplayReadOperation{Data=data,Raw=bytes.ToArray()});
     }
+    internal static Task<FileSnapshot> ReadSnapshot(string path) =>
+        Task.FromResult(new FileSnapshot{Raw=File.ReadAllBytes(path)});
 }
 static class BoundedFile { internal const int MaxReplayBytes=64*1024*1024; }
 static class CloudReplay {

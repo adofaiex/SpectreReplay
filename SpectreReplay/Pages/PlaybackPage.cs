@@ -600,8 +600,15 @@ namespace SpectreReplay.Pages
             {
                 var validation = operation?.Validation;
                 while (validation != null && !validation.IsCompleted) yield return null;
-                if (!CloudReplay.CompleteDownloadOne(operation, out string err, out bool exists))
+                string err;
+                bool exists;
+                while (!CloudReplay.CompleteDownloadOne(operation, out err, out exists))
                 {
+                    if (string.Equals(err, "still_running", StringComparison.Ordinal))
+                    {
+                        yield return null;
+                        continue;
+                    }
                     Debug.LogWarning("[SpectreReplay] 云端单份下载失败（" + err + "）：" + remoteName);
                     Status.Warn("playback.cloud.failed", CloudErrorText(err));
                     yield break;

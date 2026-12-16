@@ -112,6 +112,10 @@ namespace SpectreReplay.Features.Cloud
             internal byte[] Body;
             internal byte[] Wav;
             internal bool BodyExisted;
+            internal bool BodyWritten;
+            internal byte[] ExpectedBody;
+            internal System.Threading.Tasks.Task<ReplayReadOperation.FileSnapshot> LocalSnapshot;
+            internal ReplayReadOperation.FileSnapshot Snapshot;
             internal bool WavDownloadFailed;
             internal string WavError;
             internal System.Threading.Tasks.Task<ReplayReadOperation> Validation;
@@ -629,6 +633,7 @@ namespace SpectreReplay.Features.Cloud
             try
             {
                 ReplayData replay = null;
+                ReplayReadOperation validation = null;
                 if (operation.Validation != null)
                 {
                     if (!operation.Validation.IsCompleted)
@@ -636,9 +641,9 @@ namespace SpectreReplay.Features.Cloud
                         error = "still_running";
                         return false;
                     }
-                    var result = operation.Validation.GetAwaiter().GetResult();
-                    if (result.Data == null) { error = "decode_failed"; return false; }
-                    replay = result.Data;
+                    validation = operation.Validation.GetAwaiter().GetResult();
+                    if (validation.Data == null) { error = "decode_failed"; return false; }
+                    replay = validation.Data;
                 }
                 if (operation.BodyExisted && !File.Exists(operation.LocalPath))
                 {
@@ -653,7 +658,45 @@ namespace SpectreReplay.Features.Cloud
                     else
                     {
                         wrote = AtomicFile.WriteNewAllBytes(operation.LocalPath, operation.Body);
+                        operation.BodyWritten |= wrote;
                         operation.BodyExisted = !wrote;
+                    }
+                }
+
+                // Never pair metadata from the cloud snapshot with a different local body
+                // that appeared while validation was pending. Read the final candidate on a
+                // worker so large replay files do not stall the game/UI thread.
+                operation.ExpectedBody = operation.Body ?? validation?.Raw;
+                if (operation.ExpectedBody != null)
+                {
+                    if (!File.Exists(operation.LocalPath))
+                    {
+                        error = "local_missing";
+                        return false;
+                    }
+                    operation.LocalSnapshot ??= ReplayReadOperation.ReadSnapshot(operation.LocalPath);
+                    if (!operation.LocalSnapshot.IsCompleted)
+                    {
+                        error = "still_running";
+                        return false;
+                    }
+                    try { operation.Snapshot = operation.LocalSnapshot.GetAwaiter().GetResult(); }
+                    catch (Exception ex)
+                    {
+                        error = ex.GetType().Name;
+                        return false;
+                    }
+                    if (operation.Snapshot == null || operation.Snapshot.Raw == null)
+                    {
+                        error = operation.Snapshot?.Error ?? "read_failed";
+                        return false;
+                    }
+                    if (!BytesEqual(operation.ExpectedBody, operation.Snapshot.Raw))
+                    {
+                        error = "changed";
+                        // Preserve the valid replay download result, but never use metadata
+                        // from a body that is no longer the local candidate.
+                        replay = null;
                     }
                 }
                 bool wavFetched = false;
@@ -687,12 +730,12 @@ namespace SpectreReplay.Features.Cloud
                 }
                 if (operation.WavDownloadFailed)
                     Debug.LogWarning("[SpectreReplay] 云端键盘音下载失败：" + operation.WavName + " " + operation.WavError);
-                if (wrote || wavFetched)
+                if (operation.BodyWritten || wavFetched)
                 {
                     Pages.Pages.InvalidateReplayList();
                     InvalidateStats();
                 }
-                alreadyLocal = operation.BodyExisted && !wavFetched;
+                alreadyLocal = operation.BodyExisted && !operation.BodyWritten && !wavFetched;
                 return true;
             }
             catch (Exception ex)
@@ -700,6 +743,16 @@ namespace SpectreReplay.Features.Cloud
                 error = ex.GetType().Name;
                 Debug.LogWarning("[SpectreReplay] 云端单份下载失败：" + ex.Message);
                 return false;
+            }
+            finally
+            {
+                // Keep the no-write-sharing handle until WAV and cache commits finish.
+                // A still-running operation retains it for the next UI tick.
+                if (error != "still_running")
+                {
+                    operation.Snapshot?.Dispose();
+                    operation.Snapshot = null;
+                }
             }
         }
 

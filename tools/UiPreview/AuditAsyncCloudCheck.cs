@@ -28,14 +28,17 @@ internal static class AuditAsyncCloudCheck
             "AC11 单份 WAV 发布竞态保留本地音频且清理临时文件",
             "AC12 单份下载使用元数据 WAV 名，不下载改名后主体同名的无关音频",
             "AC13 嵌入/缺失/非法键音元数据不触发旁挂下载",
-            "AC14 本地回放在异步校验期间消失时下载不报告已在本地"
+            "AC14 本地回放在异步校验期间消失时下载不报告已在本地",
+            "AC15 本地新增不同主体时拒绝使用云快照元数据补拉WAV",
+            "AC16 本地主体在异步校验期间被替换时拒绝补拉旧WAV",
+            "AC17 快照读取跨帧完成仍刷新回放列表并报告本次下载"
         };
         try
         {
             var cloud = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
                 "Features/Cloud/CloudReplay.cs")).GetRoot().DescendantNodes()
                 .OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "CloudReplay");
-            string[] methods = { "RestoreMissingRoutine", "BeginDownloadOne", "CompleteDownloadOne", "IsPureFileName", "RemoteNameOf", "SidecarWavFileName" };
+            string[] methods = { "RestoreMissingRoutine", "BeginDownloadOne", "CompleteDownloadOne", "IsPureFileName", "RemoteNameOf", "SidecarWavFileName", "BytesEqual", "ReplayBodyMatches" };
             string[] types = { "RestoreResult", "DownloadOperation" };
             string members = string.Join("\n", cloud.Members.Where(m =>
                 m is MethodDeclarationSyntax method && methods.Contains(method.Identifier.ValueText)
@@ -87,17 +90,54 @@ public class ReplayData {
 }
 public struct AudioData { public bool HasData; }
 public class ReplayReadOperation {
-    public ReplayData Data; public string Error;
+    public ReplayData Data; public string Error; public byte[] Raw;
+    public sealed class FileSnapshot : IDisposable {
+        public byte[] Raw; public string Error; public FileStream Source;
+        public void Dispose() => Source?.Dispose();
+    }
     public static TaskCompletionSource<ReplayReadOperation> Pending;
+    public static TaskCompletionSource<FileSnapshot> PendingSnapshot;
+    public static bool DeferSnapshot;
+    public static byte[] PendingRaw;
     public static int Starts;
     public static Task<ReplayReadOperation> Start(byte[] raw,string name) {
-        Starts++; Pending=new TaskCompletionSource<ReplayReadOperation>(); return Pending.Task;
+        Starts++; PendingRaw=raw?.ToArray(); Pending=new TaskCompletionSource<ReplayReadOperation>(); return Pending.Task;
     }
     public static Task<ReplayReadOperation> Start(string path) => Start(File.ReadAllBytes(path),path);
+    public static Task<FileSnapshot> ReadSnapshot(string path) {
+        if(DeferSnapshot) { PendingSnapshot=new TaskCompletionSource<FileSnapshot>(); return PendingSnapshot.Task; }
+        var snapshot=new FileSnapshot();
+        try { snapshot.Source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read); snapshot.Raw=BoundedFile.Read(snapshot.Source,BoundedFile.MaxReplayBytes); }
+        catch(Exception ex) { snapshot.Dispose(); snapshot.Error=ex.GetType().Name; }
+        return Task.FromResult(snapshot);
+    }
+    public static void FinishSnapshot(string path) {
+        var snapshot=new FileSnapshot();
+        try { snapshot.Source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read); snapshot.Raw=BoundedFile.Read(snapshot.Source,BoundedFile.MaxReplayBytes); }
+        catch(Exception ex) { snapshot.Dispose(); snapshot.Error=ex.GetType().Name; }
+        PendingSnapshot?.SetResult(snapshot);
+    }
     public static ReplayData Metadata(string name = "single.wav") => new ReplayData{KeybdSoundFileName=name,KeybdSoundHash="hash"};
-    public static void Finish(bool valid, ReplayData metadata = null) => Pending?.SetResult(new ReplayReadOperation{Data=valid?(metadata??Metadata()):null,Error=valid?null:"decode_failed"});
+    public static void Finish(bool valid, ReplayData metadata = null) => Pending?.SetResult(new ReplayReadOperation{Data=valid?(metadata??Metadata()):null,Error=valid?null:"decode_failed",Raw=PendingRaw?.ToArray()});
 }
-public static class BoundedFile { public const int MaxReplayBytes=4; }
+public static class BoundedFile {
+    public const int MaxReplayBytes=4;
+    public static byte[] Read(string path,int maxBytes) {
+        byte[] bytes=File.ReadAllBytes(path);
+        if(bytes.Length>maxBytes) throw new InvalidDataException("too_large");
+        return bytes;
+    }
+    public static byte[] Read(Stream stream,int maxBytes) {
+        using(var output=new MemoryStream()) {
+            byte[] buffer=new byte[1024]; int read;
+            while((read=stream.Read(buffer,0,buffer.Length))>0) {
+                if(output.Length+read>maxBytes) throw new InvalidDataException("too_large");
+                output.Write(buffer,0,read);
+            }
+            return output.ToArray();
+        }
+    }
+}
 public static class Settings { public static string SavePath; }
 public static class Debug { public static void LogWarning(string s){} }
 public static class RaceFile {
@@ -137,7 +177,7 @@ public static partial class Subject {
         SteamCloud.Files.Clear(); SteamCloud.Entries=names.Select(n=>new SteamCloud.Entry{Name="Replays/"+n}).ToList();
         foreach(string name in names) SteamCloud.Files["Replays/"+name]=new byte[]{1,2};
         SteamCloud.Downloads=0; SteamCloud.Owner=Thread.CurrentThread.ManagedThreadId;
-        ReplayReadOperation.Starts=0; ReplayReadOperation.Pending=null; RaceFile.PublishRace=null; Pages.Pages.Invalidations=Stats=0;
+        ReplayReadOperation.Starts=0; ReplayReadOperation.Pending=null; ReplayReadOperation.PendingRaw=null; ReplayReadOperation.PendingSnapshot=null; ReplayReadOperation.DeferSnapshot=false; RaceFile.PublishRace=null; Pages.Pages.Invalidations=Stats=0;
     }
     static void Drain(IEnumerator routine) { int steps=0; while(routine.MoveNext()) if(++steps>20) throw new Exception("Coroutine did not finish"); }
     public static bool[] Probe() {
@@ -232,6 +272,42 @@ public static partial class Subject {
             bool downloadCompleted=CompleteDownloadOne(download,out error,out bool reportedLocal);
             checks.Add(!downloadCompleted && error=="local_missing" && !reportedLocal
                 && !File.Exists(path) && SteamCloud.Downloads==0);
+
+            Reset(root,"version.sprp");
+            SteamCloud.Files["Replays/version.sprp"]=new byte[]{1,2};
+            BeginDownloadOne("version.sprp",out download,out error,out _);
+            path=Path.Combine(Settings.SavePath,"version.sprp");
+            File.WriteAllBytes(path,new byte[]{9});
+            ReplayReadOperation.Finish(true,ReplayReadOperation.Metadata("old.wav"));
+            bool competingBodyDone=CompleteDownloadOne(download,out error,out bool competingBodyLocal);
+            checks.Add(competingBodyDone && competingBodyLocal && File.ReadAllBytes(path).SequenceEqual(new byte[]{9})
+                && !File.Exists(Path.Combine(Settings.SavePath,"old.wav")) && SteamCloud.Downloads==1
+                && error=="changed");
+
+            Reset(root,"version.wav");
+            path=Path.Combine(Settings.SavePath,"version.sprp");
+            File.WriteAllBytes(path,new byte[]{1,2});
+            BeginDownloadOne("version.sprp",out download,out error,out _);
+            File.WriteAllBytes(path,new byte[]{9});
+            ReplayReadOperation.Finish(true,ReplayReadOperation.Metadata("old.wav"));
+            bool replacedDuringDecodeDone=CompleteDownloadOne(download,out error,out bool replacedDuringDecodeLocal);
+            checks.Add(replacedDuringDecodeDone && replacedDuringDecodeLocal && File.ReadAllBytes(path).SequenceEqual(new byte[]{9})
+                && !File.Exists(Path.Combine(Settings.SavePath,"old.wav")) && SteamCloud.Downloads==0
+                && error=="changed");
+
+            Reset(root,"deferred.sprp");
+            BeginDownloadOne("deferred.sprp",out download,out error,out _);
+            ReplayReadOperation.Finish(true,new ReplayData());
+            ReplayReadOperation.DeferSnapshot=true;
+            bool firstCallWaited=!CompleteDownloadOne(download,out error,out bool firstCallLocal)
+                && error=="still_running" && !firstCallLocal
+                && File.Exists(Path.Combine(Settings.SavePath,"deferred.sprp"))
+                && Pages.Pages.Invalidations==0;
+            path=Path.Combine(Settings.SavePath,"deferred.sprp");
+            ReplayReadOperation.FinishSnapshot(path);
+            bool secondCallCompleted=CompleteDownloadOne(download,out error,out bool secondCallLocal);
+            checks.Add(firstCallWaited && secondCallCompleted && !secondCallLocal
+                && Pages.Pages.Invalidations==1 && Stats==1);
             return checks.ToArray();
         } finally { Directory.Delete(root,true); }
     }
