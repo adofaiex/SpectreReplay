@@ -443,5 +443,43 @@ namespace SpectreReplay.Features.Cloud
             }
             return result;
         }
+
+        internal static bool TryGetEntry(string remoteName, out Entry entry, out string error)
+        {
+            entry = default;
+            error = null;
+            try
+            {
+                Ensure();
+                if (_iface == IntPtr.Zero) { error = "not_available"; return false; }
+                IntPtr name = IntPtr.Zero;
+                try
+                {
+                    name = ToUtf8(remoteName);
+                    if (!SteamAPI_ISteamRemoteStorage_FileExists(_iface, name))
+                    {
+                        error = "not_found";
+                        return false;
+                    }
+                    entry = new Entry
+                    {
+                        Name = remoteName,
+                        Size = SteamAPI_ISteamRemoteStorage_GetFileSize(_iface, name),
+                        Timestamp = SteamAPI_ISteamRemoteStorage_GetFileTimestamp(_iface, name)
+                    };
+                    if (entry.Size < 0) { error = "read_failed"; return false; }
+                    return true;
+                }
+                finally
+                {
+                    if (name != IntPtr.Zero) Marshal.FreeHGlobal(name);
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name;
+                return false;
+            }
+        }
     }
 }

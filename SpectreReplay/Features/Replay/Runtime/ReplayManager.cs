@@ -425,7 +425,7 @@ internal static class ReplayManager
 
     /// <summary>
     /// 内存版的键盘音装载：规矩与 <see cref="TryLoadKeybdSound"/> 完全一致
-    /// （文件名与哈希都非空，才算这份回放带了键盘音），只是数据源换成 byte[]。
+    /// WAV 由解码器校验，元数据包含哈希时同时验证音频身份。
     /// </summary>
     private static void TryLoadKeybdSoundFromMemory(ReplayData data, byte[] wavData)
     {
@@ -441,9 +441,7 @@ internal static class ReplayManager
             return;
         }
         if (data.KeybdSoundFileName is not string fileName
-            || data.KeybdSoundHash is not string hash
-            || string.IsNullOrEmpty(fileName)
-            || string.IsNullOrEmpty(hash))
+            || string.IsNullOrEmpty(fileName))
         {
             SpectreState.HasKeybdSound = false;
             return;
@@ -456,9 +454,10 @@ internal static class ReplayManager
             SpectreState.HasKeybdSound = false;
             return;
         }
-        if (!SpectreState.DebugMode || !SpectreState.debug_skip_Verification)
+        if (!string.IsNullOrEmpty(data.KeybdSoundHash)
+            && (!SpectreState.DebugMode || !SpectreState.debug_skip_Verification))
         {
-            if (!AudioRecorder.VerifyAudioData(wavData, hash))
+            if (!AudioRecorder.VerifyAudioData(wavData, data.KeybdSoundHash))
             {
                 Debug.LogError("[SpectreReplay] 键盘音哈希验证失败（内存）: " + fileName);
                 SpectreState.HasKeybdSound = false;
@@ -491,12 +490,10 @@ internal static class ReplayManager
             return;
         }
 
-        // 仅当文件名与哈希均非空（即确实录制了键盘音）时才加载，
-        // 否则 KeybdSoundFileName 为空串会导致 Path.Combine 退化为目录路径而误报“文件不存在”。
+        // 旧回放可能只有旁挂文件名而没有哈希。加载时仍由 WAV 解码器验证容器，
+        // 哈希存在时再额外验证音频身份。
         if (data.KeybdSoundFileName is string fileName
-            && data.KeybdSoundHash is string hash
             && !string.IsNullOrEmpty(fileName)
-            && !string.IsNullOrEmpty(hash)
             && IsPureFileName(fileName))
         {
             string dir = Path.GetDirectoryName(filePath);
@@ -643,6 +640,7 @@ internal static class ReplayManager
         }
 
         if (!source.KeybdAudio.HasData
+            && !string.IsNullOrEmpty(source.KeybdSoundHash)
             && (!SpectreState.DebugMode || !SpectreState.debug_skip_Verification)
             && !AudioRecorder.VerifyAudioData(wav, source.KeybdSoundHash))
         {
