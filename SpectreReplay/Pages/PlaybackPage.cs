@@ -535,8 +535,15 @@ namespace SpectreReplay.Pages
             try
             {
                 while (operation?.Validation != null && !operation.Validation.IsCompleted) yield return null;
-                if (!CloudReplay.CompleteUploadOne(operation, out string error, out bool alreadyCloud))
+                string error;
+                bool alreadyCloud;
+                while (!CloudReplay.CompleteUploadOne(operation, out error, out alreadyCloud))
                 {
+                    if (string.Equals(error, "still_running", StringComparison.Ordinal))
+                    {
+                        yield return null;
+                        continue;
+                    }
                     Debug.LogWarning("[SpectreReplay] 单份上传云端失败（" + error + "）：" + path);
                     Status.Warn("playback.cloud.failed", CloudErrorText(error));
                     yield break;
@@ -685,7 +692,7 @@ namespace SpectreReplay.Pages
                     yield break;
                 }
                 // 键盘音有没有跟着删掉只写日志，界面上仍视为同一次删除。
-                Debug.Log("[SpectreReplay] 已从云端删除 " + remoteName + (wavDeleted ? "（含键盘音）" : "（无配套键盘音）"));
+                Debug.Log("[SpectreReplay] 已从云端删除 " + remoteName + (wavDeleted ? "（含键盘音）" : "（键盘音文件保留）"));
                 Status.Say("playback.cloud.deleted", Path.GetFileNameWithoutExtension(remoteName));
             }
             finally

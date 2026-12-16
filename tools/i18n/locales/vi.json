@@ -590,7 +590,7 @@
     "record.keymap.limit": "Chỉ mô phỏng các phím trong danh sách",
     "record.keymap.limit.tip": "Khi bật, các phím không có trong bảng sẽ không tạo ra đầu vào nào. Dùng để chặn mọi phím trừ vài phím trên tay cầm hoặc bàn phím macro. Lưu ý nhiều phím sẽ âm thầm không phản hồi nữa.",
     "playback.cloud": "Sao lưu trên Steam Cloud",
-    "playback.cloud.delete.tip": "Chỉ xóa bản này khỏi đám mây (kèm âm thanh phím); tệp cục bộ vẫn giữ nguyên. Cần hai lần nhấp để xác nhận.",
+    "playback.cloud.delete.tip": "Xóa tệp bản phát lại khỏi đám mây. WAV bên ngoài được giữ lại vì các bản phát lại khác có thể dùng chung. Tệp cục bộ không thay đổi. Nhấp hai lần để xác nhận.",
     "playback.cloud.deleted": "Đã xóa khỏi đám mây: {0}",
     "playback.cloud.download": "Tải xuống",
     "playback.cloud.download.exists": "Bản phát lại này đã có trong thư mục cục bộ; không ghi đè gì.",

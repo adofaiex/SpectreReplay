@@ -2457,8 +2457,8 @@
   "en": "Steam Cloud Backup"
  }, {
   "key": "playback.cloud.delete.tip",
-  "zh": "只删云端这一份（连配套键盘音），本地文件保留。要点两下才真删。",
-  "en": "Removes just this copy from the cloud (with its key sounds); your local file stays. Two clicks to confirm."
+  "zh": "只删除云端回放本体；键盘音文件会保留，以免影响共用该音频的其他回放。本地文件不变。要点两下才确认。",
+  "en": "Removes the replay from the cloud. Its sidecar WAV is kept to protect audio shared by other replays. Local files stay. Two clicks to confirm."
  },
  {
   "key": "playback.cloud.deleted",

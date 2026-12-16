@@ -208,6 +208,7 @@ namespace UiPreview
                 fail += AuditHardeningCheck.Run();
                 fail += AuditLifecycleCheck.Run();
                 fail += AuditAsyncCloudCheck.Run();
+                fail += AudioRepairCheck.Run();
                 fail += ReviewRegressionCheck.Run();
                 fail += EffectRemoverSnapshotCheck.Run().Failed;
                 fail += WriteSafetyCheck.Run().Failed;

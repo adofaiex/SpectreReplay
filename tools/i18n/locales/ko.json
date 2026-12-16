@@ -590,7 +590,7 @@
     "record.keymap.limit": "목록에 있는 키만 시뮬레이션",
     "record.keymap.limit.tip": "켜면 대응표에 없는 키는 전혀 입력되지 않습니다. 컨트롤러나 매크로 키보드의 몇 개 키만으로 플레이할 때 나머지 키를 차단하는 데 사용합니다. 많은 키가 아무 반응도 하지 않게 된다는 점에 주의하세요.",
     "playback.cloud": "Steam 클라우드 백업",
-    "playback.cloud.delete.tip": "클라우드의 이 항목만(키 사운드 포함) 삭제합니다. 로컬 파일은 그대로 남습니다. 두 번 클릭해야 실제로 삭제됩니다.",
+    "playback.cloud.delete.tip": "클라우드에서 리플레이 본문만 삭제합니다. 다른 리플레이가 함께 사용할 수 있으므로 별도 키 사운드 WAV는 보존합니다. 로컬 파일은 변경하지 않습니다. 두 번 클릭해야 확인됩니다.",
     "playback.cloud.deleted": "클라우드에서 삭제했습니다: {0}",
     "playback.cloud.download": "다운로드",
     "playback.cloud.download.exists": "이 리플레이는 이미 로컬에 있습니다. 덮어쓰지 않았습니다.",

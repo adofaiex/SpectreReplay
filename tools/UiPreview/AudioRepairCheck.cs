@@ -155,7 +155,7 @@ namespace SpectreReplay
     public static class AudioRecorder
     {
         public static bool VerificationResult;
-        public static bool VerifyAudioData(byte[] wav, string hash) => VerificationResult;
+        public static bool VerifyAudioData(byte[] wav, string hash) => VerificationResult && !string.IsNullOrEmpty(hash);
     }
     public static class WavLoader
     {
@@ -212,6 +212,7 @@ namespace SpectreReplay.Features.Replay
         private static void TryLoadKeybdSoundFromBlob(ReplayData data, string path) { }
         __REMOVE_INVALID_PATH_CHARS__
         __TRY_LOAD__
+        __DISK_LOAD__
         __IS_PURE_FILE_NAME__
         __EXPORT__
 
@@ -275,6 +276,20 @@ namespace SpectreReplay.Features.Replay
             bool loadedAndCached = SpectreState.HasKeybdSound && WavLoader.loaded_clip != null
                 && loaded.KeybdSoundMemory != null && loaded.KeybdSoundMemory.SequenceEqual(original);
 
+            var filenameOnlyLegacy = new ReplayData
+            {
+                FileName = "FilenameOnlyLegacy",
+                KeybdSoundFileName = "legacy.wav"
+            };
+            TryLoadKeybdSoundFromMemory(filenameOnlyLegacy, callerInput);
+            bool filenameOnlyLegacyPlays = SpectreState.HasKeybdSound && filenameOnlyLegacy.KeybdSoundMemory != null;
+            bool legacyExport = ExportKeybdSound(filenameOnlyLegacy, out string legacyPath, out _)
+                && DataBytes(File.ReadAllBytes(legacyPath)).SequenceEqual(DataBytes(original));
+            string sidecar = Path.Combine(tempRoot, "legacy.wav");
+            File.WriteAllBytes(sidecar, original);
+            TryLoadKeybdSound(Path.Combine(tempRoot, "renamed.sprp"), filenameOnlyLegacy);
+            bool diskLegacyPlays = SpectreState.HasKeybdSound && filenameOnlyLegacy.KeybdSoundSourcePath == sidecar;
+
             callerInput[44] ^= 0x7F;
             bool callerMutationIsolated = loaded.KeybdSoundMemory != null
                 && loaded.KeybdSoundMemory.SequenceEqual(original);
@@ -320,7 +335,8 @@ namespace SpectreReplay.Features.Replay
             loaded.Reset();
             bool resetClearsCache = loaded.KeybdSoundMemory == null;
             return new[] { legacyNoSound, loadedAndCached, callerMutationIsolated,
-                volumeAndOffsetApplied, muteApplied, badHashNotCached, badClipNotCached, resetClearsCache };
+                filenameOnlyLegacyPlays, volumeAndOffsetApplied, muteApplied, badHashNotCached, badClipNotCached,
+                resetClearsCache, legacyExport, diskLegacyPlays };
         }
     }
     public static class LegacyReplayManagerFixture
@@ -337,6 +353,7 @@ public static class ADOBase { public static scrConductor conductor; }
                 .Replace("__RESET_LINE__", resetLine, StringComparison.Ordinal)
                 .Replace("__REMOVE_INVALID_PATH_CHARS__", MethodSource("RemoveInvalidPathChars"), StringComparison.Ordinal)
                 .Replace("__TRY_LOAD__", MethodSource("TryLoadKeybdSoundFromMemory"), StringComparison.Ordinal)
+                .Replace("__DISK_LOAD__", MethodSource("TryLoadKeybdSound"), StringComparison.Ordinal)
                 .Replace("__LEGACY_TRY_LOAD__", legacyLoad, StringComparison.Ordinal)
                 .Replace("__IS_PURE_FILE_NAME__", MethodSource("IsPureFileName"), StringComparison.Ordinal)
                 .Replace("__EXPORT__", MethodSource("ExportKeybdSound"), StringComparison.Ordinal);
@@ -368,11 +385,14 @@ public static class ADOBase { public static scrConductor conductor; }
                 Check(results[0], "AR25 无缓存云端回放且本地无 WAV 时复现旧 no_sound 行为", "");
                 Check(results[1], "AR26 实际内存装载验证/clip 成功后缓存 WAV", "");
                 Check(results[2], "AR27 调用方后续修改输入数组不污染缓存", "");
-                Check(results[3], "AR28 缓存 WAV 导出真实应用回放音量与偏移", "");
-                Check(results[4], "AR29 缓存 WAV 导出真实应用回放静音覆盖", "");
-                Check(results[5], "AR30 哈希验证失败时清除且不缓存内存 WAV", "");
-                Check(results[6], "AR31 clip 创建失败时不缓存内存 WAV", "");
-                Check(results[7], "AR32 ReplayData.Reset 清除会话 WAV 缓存", "");
+                Check(results[3], "AR33 只有文件名的旧回放仍能装载合法 WAV", "");
+                Check(results[4], "AR28 缓存 WAV 导出真实应用回放音量与偏移", "");
+                Check(results[5], "AR29 缓存 WAV 导出真实应用回放静音覆盖", "");
+                Check(results[6], "AR30 哈希验证失败时清除且不缓存内存 WAV", "");
+                Check(results[7], "AR31 clip 创建失败时不缓存内存 WAV", "");
+                Check(results[8], "AR32 ReplayData.Reset 清除会话 WAV 缓存", "");
+                Check(results[9], "AR34 可导出无哈希旧回放的原始音频", "");
+                Check(results[10], "AR35 本地旧回放按文件名装载无哈希 WAV", "");
             }
             finally
             {

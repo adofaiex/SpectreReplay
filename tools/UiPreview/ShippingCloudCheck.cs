@@ -79,6 +79,18 @@ internal static class ShippingCloudCheck
                 .GetMethod("Run", BindingFlags.Public | BindingFlags.Static).Invoke(null, null);
             foreach (string line in lines) Console.WriteLine("  " + line);
             int fail = lines.Count(l => l.StartsWith("✗", StringComparison.Ordinal));
+            string playbackText = SrcUtil.Read(projectDir, "Ui/LocData.cs");
+            bool retainsSidecarCopy = playbackText.Contains("键盘音文件会保留", StringComparison.Ordinal);
+            Console.WriteLine("  " + (retainsSidecarCopy ? "✓" : "✗") + " D01 云端删除提示说明旁挂WAV会保留");
+            if (!retainsSidecarCopy) fail++;
+            string playbackPage = SrcUtil.Read(projectDir, "Pages/PlaybackPage.cs");
+            var playbackRoot = CSharpSyntaxTree.ParseText(playbackPage).GetRoot();
+            var uploadRoutine = playbackRoot.DescendantNodes().OfType<MethodDeclarationSyntax>()
+                .Single(m => m.Identifier.ValueText == "UploadReplayRoutine");
+            bool waitsForAsyncWav = uploadRoutine.ToString().Contains("while (!CloudReplay.CompleteUploadOne(operation, out error, out alreadyCloud))", StringComparison.Ordinal)
+                && uploadRoutine.ToString().Contains("error, \"still_running\"", StringComparison.Ordinal);
+            Console.WriteLine("  " + (waitsForAsyncWav ? "✓" : "✗") + " F52 单份上传等待WAV快照和哈希校验");
+            if (!waitsForAsyncWav) fail++;
             Console.WriteLine("  ShippingCloudCheck: assertions=" + lines.Length + " failures=" + fail);
             return fail;
         }
@@ -98,6 +110,7 @@ using System.Collections.Generic;
 using System.Collections;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using File = SpectreReplay.FakeFile;
@@ -173,11 +186,15 @@ static class SpectreState {
     internal static void SetGetKeyAsyncEnabled(bool enabled) {}
 }
 static class FakeDirectory {
+    internal static bool FailEnumeration;
     internal static bool Exists(string path) => true;
     internal static void CreateDirectory(string path) {}
-    internal static string[] GetFiles(string path, string pattern) => FakeFile.Data.Keys
-        .Where(p => string.Equals(Path.GetDirectoryName(p),Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase)
-            && p.EndsWith(pattern.Substring(1),StringComparison.OrdinalIgnoreCase)).ToArray();
+    internal static string[] GetFiles(string path, string pattern) {
+        if (FailEnumeration) throw new IOException("enumeration failed");
+        return FakeFile.Data.Keys
+            .Where(p => string.Equals(Path.GetDirectoryName(p),Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase)
+                && p.EndsWith(pattern.Substring(1),StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
 }
 sealed class FakeFileInfo { readonly string path; internal FakeFileInfo(string path) { this.path = path; } internal long Length => FakeFile.ReadAllBytes(path).Length; }
 static class FakeFile {
@@ -195,6 +212,15 @@ static class FakeFile {
     internal static void Replace(string from, string to, string bak) { if (!Exists(to)) throw new IOException("missing"); if (bak != null) Copy(to, bak, true); Data[Key(to)] = ReadAllBytes(from); Delete(from); }
     internal static void Delete(string p) => Data.Remove(Key(p));
 }
+static class AudioRecorder {
+    internal static bool DeferVerification;
+    internal static readonly ManualResetEventSlim VerificationGate = new ManualResetEventSlim(true);
+    internal static readonly ManualResetEventSlim VerificationStarted = new ManualResetEventSlim(false);
+    internal static bool IsAudioDataHashMatch(byte[] bytes,string hash) {
+        if(DeferVerification) { VerificationStarted.Set(); VerificationGate.Wait(); }
+        return bytes != null && bytes.Length > 0 && hash == "hash" && bytes[0] == 5;
+    }
+}
 static class NativeDownload {
     static IntPtr _iface = new IntPtr(1);
     const int MaxFileBytes = 100 * 1024 * 1024;
@@ -206,10 +232,11 @@ static class NativeDownload {
     __DOWNLOAD__
 }
 static class SteamCloud {
+    internal const int MaxFileBytes=3;
     internal const string RemoteRoot = "SpectreReplay", RemoteReplayDir = RemoteRoot + "/Replays";
     internal static bool Ready = true;
     internal static string Reason = "stub";
-    internal struct Entry { internal string Name; }
+    internal struct Entry { internal string Name; internal int Size; internal uint Timestamp; }
     internal static Dictionary<string, byte[]> Data = new Dictionary<string, byte[]>();
     internal static int Downloads;
     internal static bool Exists(string name) => Data.ContainsKey(name);
@@ -217,6 +244,14 @@ static class SteamCloud {
     internal static bool Upload(string name, byte[] bytes, out string error) { error = null; Data[name] = bytes.ToArray(); return true; }
     internal static bool Download(string name, out byte[] bytes, out string error) { Downloads++; return NativeDownload.Download(name, out bytes, out error); }
     internal static bool Delete(string name, out string error) { error = Data.Remove(name) ? null : "not_found"; return error == null; }
+    internal static bool TryGetEntry(string name,out Entry entry,out string error) {
+        if(Data.TryGetValue(name,out var bytes)) { entry=new Entry{Name=name,Size=bytes.Length,Timestamp=(uint)(bytes.Length==0?0:bytes[0])}; error=null; return true; }
+        entry=default; error="not_found"; return false;
+    }
+    internal static bool ListFiles(string prefix,out string[] names,out string error) {
+        try { names=Data.Keys.Where(k=>k.StartsWith(prefix,StringComparison.Ordinal)).ToArray(); error=null; return true; }
+        catch(Exception ex) { names=null; error=ex.GetType().Name; return false; }
+    }
     internal static List<Entry> List(string prefix) => Data.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).Select(k => new Entry { Name = k }).ToList();
 }
 sealed class ReplayData {
@@ -253,8 +288,13 @@ sealed class ReplayReadOperation {
     }
     internal static Task<FileSnapshot> ReadSnapshot(string path) =>
         Task.FromResult(new FileSnapshot{Raw=File.ReadAllBytes(path)});
+    internal static Task<FileSnapshot> ReadSnapshot(string path,int maxBytes) {
+        byte[] bytes=File.ReadAllBytes(path);
+        return Task.FromResult(new FileSnapshot{Raw=bytes.Length<=maxBytes?bytes:null,Error=bytes.Length>maxBytes?"too_large":null});
+    }
+    internal static Task<FileSnapshot> ReadSnapshot(string path,int maxBytes, bool requireCurrent) => ReadSnapshot(path,maxBytes);
 }
-static class BoundedFile { internal const int MaxReplayBytes=64*1024*1024; }
+static class BoundedFile { internal const int MaxReplayBytes=3; }
 static class CloudReplay {
     const int MaxWavBytes = 48 * 1024 * 1024;
     const string RemoteConfigName = "SpectreReplay/Configs.json";
@@ -273,11 +313,24 @@ static class CloudReplay {
     }
     static bool RunSingleUpload(string path) {
         if (!BeginUploadOne(path,out UploadOperation operation,out _)) return false;
-        return CompleteUploadOne(operation,out _,out _);
+        for(int attempt=0;attempt<5000;attempt++) {
+            if(CompleteUploadOne(operation,out string error,out _)) return true;
+            if(error!="still_running") return false;
+            Thread.Sleep(1);
+        }
+        throw new Exception("upload pending snapshot="+operation.WavSnapshotTask?.Status+", hash="+operation.WavHashValidation?.Status);
+    }
+    static bool CompleteUpload(UploadOperation operation,out string error,out bool alreadyCloud) {
+        for(int attempt=0;attempt<5000;attempt++) {
+            if(CompleteUploadOne(operation,out error,out alreadyCloud)) return true;
+            if(error!="still_running") return false;
+            Thread.Sleep(1);
+        }
+        error="timeout"; alreadyCloud=false; return false;
     }
     static UploadResult RunBatchUpload() {
         UploadResult result=default; var routine=UploadAllLocalRoutine(r=>result=r);
-        int steps=0; while(routine.MoveNext()) if(++steps>50) throw new Exception("upload coroutine stuck");
+        int steps=0; while(routine.MoveNext()) { if(++steps>200) throw new Exception("upload coroutine stuck"); Thread.Sleep(1); }
         return result;
     }
     __METHODS__
@@ -287,7 +340,7 @@ static class CloudReplay {
     static bool RemoteIs(string name, byte first) => SteamCloud.Data.TryGetValue(RemoteNameOf(name), out var bytes) && bytes.Length > 0 && bytes[0] == first;
     static byte[] Config = Encoding.UTF8.GetBytes("{\"Sets\":{\"ReplayOn\":true}}");
     static void Reset() {
-        File.Data.Clear(); SteamCloud.Data.Clear(); File.FailWrite = File.FailCopy = false; File.PublishRace = null;
+        File.Data.Clear(); SteamCloud.Data.Clear(); File.FailWrite = File.FailCopy = false; File.PublishRace = null; FakeDirectory.FailEnumeration=false;
         _configRestoreWindowActive = _configRestoreScheduled = _configRestoreSettled = _configLocalMissingAtStartup = false;
         _configPending = false; _configUploaded = null;
         Settings.CloudSyncOn = Settings.CloudRestoreOnLoad = true; Settings.EffectRemoverOn = true;
@@ -342,7 +395,7 @@ static class CloudReplay {
             if (batch) RunBatchUpload(); else RunSingleUpload(replay);
             Expect(RemoteIs("renamed.sprp",8) && RemoteIs("original.wav",5) && !SteamCloud.Exists(RemoteNameOf("renamed.wav")),
                 "F33 " + (batch ? "批量" : "单份") + "上传以元数据键音名补传，不覆盖主体、不误传同名无关WAV");
-            foreach (ReplayData metadata in new[]{new ReplayData(),new ReplayData{KeybdSoundFileName="renamed.wav"},
+            foreach (ReplayData metadata in new[]{new ReplayData(),
                 new ReplayData{KeybdSoundFileName="../outside.wav",KeybdSoundHash="hash"},
                 new ReplayData{KeybdSoundFileName="renamed.wav",KeybdSoundHash="hash",KeybdAudio=new AudioData{HasData=true}}}) {
                 SteamCloud.Data.Remove(RemoteNameOf("original.wav")); ReplayManager.Metadata=metadata;
@@ -359,18 +412,96 @@ static class CloudReplay {
         bool deletePrepared=BeginDeleteOne("renamed.sprp",out DeleteOperation deletion,out string deleteError);
         bool wavDeleted=false;
         bool deleted=deletePrepared && CompleteDeleteOne(deletion,out deleteError,out wavDeleted);
-        Expect(deleted && wavDeleted && !SteamCloud.Exists(RemoteNameOf("renamed.sprp"))
-            && !SteamCloud.Exists(RemoteNameOf("original.wav")) && SteamCloud.Exists(RemoteNameOf("renamed.wav")),
-            "F38 单份云删除根据元数据删除配套WAV，不碰主体改名后同名的其他音频");
+        Expect(deleted && !wavDeleted && !SteamCloud.Exists(RemoteNameOf("renamed.sprp"))
+            && SteamCloud.Exists(RemoteNameOf("original.wav")) && SteamCloud.Exists(RemoteNameOf("renamed.wav")),
+            "F38 删除回放时保留可能共享或无法证明归属的云端WAV");
 
-        Reset(); string snapshotPath=Path.Combine(Settings.SavePath,"snapshot.sprp");
+        Reset(); string snapshotPath=Path.Combine(Settings.SavePath,"hash-mismatch.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"shared.wav"),new byte[]{5});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="shared.wav",KeybdSoundHash="different"};
+        bool mismatchPrepared=BeginUploadOne(snapshotPath,out UploadOperation mismatchUpload,out string mismatchError);
+        bool mismatchDone=mismatchPrepared && CompleteUpload(mismatchUpload,out mismatchError,out _);
+        Expect(!mismatchDone && mismatchError=="hash_mismatch" && SteamCloud.Data.Count==0,
+            "F43 同名本地WAV与回放哈希不符时拒绝报告上传成功");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"legacy.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"legacy.wav"),new byte[]{5});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="legacy.wav"};
+        bool legacyPrepared=BeginUploadOne(snapshotPath,out UploadOperation legacyUpload,out string legacyError);
+        bool legacyDone=legacyPrepared && CompleteUpload(legacyUpload,out legacyError,out _);
+        Expect(legacyDone && SteamCloud.Data.TryGetValue(RemoteNameOf("legacy.wav"),out var legacyBytes)
+            && legacyBytes.SequenceEqual(new byte[]{5}),
+            "F44 无哈希旧回放仍按有效文件名同步旁挂WAV");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"audio-snapshot.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"audio.wav"),new byte[]{5});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="audio.wav",KeybdSoundHash="hash"};
+        AudioRecorder.DeferVerification=true; AudioRecorder.VerificationStarted.Reset(); AudioRecorder.VerificationGate.Reset();
+        bool audioSnapshotPrepared=BeginUploadOne(snapshotPath,out UploadOperation audioUpload,out string audioError);
+        bool audioFirstCall=audioSnapshotPrepared && !CompleteUploadOne(audioUpload,out audioError,out _) && audioError=="still_running";
+        bool hashWorkerStarted=AudioRecorder.VerificationStarted.Wait(1000);
+        File.WriteAllBytes(Path.Combine(Settings.SavePath,"audio.wav"),new byte[]{6});
+        AudioRecorder.DeferVerification=false; AudioRecorder.VerificationGate.Set();
+        bool audioSnapshotDone=audioFirstCall && hashWorkerStarted && CompleteUpload(audioUpload,out audioError,out _);
+        Expect(audioSnapshotDone && RemoteIs("audio.wav",5),
+            "F49 WAV 在哈希等待中被替换时仍上传已校验的原始快照");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"cloud-wav-mismatch.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"existing.wav"),new byte[]{5});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="existing.wav",KeybdSoundHash="hash"};
+        SteamCloud.Data[RemoteNameOf("existing.wav")]=new byte[]{6};
+        bool remoteWavPrepared=BeginUploadOne(snapshotPath,out UploadOperation remoteWavUpload,out string remoteWavError);
+        bool remoteWavDone=remoteWavPrepared && !CompleteUpload(remoteWavUpload,out remoteWavError,out _);
+        Expect(remoteWavDone && remoteWavError=="cloud_wav_hash_mismatch" && SteamCloud.Data.Count==1 && RemoteIs("existing.wav",6),
+            "F51 已有云端同名WAV哈希不符时上传报告失败");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"missing-local.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="existing.wav",KeybdSoundHash="hash"};
+        SteamCloud.Data[RemoteNameOf("existing.wav")]=new byte[]{6};
+        var missingResult=RunBatchUpload();
+        Expect(missingResult.Failed==1 && missingResult.LastError=="cloud_wav_hash_mismatch" && SteamCloud.Data.Count==1,
+            "F53 本地缺少 WAV 时仍核对已有云端音频");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"batch.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"batch.wav"),new byte[]{5});
+        SteamCloud.Data[RemoteNameOf("batch.sprp")]=new byte[]{8};
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="batch.wav",KeybdSoundHash="hash"};
+        UploadResult batchResult=RunBatchUpload();
+        Expect(batchResult.Uploaded==1 && batchResult.Skipped==0 && batchResult.Failed==0
+            && SteamCloud.Exists(RemoteNameOf("batch.wav")),
+            "F45 只补传WAV的批量云变更计入已上传");
+
+        Reset(); FakeDirectory.FailEnumeration=true;
+        UploadResult enumerationResult=RunBatchUpload();
+        Expect(enumerationResult.Failed>0 && enumerationResult.LastError=="IOException",
+            "F46 回放目录枚举失败不会报告云端已是最新");
+
+        Reset(); SteamCloud.Data[RemoteNameOf("empty.sprp")]=Array.Empty<byte>();
+        bool emptyDeletePrepared=BeginDeleteOne("empty.sprp",out DeleteOperation emptyDelete,out string emptyDeleteError);
+        bool emptyDeleted=emptyDeletePrepared && CompleteDeleteOne(emptyDelete,out emptyDeleteError,out _);
+        Expect(emptyDeleted && !SteamCloud.Exists(RemoteNameOf("empty.sprp")),
+            "F47 空云回放仍可从云列表删除");
+        SteamCloud.Data[RemoteNameOf("oversized.sprp")]=new byte[]{1,2,3,4};
+        bool oversizedDeletePrepared=BeginDeleteOne("oversized.sprp",out DeleteOperation oversizedDelete,out string oversizedDeleteError);
+        SteamCloud.Data[RemoteNameOf("oversized.sprp")]=new byte[]{1,2,3,4,5};
+        bool oversizedChanged=oversizedDeletePrepared && !CompleteDeleteOne(oversizedDelete,out oversizedDeleteError,out _);
+        Expect(oversizedChanged && oversizedDeleteError=="changed" && SteamCloud.Exists(RemoteNameOf("oversized.sprp")),
+            "F50 超限回放元数据变化时拒绝删除");
+        SteamCloud.Data[RemoteNameOf("oversized.sprp")]=new byte[]{1,2,3,4};
+        oversizedDeletePrepared=BeginDeleteOne("oversized.sprp",out oversizedDelete,out oversizedDeleteError);
+        bool oversizedDeleted=oversizedDeletePrepared && CompleteDeleteOne(oversizedDelete,out oversizedDeleteError,out _);
+        Expect(oversizedDeleted && !SteamCloud.Exists(RemoteNameOf("oversized.sprp")),
+            "F48 超过解码上限的云回放仍可删除本体");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"snapshot.sprp");
         File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"original.wav"),new byte[]{5});
         ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="original.wav",KeybdSoundHash="hash"};
         bool snapshotPrepared=BeginUploadOne(snapshotPath,out UploadOperation snapshotUpload,out string snapshotError);
         File.WriteAllBytes(snapshotPath,new byte[]{9,9,9});
-        bool snapshotDone=snapshotPrepared && CompleteUploadOne(snapshotUpload,out snapshotError,out _);
+        bool snapshotDone=snapshotPrepared && CompleteUpload(snapshotUpload,out snapshotError,out _);
         Expect(snapshotDone && SteamCloud.Data[RemoteNameOf("snapshot.sprp")].SequenceEqual(new byte[]{1,2,3})
-            && RemoteIs("original.wav",5), "F39 上传与元数据校验使用同一份回放字节快照");
+            && RemoteIs("original.wav",5), "F39 上传与元数据校验使用同一份回放字节快照 (done="+snapshotDone+", remote="+RemoteIs("original.wav",5)+", error="+snapshotError+")");
 
         Reset(); snapshotPath=Path.Combine(Settings.SavePath,"snapshot.sprp");
         File.WriteAllBytes(snapshotPath,new byte[]{1,2,3});

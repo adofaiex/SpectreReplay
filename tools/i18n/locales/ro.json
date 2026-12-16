@@ -590,7 +590,7 @@
     "record.keymap.limit": "Simulează doar tastele din listă",
     "record.keymap.limit.tip": "Când este activ, tastele care nu sunt în tabel nu produc nicio intrare. Folosește-l pentru a bloca toate tastele cu excepția câtorva de pe un controller sau o tastatură cu macrocomenzi. Reține că multe taste vor deveni silențios inutile.",
     "playback.cloud": "Copie de rezervă în Steam Cloud",
-    "playback.cloud.delete.tip": "Șterge doar această copie din cloud (împreună cu sunetul tastelor); fișierul local rămâne. Două clicuri pentru confirmare.",
+    "playback.cloud.delete.tip": "Șterge fișierul reluării din cloud. WAV-ul extern este păstrat, deoarece poate fi partajat de alte reluări. Fișierele locale rămân neschimbate. Două clicuri pentru confirmare.",
     "playback.cloud.deleted": "Șters din cloud: {0}",
     "playback.cloud.download": "Descarcă",
     "playback.cloud.download.exists": "Această reluare este deja în folderul local; nu s-a suprascris nimic.",

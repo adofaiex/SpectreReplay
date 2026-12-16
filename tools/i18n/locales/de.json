@@ -590,7 +590,7 @@
     "record.keymap.limit": "Nur Tasten in der Liste simulieren",
     "record.keymap.limit.tip": "Wenn aktiv, erzeugen Tasten, die nicht in der Tabelle stehen, gar keine Eingabe. Damit lassen sich alle Tasten außer einigen wenigen auf einem Controller oder einer Makro-Tastatur sperren. Beachte, dass viele Tasten dann stillschweigend nichts mehr tun.",
     "playback.cloud": "Steam-Cloud-Sicherung",
-    "playback.cloud.delete.tip": "Löscht nur diese Kopie aus der Cloud (samt Tastenton); die lokale Datei bleibt. Zwei Klicks zum Bestätigen.",
+    "playback.cloud.delete.tip": "Löscht die Replay-Datei aus der Cloud. Die externe WAV-Datei bleibt erhalten, da andere Replays sie gemeinsam nutzen könnten. Lokale Dateien bleiben unverändert. Zwei Klicks zum Bestätigen.",
     "playback.cloud.deleted": "Aus der Cloud gelöscht: {0}",
     "playback.cloud.download": "Herunterladen",
     "playback.cloud.download.exists": "Dieses Replay ist bereits im lokalen Ordner; es wurde nichts überschrieben.",

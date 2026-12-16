@@ -590,7 +590,7 @@
     "record.keymap.limit": "Simuler uniquement les touches de la liste",
     "record.keymap.limit.tip": "Activé, les touches absentes du tableau ne produisent aucune entrée. À utiliser pour bloquer toutes les touches sauf quelques-unes d'une manette ou d'un clavier à macros. Notez que beaucoup de touches cesseront de répondre sans prévenir.",
     "playback.cloud": "Sauvegarde Steam Cloud",
-    "playback.cloud.delete.tip": "Supprime uniquement cette copie du cloud (avec son son de touches) ; le fichier local reste. Deux clics pour confirmer.",
+    "playback.cloud.delete.tip": "Supprime le fichier de replay du cloud. Le WAV externe est conservé, car d’autres replays peuvent le partager. Les fichiers locaux ne changent pas. Deux clics pour confirmer.",
     "playback.cloud.deleted": "Supprimé du cloud : {0}",
     "playback.cloud.download": "Télécharger",
     "playback.cloud.download.exists": "Ce replay est déjà dans le dossier local ; aucun fichier écrasé.",
