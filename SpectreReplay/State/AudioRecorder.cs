@@ -672,6 +672,20 @@ public class AudioRecorder : MonoBehaviour
         }
     }
 
+    // Pure helper for worker-thread cloud validation. Keep logging and Unity state
+    // access in VerifyAudioData, while this method only hashes the supplied bytes.
+    internal static bool IsAudioDataHashMatch(byte[] wavData, string expectedHash)
+    {
+        if (wavData == null || wavData.Length == 0 || string.IsNullOrEmpty(expectedHash)) return false;
+        try
+        {
+            using var ms = new MemoryStream(wavData, writable: false);
+            return TryComputePcmHash(ms, out string actualHash)
+                && actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception) { return false; }
+    }
+
     internal static string ResolveConfiguredDevice(string requested, bool persist)
         => ResolveConfiguredDevice(requested, Microphone.devices, persist);
 

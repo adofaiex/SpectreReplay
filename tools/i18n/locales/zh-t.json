@@ -590,7 +590,7 @@
     "record.keymap.limit": "只模擬列表中的按鍵",
     "record.keymap.limit.tip": "開啟後，對照表裡沒有的按鍵一律不產生輸入。只用手柄或巨集鍵盤的幾個鍵打譜時用它屏蔽其餘按鍵。注意它會讓大量按鍵靜默失效。",
     "playback.cloud": "Steam 雲端備份",
-    "playback.cloud.delete.tip": "只刪雲端這一份（連配套鍵盤音），本機檔案保留。要點兩下才會真的刪。",
+    "playback.cloud.delete.tip": "只刪除雲端回放本體；鍵盤音檔會保留，以免影響共用該音訊的其他回放。本機檔案不變。要點兩下才確認。",
     "playback.cloud.deleted": "已從雲端刪除：{0}",
     "playback.cloud.download": "下載",
     "playback.cloud.download.exists": "本機已有這份回放，沒有覆蓋。",

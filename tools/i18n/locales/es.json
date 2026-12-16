@@ -590,7 +590,7 @@
     "record.keymap.limit": "Simular solo las teclas de la lista",
     "record.keymap.limit.tip": "Al activarlo, las teclas que no estén en la tabla no producen ninguna entrada. Úsalo para bloquear todas las teclas salvo unas pocas de un mando o teclado con macros. Ten en cuenta que muchas teclas dejarán de responder sin avisar.",
     "playback.cloud": "Copia en Steam Cloud",
-    "playback.cloud.delete.tip": "Elimina solo esta copia de la nube (con su sonido de teclas); el archivo local permanece. Dos clics para confirmar.",
+    "playback.cloud.delete.tip": "Elimina de la nube el archivo de la repetición. Se conserva el WAV externo porque otras repeticiones podrían compartirlo. Los archivos locales no cambian. Dos clics para confirmar.",
     "playback.cloud.deleted": "Eliminado de la nube: {0}",
     "playback.cloud.download": "Descargar",
     "playback.cloud.download.exists": "Esta repetición ya está en tu carpeta local; no se sobrescribió.",

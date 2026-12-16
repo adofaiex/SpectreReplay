@@ -590,7 +590,7 @@
     "record.keymap.limit": "Simulovat pouze klávesy v seznamu",
     "record.keymap.limit.tip": "Po zapnutí klávesy, které nejsou v tabulce, nevyvolají žádný vstup. Slouží k zablokování všech kláves kromě několika na ovladači nebo makro klávesnici. Pozor, mnoho kláves přestane tiše reagovat.",
     "playback.cloud": "Záloha na Steamu Cloud",
-    "playback.cloud.delete.tip": "Smaže pouze tuto kopii z cloudu (včetně zvuku kláves); místní soubor zůstane. Dvě kliknutí pro potvrzení.",
+    "playback.cloud.delete.tip": "Smaže soubor replaye z cloudu. Externí WAV zůstane, protože jej mohou sdílet jiné replaye. Místní soubory se nezmění. Potvrďte dvěma kliknutími.",
     "playback.cloud.deleted": "Smazáno z cloudu: {0}",
     "playback.cloud.download": "Stáhnout",
     "playback.cloud.download.exists": "Tento záznam už je v místní složce; nic nebylo přepsáno.",

@@ -25,13 +25,16 @@ internal sealed class ReplayReadOperation
         public void Dispose() => Source?.Dispose();
     }
 
-    internal static Task<FileSnapshot> ReadSnapshot(string path) => Task.Run(() =>
+    internal static Task<FileSnapshot> ReadSnapshot(string path)
+        => ReadSnapshot(path, BoundedFile.MaxReplayBytes);
+
+    internal static Task<FileSnapshot> ReadSnapshot(string path, int maxBytes) => Task.Run(() =>
     {
         var snapshot = new FileSnapshot();
         try
         {
             snapshot.Source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            snapshot.Raw = BoundedFile.Read(snapshot.Source, BoundedFile.MaxReplayBytes);
+            snapshot.Raw = BoundedFile.Read(snapshot.Source, maxBytes);
         }
         catch (Exception ex)
         {

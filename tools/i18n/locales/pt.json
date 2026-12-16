@@ -590,7 +590,7 @@
     "record.keymap.limit": "Simular apenas as teclas da lista",
     "record.keymap.limit.tip": "Quando ligado, as teclas que não estão na tabela não produzem entrada alguma. Use para bloquear todas as teclas exceto algumas de um controle ou teclado com macro. Observe que muitas teclas passarão a não responder silenciosamente.",
     "playback.cloud": "Backup no Steam Cloud",
-    "playback.cloud.delete.tip": "Remove apenas esta cópia da nuvem (com o som de teclas); seu arquivo local permanece. Dois cliques para confirmar.",
+    "playback.cloud.delete.tip": "Remove da nuvem o arquivo do replay. O WAV externo é mantido, pois outros replays podem compartilhá-lo. Os arquivos locais não mudam. Dois cliques para confirmar.",
     "playback.cloud.deleted": "Removido da nuvem: {0}",
     "playback.cloud.download": "Baixar",
     "playback.cloud.download.exists": "Este replay já está na sua pasta local; nada foi sobrescrito.",

@@ -31,7 +31,9 @@ internal static class AuditAsyncCloudCheck
             "AC14 本地回放在异步校验期间消失时下载不报告已在本地",
             "AC15 本地新增不同主体时拒绝使用云快照元数据补拉WAV",
             "AC16 本地主体在异步校验期间被替换时拒绝补拉旧WAV",
-            "AC17 快照读取跨帧完成仍刷新回放列表并报告本次下载"
+            "AC17 快照读取跨帧完成仍刷新回放列表并报告本次下载",
+            "AC18 完成旁挂WAV下载后释放回放快照文件句柄",
+            "AC19 云端同名WAV哈希不符时不落地"
         };
         try
         {
@@ -89,6 +91,7 @@ public class ReplayData {
     public AudioData KeybdAudio;
 }
 public struct AudioData { public bool HasData; }
+namespace SpectreReplay { public static class AudioRecorder { public static bool IsAudioDataHashMatch(byte[] bytes,string hash) => bytes != null && bytes.Length > 0 && hash == "hash"; } }
 public class ReplayReadOperation {
     public ReplayData Data; public string Error; public byte[] Raw;
     public sealed class FileSnapshot : IDisposable {
@@ -180,6 +183,14 @@ public static partial class Subject {
         ReplayReadOperation.Starts=0; ReplayReadOperation.Pending=null; ReplayReadOperation.PendingRaw=null; ReplayReadOperation.PendingSnapshot=null; ReplayReadOperation.DeferSnapshot=false; RaceFile.PublishRace=null; Pages.Pages.Invalidations=Stats=0;
     }
     static void Drain(IEnumerator routine) { int steps=0; while(routine.MoveNext()) if(++steps>20) throw new Exception("Coroutine did not finish"); }
+    static bool CompleteDownload(DownloadOperation operation,out string error,out bool alreadyLocal) {
+        for(int attempt=0;attempt<5000;attempt++) {
+            if(CompleteDownloadOne(operation,out error,out alreadyLocal)) return true;
+            if(error!="still_running") return false;
+            Thread.Sleep(1);
+        }
+        error="timeout"; alreadyLocal=false; return false;
+    }
     public static bool[] Probe() {
         var checks=new List<bool>(); string root=Path.Combine(Path.GetTempPath(),"SR-cloud-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -221,7 +232,7 @@ public static partial class Subject {
             Reset(root,"single.wav"); File.WriteAllBytes(Path.Combine(Settings.SavePath,"single.sprp"),new byte[]{9});
             BeginDownloadOne("single.sprp",out download,out error,out bool earlyExists);
             ReplayReadOperation.Finish(true);
-            checks.Add(!earlyExists && CompleteDownloadOne(download,out error,out exists) && !exists && File.Exists(Path.Combine(Settings.SavePath,"single.wav")) && Pages.Pages.Invalidations==1 && Stats==1);
+            checks.Add(!earlyExists && CompleteDownload(download,out error,out exists) && !exists && File.Exists(Path.Combine(Settings.SavePath,"single.wav")) && Pages.Pages.Invalidations==1 && Stats==1);
 
             bool restoreRaces = true;
             foreach (string name in new[]{"publish.sprp","publish.wav"}) {
@@ -242,23 +253,24 @@ public static partial class Subject {
             Reset(root,"single.wav"); path=Path.Combine(Settings.SavePath,"single.wav");
             File.WriteAllBytes(Path.Combine(Settings.SavePath,"single.sprp"),new byte[]{1,2});
             BeginDownloadOne("single.sprp",out download,out error,out _); ReplayReadOperation.Finish(true); RaceFile.PublishRace=path;
-            checks.Add(CompleteDownloadOne(download,out error,out exists) && exists && File.ReadAllBytes(path).SequenceEqual(new byte[]{9})
+            checks.Add(CompleteDownload(download,out error,out exists) && exists && File.ReadAllBytes(path).SequenceEqual(new byte[]{9})
                 && Directory.GetFiles(Settings.SavePath).Length==2 && Pages.Pages.Invalidations==0);
 
             Reset(root,"renamed.sprp","original.wav","renamed.wav"); SteamCloud.Files["Replays/original.wav"]=new byte[]{7};
             BeginDownloadOne("renamed.sprp",out download,out error,out _); ReplayReadOperation.Finish(true,ReplayReadOperation.Metadata("original.wav"));
-            checks.Add(CompleteDownloadOne(download,out error,out exists) && !exists
+            checks.Add(CompleteDownload(download,out error,out exists) && !exists
                 && File.Exists(Path.Combine(Settings.SavePath,"original.wav"))
                 && File.ReadAllBytes(Path.Combine(Settings.SavePath,"original.wav")).SequenceEqual(new byte[]{7})
                 && !File.Exists(Path.Combine(Settings.SavePath,"renamed.wav")) && SteamCloud.Downloads==2);
+            checks.Add(download.Snapshot==null || download.Snapshot.Source==null || !download.Snapshot.Source.CanRead);
 
             bool noGuess = true;
-            foreach (ReplayData metadata in new[]{new ReplayData(),new ReplayData{KeybdSoundFileName="single.wav"},
+            foreach (ReplayData metadata in new[]{new ReplayData(),
                 ReplayReadOperation.Metadata("../outside.wav"), ReplayReadOperation.Metadata("notes.sprp"),
                 new ReplayData{KeybdSoundFileName="single.wav",KeybdSoundHash="hash",KeybdAudio=new AudioData{HasData=true}}}) {
                 Reset(root,"single.sprp","single.wav"); BeginDownloadOne("single.sprp",out download,out error,out _);
                 ReplayReadOperation.Finish(true,metadata);
-                noGuess &= CompleteDownloadOne(download,out error,out _) && SteamCloud.Downloads==1
+                noGuess &= CompleteDownload(download,out error,out _) && SteamCloud.Downloads==1
                     && !File.Exists(Path.Combine(Settings.SavePath,"single.wav"));
             }
             checks.Add(noGuess);
@@ -308,6 +320,17 @@ public static partial class Subject {
             bool secondCallCompleted=CompleteDownloadOne(download,out error,out bool secondCallLocal);
             checks.Add(firstCallWaited && secondCallCompleted && !secondCallLocal
                 && Pages.Pages.Invalidations==1 && Stats==1);
+
+            Reset(root,"single.wav");
+            SteamCloud.Files["Replays/single.sprp"]=new byte[]{1,2};
+            SteamCloud.Files["Replays/single.wav"]=new byte[]{7};
+            BeginDownloadOne("single.sprp",out download,out error,out _);
+            ReplayData wrongAudio=ReplayReadOperation.Metadata("single.wav");
+            wrongAudio.KeybdSoundHash="different";
+            ReplayReadOperation.Finish(true,wrongAudio);
+            bool wrongAudioDone=CompleteDownload(download,out error,out _);
+            checks.Add(wrongAudioDone && File.Exists(Path.Combine(Settings.SavePath,"single.sprp"))
+                && !File.Exists(Path.Combine(Settings.SavePath,"single.wav")) && SteamCloud.Downloads==2);
             return checks.ToArray();
         } finally { Directory.Delete(root,true); }
     }

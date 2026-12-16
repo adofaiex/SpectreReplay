@@ -590,7 +590,7 @@
     "record.keymap.limit": "Symuluj tylko klawisze z listy",
     "record.keymap.limit.tip": "Po włączeniu klawisze spoza tabeli nie dają żadnego wejścia. Użyj, aby zablokować wszystkie klawisze poza kilkoma na padzie lub klawiaturze z makrami. Pamiętaj, że wiele klawiszy przestanie po cichu reagować.",
     "playback.cloud": "Kopia zapasowa w Steam Cloud",
-    "playback.cloud.delete.tip": "Usuwa tylko tę kopię z chmury (wraz z dźwiękiem klawiszy); plik lokalny zostaje. Dwa kliknięcia, aby potwierdzić.",
+    "playback.cloud.delete.tip": "Usuwa z chmury plik powtórki. Zewnętrzny plik WAV zostaje, ponieważ inne powtórki mogą z niego korzystać. Pliki lokalne pozostają bez zmian. Dwa kliknięcia, aby potwierdzić.",
     "playback.cloud.deleted": "Usunięto z chmury: {0}",
     "playback.cloud.download": "Pobierz",
     "playback.cloud.download.exists": "Ta powtórka jest już w lokalnym folderze; nic nie nadpisano.",
