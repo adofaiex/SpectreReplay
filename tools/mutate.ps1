@@ -255,6 +255,12 @@ if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
 
 # Follow-up and decoration mutations require their targeted behavior assertions.
 $followupExpected = @{
+    'MUT-CF1' = 'AC09'; 'MUT-CF2' = 'AC10'; 'MUT-CF3' = 'AC11'; 'MUT-CF4' = 'F35'
+    'MUT-CF5' = 'F33|F34'; 'MUT-CF6' = 'F38'; 'MUT-CF7' = 'AC12|AC13'
+    'MUT-CF8' = 'F36|F37'; 'MUT-CF9' = 'F30|R44'; 'MUT-LC31' = 'LC31'
+    'MUT-CF10' = 'AC14'; 'MUT-CF11' = 'F39'; 'MUT-CF12' = 'F40'
+    'MUT-CF13' = 'F41'; 'MUT-CF14' = 'F42'; 'MUT-CF15' = 'SU31'
+    'MUT-AC2' = 'AC02|AC06'; 'MUT-AC4' = 'AC04'; 'MUT-AC6' = 'AC07'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
     'MUT-FLC07' = 'LC15'; 'MUT-FLC08' = 'LC17|LC18'; 'MUT-FLC09' = 'LC17'
@@ -352,6 +358,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-FBG' { 'bga'; break }
         '^MUT-FPR' { 'presets'; break }
         '^MUT-FRO' { 'output'; break }
+        '^MUT-CF15$' { 'all'; break }
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
         '^MUT-(SG08|UIR10)$' { 'all'; break }
@@ -366,6 +373,90 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    'MUT-CF1' {
+        # AC09：恢复 check-then-overwrite，发布瞬间出现的主体/WAV 被覆盖。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (AtomicFile.WriteNewAllBytes(path, bytes)) result.Restored++;' 'AtomicFile.WriteAllBytes(path, bytes); result.Restored++;'
+    }
+    'MUT-CF2' {
+        # AC10：单份主体发布恢复覆盖写入，存在性检查之后出现的文件被替换。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'wrote = AtomicFile.WriteNewAllBytes(operation.LocalPath, operation.Body);' 'AtomicFile.WriteAllBytes(operation.LocalPath, operation.Body); wrote = true;'
+    }
+    'MUT-CF3' {
+        # AC11：单份旁挂 WAV 恢复覆盖写入，竞态音频不能保全。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'else wavFetched = AtomicFile.WriteNewAllBytes(operation.LocalWavPath, operation.Wav);' 'else { AtomicFile.WriteAllBytes(operation.LocalWavPath, operation.Wav); wavFetched = true; }'
+    }
+    'MUT-CF4' {
+        # F35：同步回填恢复覆盖语义，发布冲突不再返回 exists。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (!AtomicFile.WriteNewAllBytes(localPath, data))' 'AtomicFile.WriteAllBytes(localPath, data); if (!File.Exists(localPath))'
+    }
+    'MUT-CF5' {
+        # F33/F34：上传按改名后的主体 basename 猜 WAV，而非共享元数据解析。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteUploadOne(' 'string wavName = SidecarWavFileName(replay);' 'string wavName = Path.GetFileNameWithoutExtension(localPath) + ".wav";'
+    }
+    'MUT-CF6' {
+        # F38：云端删除按主体 basename 猜 WAV，漏删元数据指定音频并可能误删别份音频。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteDeleteOne(' 'string wavName = SidecarWavFileName(replay);' 'string wavName = Path.GetFileNameWithoutExtension(operation.Name) + ".wav";'
+    }
+    'MUT-CF7' {
+        # AC12/AC13：单份下载恢复猜名，嵌入回放也会多取无关音频。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteDownloadOne(' 'operation.WavName = SidecarWavFileName(replay);' 'operation.WavName = Path.GetFileNameWithoutExtension(operation.LocalPath) + ".wav";'
+    }
+    'MUT-CF8' {
+        # F36/F37：去特效预设恢复覆盖保存，已有文件及竞态新文件都被替换。
+        Backup 'Features/EffectRemover/PresetFile.cs'
+        ReplaceExact 'Features/EffectRemover/PresetFile.cs' 'if (File.Exists(path)) return false;' ''
+        ReplaceExact 'Features/EffectRemover/PresetFile.cs' 'Write(path, data, overwrite: false);' 'Write(path, data, overwrite: true);'
+    }
+    'MUT-CF9' {
+        # F30/R44：装载/卸载只取消捕获，等待起跑和待重试作业仍消费新回放。
+        Backup 'Features/Replay/Runtime/ReplayManager.cs'
+        Backup 'State/SpectreState.cs'
+        ReplaceAfter 'Features/Replay/Runtime/ReplayManager.cs' 'internal static bool LoadReplay(out ReplayData replayData' 'VideoRender.ReplayInputInUse)' 'VideoRender.CaptureInProgress)'
+        ReplaceAfter 'Features/Replay/Runtime/ReplayManager.cs' 'internal static bool LoadReplayFromMemory(out ReplayData replayData' 'VideoRender.ReplayInputInUse)' 'VideoRender.CaptureInProgress)'
+        ReplaceExact 'State/SpectreState.cs' 'if (Features.VideoRender.VideoRender.ReplayInputInUse)' 'if (Features.VideoRender.VideoRender.CaptureInProgress)'
+    }
+    'MUT-CF10' {
+        # AC14：本地回放在校验后消失时仍报告已存在，阻止用户从云端重新取回。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (operation.BodyExisted && !File.Exists(operation.LocalPath))' 'if (false)'
+    }
+    'MUT-CF11' {
+        # F39：解码快照 A 后改读路径上的 B 上传，使校验元数据与云端主体错配。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteUploadOne(' 'SteamCloud.Upload(RemoteNameOf(remoteName), replayBytes, out error)' 'SteamCloud.UploadFile(RemoteNameOf(remoteName), localPath, out error)'
+    }
+    'MUT-CF12' {
+        # F40：使用开始阶段的云端存在快照，异步等待期间被删除后不补传。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteUploadOne(' 'if (!SteamCloud.Exists(RemoteNameOf(remoteName)))' 'if (!operation.BodyAlreadyThere)'
+    }
+    'MUT-CF13' {
+        # F41：不再确认当前云端本体仍等于解码时校验的版本，可能删掉另一份新回放。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteDeleteOne(' 'if (!BytesEqual(operation.Body, currentBody))' 'if (false)'
+    }
+    'MUT-CF14' {
+        # F42：损坏云回放恢复为禁止删除，用户无法清理不可用条目。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteDeleteOne(' 'string wavName = replay == null ? null : SidecarWavFileName(replay);' 'string wavName = replay == null ? null : SidecarWavFileName(replay); if (replay == null) { error = "decode_failed"; return false; }'
+    }
+    'MUT-CF15' {
+        # SU31：删除协程结束后遗留加载锁，后续云端操作被永久拦截。
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceAfter 'Pages/PlaybackPage.cs' 'private static System.Collections.IEnumerator DeleteCloudReplayRoutine(' '_loadingFile = false;' ''
+    }
+    'MUT-LC31' {
+        # LC31：等待循环丢掉对象身份闸，新回放一旦起跑就被旧作业接管。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'if (!ReferenceEquals(sourceReplay, SpectreState.data))' 'if (sourceReplay == null)'
+    }
     'MUT-RWC1' {
         # RWC01: accepted manual starts must close the native window.
         Backup 'Pages/RenderPage.cs'
@@ -3340,6 +3431,7 @@ switch ($Which) {
     'MUT-AC4' {
         Backup 'Features\Cloud\CloudReplay.cs'
         ReplaceExact 'Features\Cloud\CloudReplay.cs' "if (File.Exists(path)) continue;`n                    try" "if (false) continue;`n                    try"
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (AtomicFile.WriteNewAllBytes(path, bytes)) result.Restored++;' 'AtomicFile.WriteAllBytes(path, bytes); result.Restored++;'
     }
     'MUT-AC5' {
         Backup 'Features\Cloud\CloudReplay.cs'
@@ -3348,6 +3440,7 @@ switch ($Which) {
     'MUT-AC6' {
         Backup 'Features\Cloud\CloudReplay.cs'
         ReplaceExact 'Features\Cloud\CloudReplay.cs' 'if (File.Exists(operation.LocalPath)) operation.BodyExisted = true;' 'if (false) operation.BodyExisted = true;'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'wrote = AtomicFile.WriteNewAllBytes(operation.LocalPath, operation.Body);' 'AtomicFile.WriteAllBytes(operation.LocalPath, operation.Body); wrote = true;'
     }
     'MUT-AC7' {
         Backup 'Features\Cloud\CloudReplay.cs'

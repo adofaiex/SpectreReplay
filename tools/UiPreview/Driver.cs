@@ -213,6 +213,8 @@ namespace UiPreview
                 fail += WriteSafetyCheck.Run().Failed;
                 fail += ShippingReplayCheck.Run();
                 fail += ShippingRenderCheck.Run();
+                fail += ShippingCloudCheck.Run();
+                fail += LifecycleRegressionCheck.Run();
             }
             return fail;
         }

@@ -42,6 +42,8 @@ namespace SpectreReplay.Pages
                 case "bad_name":
                 case "decode_failed":
                 case "load_failed":
+                case "local_missing":
+                case "changed":
                     return Loc.T("playback.cloud.err.unreadable");
                 case "not_found":
                     return Loc.T("playback.cloud.err.notfound");
@@ -350,26 +352,10 @@ namespace SpectreReplay.Pages
                             }
                             return;
                         }
-                        else
+                        else if (MainThread.StartCoroutine(CloudReplay.UploadAllLocalRoutine(ReportUpload)) == null)
                         {
-                            var r = CloudReplay.UploadAllLocal();
-                            if (r.Uploaded > 0 && r.Failed > 0)
-                            {
-                                Status.Warn("playback.cloud.partial", Loc.F("playback.cloud.partial.detail",
-                                    r.Uploaded, r.Failed, CloudErrorText(r.LastError)));
-                            }
-                            else if (r.Uploaded > 0)
-                            {
-                                Status.Say("playback.cloud.uploaded", r.Uploaded.ToString());
-                            }
-                            else if (r.Failed > 0)
-                            {
-                                Status.Warn("playback.cloud.failed", CloudErrorText(r.LastError));
-                            }
-                            else
-                            {
-                                Status.Say("playback.cloud.uptodate");
-                            }
+                            Debug.LogError("[SpectreReplay] cloud upload could not start: main-thread pump unavailable");
+                            Status.Warn("playback.cloud.failed", "not_available");
                         }
                     }
                     catch (Exception ex)
@@ -383,6 +369,19 @@ namespace SpectreReplay.Pages
             {
                 Debug.LogWarning("[SpectreReplay] 无法排队云端操作：" + ex.Message);
             }
+        }
+
+        private static void ReportUpload(CloudReplay.UploadResult r)
+        {
+            if (r.Uploaded > 0 && r.Failed > 0)
+                Status.Warn("playback.cloud.partial", Loc.F("playback.cloud.partial.detail",
+                    r.Uploaded, r.Failed, CloudErrorText(r.LastError)));
+            else if (r.Uploaded > 0)
+                Status.Say("playback.cloud.uploaded", r.Uploaded.ToString());
+            else if (r.Failed > 0)
+                Status.Warn("playback.cloud.failed", CloudErrorText(r.LastError));
+            else
+                Status.Say("playback.cloud.uptodate");
         }
 
         private static void ReportRestore(CloudReplay.RestoreResult r)

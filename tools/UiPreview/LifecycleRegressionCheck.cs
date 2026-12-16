@@ -355,6 +355,7 @@ public static class LifecycleFixture
         ADOBase.isScnGame = ADOBase.editor == null;
         ADOBase.customLevel = new scnGame();
         SpectreState.is_playing = playing;
+        sourceReplay = SpectreState.data = new ReplayData();
         Patch_VideoDeferStartMusic.Pending = pendingMusic;
         Patch_StartRewind.LastReject = null;
         return AwaitReplayAlive();
@@ -396,6 +397,13 @@ public static class LifecycleFixture
         bool canCancel = canceled.MoveNext();
         cancelRequested = true;
         Check(canCancel && !canceled.MoveNext() && !playbackLive, "LC15 等待手动起跑期间取消可立即退出");
+        var replaced = RenderWait();
+        bool wasWaiting = replaced.MoveNext();
+        SpectreState.data = new ReplayData();
+        SpectreState.is_playing = true;
+        Patch_VideoDeferStartMusic.Pending = true;
+        Check(wasWaiting && !replaced.MoveNext() && cancelRequested && !playbackLive,
+            "LC31 等待期间换回放，即便新回放已起跑也取消而不接管新对象");
     }
 
     static void RenderCpuRetry()

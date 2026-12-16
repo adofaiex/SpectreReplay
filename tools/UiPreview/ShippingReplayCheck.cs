@@ -173,20 +173,26 @@ public static bool Valid, Playing;
 public static string[] Run() {
  foreach (bool memory in new[] { false, true }) {
   foreach (bool valid in new[] { true, false }) {
-   foreach (bool capturing in new[] { true, false }) {
+   foreach (string phase in new[] { "capture", "waiting", "finalizing", "retry", "idle" }) {
     Valid = valid; Playing = true; Events.Clear();
-    VideoRender.CaptureInProgress = capturing; VideoRender.Job = new VideoRenderJob();
+    bool needsInput = phase == "capture" || phase == "waiting" || phase == "retry";
+    VideoRender.CaptureInProgress = phase == "capture";
+    var job = new VideoRenderJob();
+    VideoRender.Job = phase == "retry" || phase == "idle" ? null : job;
+    VideoRender.CpuRetryPending = phase == "retry";
+    VideoRender.CurrentPhase = phase == "finalizing" ? VideoRender.Phase.Finalizing : VideoRender.Phase.WaitingPlayback;
     bool loaded = memory
       ? ReplayManager.LoadReplayFromMemory(out _, new byte[] { 1 }, "next.sprp")
       : ReplayManager.LoadReplay(out _, "next.sprp");
     string[] expected = !valid ? new[] { "decode" }
       : new[] { "decode", "play-stop", "record-stop", "audio-clear", "audio-load", "timeline-load" };
     bool correct = loaded == valid && Events.SequenceEqual(expected)
-      && VideoRender.Job.CancelRequested == (valid && capturing)
+      && job.CancelRequested == (valid && needsInput && phase != "retry")
+      && VideoRender.CpuRetryPending == (phase == "retry" && !valid)
       && Playing == !valid;
-    Check(correct, "F30 " + (memory ? "内存" : "本地")
-      + (valid ? capturing ? "加载成功先取消捕获再停旧会话" : "加载成功不取消非捕获作业"
-               : capturing ? "解码失败保留捕获与旧会话" : "解码失败保留旧会话"));
+    Check(correct, "F30 " + (memory ? "内存" : "本地") + "/" + phase
+      + (valid ? needsInput ? "加载成功先取消占用回放的作业再停旧会话" : "加载成功不取消合成/空闲状态"
+               : "解码失败保留作业与旧会话"));
    }
   }
  }
@@ -213,7 +219,7 @@ namespace SpectreReplay {
   public static void StopPlaying() {
    // 实际 CancelRender/RequestCancel 只置标志，不会立刻清 CaptureInProgress。
    // 在停止旧会话的这一拍就检查标志，防止「先停再取消」也蒙混通过。
-   if (VideoRender.CaptureInProgress && !VideoRender.Job.CancelRequested)
+   if (VideoRender.ReplayInputInUse && (VideoRender.Job == null || !VideoRender.Job.CancelRequested))
     Fixture.Events.Add("premature-stop");
    Fixture.Events.Add("play-stop"); Fixture.Playing = false;
   }
@@ -227,6 +233,10 @@ namespace SpectreReplay.Features.VideoRender {
  static class RenderControlJobs { public static void CancelRetry(bool attemptActive = false) { } }
  static class VideoRender {
   public static bool CaptureInProgress, CpuRetryPending; public static VideoRenderJob Job;
+  public static bool Active => Job != null;
+  public enum Phase { WaitingPlayback, Finalizing }
+  public static Phase CurrentPhase;
+  __INPUT_IN_USE__
   public static object CpuRetrySettings;
   __CANCEL_RENDER__
  }
@@ -240,6 +250,8 @@ namespace UnityEngine { static class Debug { public static void Log(string text)
 """.Replace("__CHECKS__", Checks)
             .Replace("__LOAD_FILE__", Method(manager, "LoadReplay"))
             .Replace("__LOAD_MEMORY__", Method(manager, "LoadReplayFromMemory"))
+            .Replace("__INPUT_IN_USE__", render.Members.OfType<PropertyDeclarationSyntax>()
+                .Single(p => p.Identifier.ValueText == "ReplayInputInUse").ToString())
             .Replace("__CANCEL_RENDER__", Method(render, "CancelRender"))
             .Replace("__REQUEST_CANCEL__", Method(job, "RequestCancel"));
     }

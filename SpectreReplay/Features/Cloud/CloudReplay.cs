@@ -12,8 +12,8 @@ namespace SpectreReplay.Features.Cloud
     /// 回放的 Steam 云同步（业务层）：把 <see cref="SteamCloud"/> 的裸文件操作
     /// 组合成"保存即上云 / 启动时按需回填"两件事。
     ///
-    /// 云端布局：<c>SpectreReplay/Replays/&lt;回放文件名&gt;</c> 及其同名
-    /// <c>.wav</c>。与游戏自身 Auto-Cloud 的 <c>User/*.sav</c> 完全隔离。
+    /// 云端布局：<c>SpectreReplay/Replays/&lt;回放文件名&gt;</c>；旁挂键音以回放元数据
+    /// 的 <c>KeybdSoundFileName</c> 为准。与游戏自身 Auto-Cloud 的 <c>User/*.sav</c> 完全隔离。
     ///
     /// **上传是"写进本地云缓存"，不是"传完才算成功"。** Steam 客户端在
     /// 游戏退出时统一批量上传（实测日志：HTTP upload ... success → Upload OK）。
@@ -112,8 +112,28 @@ namespace SpectreReplay.Features.Cloud
             internal byte[] Body;
             internal byte[] Wav;
             internal bool BodyExisted;
+            internal bool BodyWritten;
+            internal byte[] ExpectedBody;
+            internal System.Threading.Tasks.Task<ReplayReadOperation.FileSnapshot> LocalSnapshot;
+            internal ReplayReadOperation.FileSnapshot Snapshot;
             internal bool WavDownloadFailed;
             internal string WavError;
+            internal System.Threading.Tasks.Task<ReplayReadOperation> Validation;
+        }
+
+        internal sealed class DeleteOperation
+        {
+            internal string Name;
+            internal byte[] Body;
+            internal System.Threading.Tasks.Task<ReplayReadOperation> Validation;
+        }
+
+        internal sealed class UploadOperation
+        {
+            internal string LocalPath;
+            internal bool BodyAlreadyThere;
+            internal bool BodyUploaded;
+            internal bool CloudChanged;
             internal System.Threading.Tasks.Task<ReplayReadOperation> Validation;
         }
 
@@ -241,106 +261,72 @@ namespace SpectreReplay.Features.Cloud
         /// 把本地回放目录里所有**云端还没有**的回放（含同名 wav）传上去。
         /// 用于"装了 Cloud 功能之前的存量回放"一次性铺上去。
         /// </summary>
-        internal static UploadResult UploadAllLocal()
+        internal static System.Collections.IEnumerator UploadAllLocalRoutine(Action<UploadResult> completed)
         {
-            var r = new UploadResult();
-            try
+            var result = new UploadResult();
+            bool changed = false;
+            if (!SteamCloud.Ready)
             {
-                if (!SteamCloud.Ready) { r.LastError = "not_available"; return r; }
+                result.LastError = "not_available";
+                completed?.Invoke(result);
+                yield break;
+            }
+            string directory = Settings.SavePath;
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            {
+                result.LastError = "no_dir";
+                completed?.Invoke(result);
+                yield break;
+            }
 
-                string dir = Settings.SavePath;
-                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            var files = new List<string>();
+            foreach (string extension in ReplayManager.ReadableExtensions)
+            {
+                try { files.AddRange(Directory.GetFiles(directory, "*" + extension)); }
+                catch (Exception ex)
                 {
-                    r.LastError = "no_dir";
-                    return r;
+                    result.LastError = ex.GetType().Name;
+                    Debug.LogWarning("[SpectreReplay] 批量上传枚举回放失败：" + ex.Message);
                 }
+            }
 
-                // 云端已有文件的集合（名字集合足够：回放名带时间戳，重名=同一局）
-                var cloud = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var e in SteamCloud.List(SteamCloud.RemoteReplayDir + "/"))
-                    cloud.Add(Path.GetFileName(e.Name));
-
-                var files = new List<string>();
-                foreach (string ext in ReplayManager.ReadableExtensions)
+            foreach (string path in files)
+            {
+                if (!BeginUploadOne(path, out UploadOperation operation, out string error))
                 {
-                    try { files.AddRange(Directory.GetFiles(dir, "*" + ext)); }
-                    catch (Exception) { }
+                    result.Failed++;
+                    result.LastError = error;
+                    continue;
                 }
-
-                foreach (string path in files)
+                while (!operation.Validation.IsCompleted) yield return null;
+                if (!CompleteUploadOne(operation, out error, out _, reportChange: false))
                 {
-                    string name = Path.GetFileName(path);
-                    // 配套键盘音：<无扩展名>.wav
-                    string wav = Path.Combine(dir, Path.GetFileNameWithoutExtension(path) + ".wav");
-
-                    if (cloud.Contains(name))
-                    {
-                        // 本体已经在云端，但**声音仍要单独看一眼**。这是「本体传上去了、
-                        // wav 因超过 48 MB 被跳过」留下的残缺：只看本体的人永远发现不了，
-                        // 而玩家换台机器就只看得见画面、听不到声音。
-                        UploadWavIfMissing(wav, cloud);
-                        r.Skipped++;
-                        continue;
-                    }
-
-                    string err;
-                    if (SteamCloud.UploadFile(RemoteNameOf(name), path, out err))
-                    {
-                        r.Uploaded++;
-                        cloud.Add(name);
-                        UploadWavIfMissing(wav, cloud);
-                    }
-                    else
-                    {
-                        r.Failed++;
-                        r.LastError = err;
-                    }
+                    result.Failed++;
+                    result.LastError = error;
+                    continue;
                 }
+                if (operation.BodyUploaded) result.Uploaded++;
+                else result.Skipped++;
+                changed |= operation.CloudChanged;
+            }
 
+            if (changed)
+            {
                 InvalidateStats();
                 LogQuotaHint();
             }
-            catch (Exception ex)
-            {
-                r.LastError = ex.GetType().Name;
-                Debug.LogWarning("[SpectreReplay] 批量上传失败：" + ex.Message);
-            }
-            return r;
+            completed?.Invoke(result);
         }
 
-        /// <summary>
-        /// 补传一份配套键盘音（云端没有才传），超过上限就跳过并留日志。
-        ///
-        /// <para>调用点有两处：本体刚传完，以及本体**早已**在云端。后者是关键——
-        /// 「本体传上去了、wav 因超限被跳过」是一种真实存在的残缺状态，只在传完本体
-        /// 时顺手带一下的做法会永远补不回来。返回是否真的传了，方便调用方统计。</para>
-        /// </summary>
-        private static bool UploadWavIfMissing(string wavPath, HashSet<string> cloud)
+        /// <summary>从回放元数据解析唯一有效的旁挂 WAV 名；嵌入音频不应另猜文件。</summary>
+        private static string SidecarWavFileName(ReplayData replay)
         {
-            try
-            {
-                if (string.IsNullOrEmpty(wavPath) || !File.Exists(wavPath)) return false;
-                string wavName = Path.GetFileName(wavPath);
-                if (cloud.Contains(wavName)) return false;
-                if (new FileInfo(wavPath).Length > MaxWavBytes)
-                {
-                    Debug.Log("[SpectreReplay] 键盘音过大，跳过云同步：" + wavPath);
-                    return false;
-                }
-                string err;
-                if (!SteamCloud.UploadFile(RemoteNameOf(wavName), wavPath, out err))
-                {
-                    Debug.LogWarning("[SpectreReplay] 键盘音上传云端失败（" + err + "）：" + wavPath);
-                    return false;
-                }
-                cloud.Add(wavName);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[SpectreReplay] 键盘音云同步异常（不影响本地文件）：" + ex.Message);
-                return false;
-            }
+            if (replay == null || replay.KeybdAudio.HasData
+                || string.IsNullOrEmpty(replay.KeybdSoundHash)) return null;
+            string name = replay.KeybdSoundFileName;
+            return IsPureFileName(name)
+                && string.Equals(Path.GetExtension(name), ".wav", StringComparison.OrdinalIgnoreCase)
+                ? name : null;
         }
 
         /// <summary>
@@ -602,52 +588,33 @@ namespace SpectreReplay.Features.Cloud
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
                 string localPath = Path.Combine(dir, remoteName);
-                string wavName = Path.GetFileNameWithoutExtension(remoteName) + ".wav";
-                string localWavPath = Path.Combine(dir, wavName);
                 bool bodyExisted = File.Exists(localPath);
+                bool wavBody = remoteName.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
                 byte[] body = null;
                 System.Threading.Tasks.Task<ReplayReadOperation> validation = null;
                 if (!bodyExisted)
                 {
                     if (!SteamCloud.Download(RemoteNameOf(remoteName), out body, out error)) return false;
                     if (body == null || body.Length == 0) { error = "empty_file"; return false; }
-                    bool wavBody = remoteName.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
                     int maxBodyBytes = wavBody ? MaxWavBytes : BoundedFile.MaxReplayBytes;
                     if (body.Length > maxBodyBytes) { error = "too_large"; return false; }
                     if (!wavBody) validation = ReplayReadOperation.Start(body, remoteName);
                 }
-
-                byte[] wav = null;
-                bool wavFailed = false;
-                string wavError = null;
-                if (!File.Exists(localWavPath)
-                    && SteamCloud.Download(RemoteNameOf(wavName), out wav, out wavError))
+                else if (!wavBody)
                 {
-                    if (wav == null || wav.Length == 0 || wav.Length > MaxWavBytes)
-                    {
-                        wav = null;
-                        wavFailed = true;
-                        wavError = "too_large";
-                    }
-                }
-                else if (!File.Exists(localWavPath))
-                {
-                    wavFailed = !string.Equals(wavError, "not_found", StringComparison.Ordinal);
+                    // 元数据而非云文件名决定旁挂 WAV；异步读取现有本体，避免在界面线程二次解码。
+                    validation = ReplayReadOperation.Start(localPath);
                 }
 
                 operation = new DownloadOperation
                 {
                     LocalPath = localPath,
-                    LocalWavPath = localWavPath,
-                    WavName = wavName,
                     Body = body,
-                    Wav = wav,
                     BodyExisted = bodyExisted,
-                    WavDownloadFailed = wavFailed,
-                    WavError = wavError,
                     Validation = validation
                 };
-                alreadyLocal = bodyExisted && wav == null;
+                // 是否实际补到 WAV 要等解码完成后才知道，由 CompleteDownloadOne 给最终结论。
+                alreadyLocal = bodyExisted && validation == null;
                 return true;
             }
             catch (Exception ex)
@@ -665,6 +632,8 @@ namespace SpectreReplay.Features.Cloud
             if (operation == null) { error = "not_available"; return false; }
             try
             {
+                ReplayData replay = null;
+                ReplayReadOperation validation = null;
                 if (operation.Validation != null)
                 {
                     if (!operation.Validation.IsCompleted)
@@ -672,8 +641,14 @@ namespace SpectreReplay.Features.Cloud
                         error = "still_running";
                         return false;
                     }
-                    var result = operation.Validation.GetAwaiter().GetResult();
-                    if (result.Data == null) { error = "decode_failed"; return false; }
+                    validation = operation.Validation.GetAwaiter().GetResult();
+                    if (validation.Data == null) { error = "decode_failed"; return false; }
+                    replay = validation.Data;
+                }
+                if (operation.BodyExisted && !File.Exists(operation.LocalPath))
+                {
+                    error = "local_missing";
+                    return false;
                 }
 
                 bool wrote = false;
@@ -682,33 +657,85 @@ namespace SpectreReplay.Features.Cloud
                     if (File.Exists(operation.LocalPath)) operation.BodyExisted = true;
                     else
                     {
-                        AtomicFile.WriteAllBytes(operation.LocalPath, operation.Body);
-                        wrote = true;
+                        wrote = AtomicFile.WriteNewAllBytes(operation.LocalPath, operation.Body);
+                        operation.BodyWritten |= wrote;
+                        operation.BodyExisted = !wrote;
+                    }
+                }
+
+                // Never pair metadata from the cloud snapshot with a different local body
+                // that appeared while validation was pending. Read the final candidate on a
+                // worker so large replay files do not stall the game/UI thread.
+                operation.ExpectedBody = operation.Body ?? validation?.Raw;
+                if (operation.ExpectedBody != null)
+                {
+                    if (!File.Exists(operation.LocalPath))
+                    {
+                        error = "local_missing";
+                        return false;
+                    }
+                    operation.LocalSnapshot ??= ReplayReadOperation.ReadSnapshot(operation.LocalPath);
+                    if (!operation.LocalSnapshot.IsCompleted)
+                    {
+                        error = "still_running";
+                        return false;
+                    }
+                    try { operation.Snapshot = operation.LocalSnapshot.GetAwaiter().GetResult(); }
+                    catch (Exception ex)
+                    {
+                        error = ex.GetType().Name;
+                        return false;
+                    }
+                    if (operation.Snapshot == null || operation.Snapshot.Raw == null)
+                    {
+                        error = operation.Snapshot?.Error ?? "read_failed";
+                        return false;
+                    }
+                    if (!BytesEqual(operation.ExpectedBody, operation.Snapshot.Raw))
+                    {
+                        error = "changed";
+                        // Preserve the valid replay download result, but never use metadata
+                        // from a body that is no longer the local candidate.
+                        replay = null;
                     }
                 }
                 bool wavFetched = false;
-                if (operation.Wav != null && !File.Exists(operation.LocalWavPath))
+                operation.WavName = SidecarWavFileName(replay);
+                if (operation.WavName != null)
                 {
+                    operation.LocalWavPath = Path.Combine(Path.GetDirectoryName(operation.LocalPath), operation.WavName);
                     try
                     {
-                        AtomicFile.WriteAllBytes(operation.LocalWavPath, operation.Wav);
-                        wavFetched = true;
+                        // 解码完成后才按元数据取音频；Steam 调用仍留在主线程。
+                        if (!File.Exists(operation.LocalWavPath))
+                        {
+                            if (SteamCloud.Download(RemoteNameOf(operation.WavName), out operation.Wav, out operation.WavError))
+                            {
+                                if (operation.Wav == null || operation.Wav.Length == 0 || operation.Wav.Length > MaxWavBytes)
+                                {
+                                    operation.WavDownloadFailed = true;
+                                    operation.WavError = "too_large";
+                                }
+                                else wavFetched = AtomicFile.WriteNewAllBytes(operation.LocalWavPath, operation.Wav);
+                            }
+                            else operation.WavDownloadFailed = !string.Equals(operation.WavError, "not_found", StringComparison.Ordinal);
+                        }
                     }
                     catch (Exception ex)
                     {
                         operation.WavDownloadFailed = true;
                         operation.WavError = ex.GetType().Name;
-                        Debug.LogWarning("[SpectreReplay] 云端键盘音落盘失败：" + operation.LocalWavPath + " " + ex.Message);
+                        Debug.LogWarning("[SpectreReplay] 云端键盘音补拉失败：" + operation.LocalWavPath + " " + ex.Message);
                     }
                 }
                 if (operation.WavDownloadFailed)
                     Debug.LogWarning("[SpectreReplay] 云端键盘音下载失败：" + operation.WavName + " " + operation.WavError);
-                if (wrote || wavFetched)
+                if (operation.BodyWritten || wavFetched)
                 {
                     Pages.Pages.InvalidateReplayList();
                     InvalidateStats();
                 }
-                alreadyLocal = operation.BodyExisted && !wavFetched;
+                alreadyLocal = operation.BodyExisted && !operation.BodyWritten && !wavFetched;
                 return true;
             }
             catch (Exception ex)
@@ -716,6 +743,16 @@ namespace SpectreReplay.Features.Cloud
                 error = ex.GetType().Name;
                 Debug.LogWarning("[SpectreReplay] 云端单份下载失败：" + ex.Message);
                 return false;
+            }
+            finally
+            {
+                // Keep the no-write-sharing handle until WAV and cache commits finish.
+                // A still-running operation retains it for the next UI tick.
+                if (error != "still_running")
+                {
+                    operation.Snapshot?.Dispose();
+                    operation.Snapshot = null;
+                }
             }
         }
 
@@ -734,40 +771,67 @@ namespace SpectreReplay.Features.Cloud
                 error = "decode_failed";
                 return false;
             }
-            AtomicFile.WriteAllBytes(localPath, data);
+            if (!AtomicFile.WriteNewAllBytes(localPath, data))
+            {
+                error = "exists";
+                return false;
+            }
             return true;
         }
 
         /// <summary>
-        /// 从云端删掉**一份**回放（连配套键盘音）。
-        ///
-        /// <para>**只动云端，本地文件原样保留。** 这条边界必须守住：玩家点「删除」
-        /// 的地方就在云端列表里，若顺手把本地那份也删了，等于用一个云操作按钮
-        /// 做了不可逆的本地破坏，而它旁边就有一颗语义明确的本地删除。</para>
-        ///
-        /// <para>配套 wav 按「回放名去扩展名 + .wav」派生（见 SpectreState 里
-        /// <c>KeybdSoundFileName = FileName + ".wav"</c>）。云端没有这份 wav 不算失败：
-        /// 旧回放本来就可能没录键盘音，或者上传时因超限被跳过。</para>
+        /// 从云端删掉**一份**回放（连配套键盘音），只动云端，本地文件原样保留。
+        /// 回放元数据解码在工作线程完成；Steam 检查和删除留在调用方主线程。
         /// </summary>
-        internal static bool DeleteOne(string remoteName, out string error, out bool wavDeleted)
+        internal static bool BeginDeleteOne(string remoteName, out DeleteOperation operation, out string error)
         {
+            operation = null;
             error = null;
-            wavDeleted = false;
             try
             {
                 if (!SteamCloud.Ready) { error = "not_available"; return false; }
-
-                // 云端名字是外部数据：只接受纯文件名，拒绝任何路径成分
                 if (!IsPureFileName(remoteName)) { error = "bad_name"; return false; }
-                string name = remoteName;
-                if (!SteamCloud.Exists(RemoteNameOf(name))) { error = "not_found"; return false; }
+                bool isReplay = false;
+                foreach (string extension in ReplayManager.ReadableExtensions)
+                    if (remoteName.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) { isReplay = true; break; }
+                if (!isReplay) { error = "bad_name"; return false; }
+                if (!SteamCloud.Exists(RemoteNameOf(remoteName))) { error = "not_found"; return false; }
+                if (!SteamCloud.Download(RemoteNameOf(remoteName), out byte[] replayBytes, out error)) return false;
+                if (replayBytes == null || replayBytes.Length == 0) { error = "empty_file"; return false; }
+                if (replayBytes.Length > BoundedFile.MaxReplayBytes) { error = "too_large"; return false; }
+                operation = new DeleteOperation
+                {
+                    Name = remoteName,
+                    Body = replayBytes,
+                    Validation = ReplayReadOperation.Start(replayBytes, remoteName)
+                };
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name;
+                Debug.LogWarning("[SpectreReplay] 云端单份删除准备失败：" + ex.Message);
+                return false;
+            }
+        }
 
-                if (!SteamCloud.Delete(RemoteNameOf(name), out error)) return false;
-
+        internal static bool CompleteDeleteOne(DeleteOperation operation, out string error, out bool wavDeleted)
+        {
+            error = null;
+            wavDeleted = false;
+            if (operation == null) { error = "not_available"; return false; }
+            try
+            {
+                if (!operation.Validation.IsCompleted) { error = "still_running"; return false; }
+                ReplayData replay = operation.Validation.GetAwaiter().GetResult().Data;
+                if (!SteamCloud.Download(RemoteNameOf(operation.Name), out byte[] currentBody, out error)) return false;
+                if (!BytesEqual(operation.Body, currentBody)) { error = "changed"; return false; }
+                // 损坏回放也允许删除；无法可信地取得元数据时只删本体，不猜配套音频。
+                string wavName = replay == null ? null : SidecarWavFileName(replay);
+                if (!SteamCloud.Delete(RemoteNameOf(operation.Name), out error)) return false;
                 try
                 {
-                    string wavName = Path.GetFileNameWithoutExtension(name) + ".wav";
-                    if (SteamCloud.Exists(RemoteNameOf(wavName)))
+                    if (wavName != null && SteamCloud.Exists(RemoteNameOf(wavName)))
                     {
                         if (SteamCloud.Delete(RemoteNameOf(wavName), out string wavErr)) wavDeleted = true;
                         else Debug.LogWarning("[SpectreReplay] 云端键盘音删除失败（" + wavErr + "）：" + wavName);
@@ -777,7 +841,6 @@ namespace SpectreReplay.Features.Cloud
                 {
                     Debug.LogWarning("[SpectreReplay] 云端键盘音删除异常：" + ex.Message);
                 }
-
                 InvalidateStats();
                 return true;
             }
@@ -792,34 +855,74 @@ namespace SpectreReplay.Features.Cloud
         /// <summary>
         /// 把本地**一份**回放（连配套键盘音）传到云端。
         ///
-        /// <para>与 <see cref="UploadAllLocal"/> 的关系只是粒度：那个是「存量一次性铺上去」，
-        /// 这个是「我刚录的这一份」。云上已有同名文件时返回 <paramref name="alreadyCloud"/>，
+        /// <para>与 <see cref="UploadAllLocalRoutine"/> 的关系只是粒度：那个是「存量一次性铺上去」，
+        /// 这个是「我刚录的这一份」。完成阶段如实区分「云端已有」与「刚补传」，
         /// **不覆盖**——与批量上传同一条判据：云端内容以先到者为准，模组不做强制覆盖同步。</para>
         /// </summary>
-        internal static bool UploadOne(string localPath, out string error, out bool alreadyCloud)
+        internal static bool BeginUploadOne(string localPath, out UploadOperation operation, out string error)
         {
+            operation = null;
             error = null;
-            alreadyCloud = false;
             try
             {
                 if (!SteamCloud.Ready) { error = "not_available"; return false; }
                 if (string.IsNullOrEmpty(localPath) || !File.Exists(localPath)) { error = "not_found"; return false; }
-
                 string name = Path.GetFileName(localPath);
-                bool bodyThere = SteamCloud.Exists(RemoteNameOf(name));
-                if (!bodyThere && !SteamCloud.UploadFile(RemoteNameOf(name), localPath, out error)) return false;
+                bool bodyAlreadyThere = SteamCloud.Exists(RemoteNameOf(name));
+                operation = new UploadOperation
+                {
+                    LocalPath = Path.GetFullPath(localPath),
+                    BodyAlreadyThere = bodyAlreadyThere,
+                    Validation = ReplayReadOperation.Start(localPath)
+                };
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name;
+                Debug.LogWarning("[SpectreReplay] 云端上传准备失败：" + ex.Message);
+                return false;
+            }
+        }
 
-                // 配套键盘音：<无扩展名>.wav，超限就跳过（与保存时同一条规则）。
-                // **本体已在云端也要查这一步**：否则「本体传上去了、wav 因超限被跳过」
-                // 这种残缺永远补不上——玩家在另一台机器上就只看得见画面、听不到声音。
+        internal static bool CompleteUploadOne(UploadOperation operation, out string error, out bool alreadyCloud,
+            bool reportChange = true)
+        {
+            error = null;
+            alreadyCloud = false;
+            if (operation == null) { error = "not_available"; return false; }
+            if (!operation.Validation.IsCompleted) { error = "still_running"; return false; }
+            try
+            {
+                string localPath = operation.LocalPath;
+                var validation = operation.Validation.GetAwaiter().GetResult();
+                ReplayData replay = validation.Data;
+                if (replay == null) { error = "decode_failed"; return false; }
+                byte[] replayBytes = validation.Raw;
+                if (replayBytes == null) { error = "read_failed"; return false; }
+
+                string remoteName = Path.GetFileName(localPath);
+                // 文件可能在后台校验后被替换；上传校验用的同一份快照，不能重读路径。
+                if (!SteamCloud.Exists(RemoteNameOf(remoteName)))
+                {
+                    if (!SteamCloud.Upload(RemoteNameOf(remoteName), replayBytes, out error)) return false;
+                    operation.BodyUploaded = true;
+                    operation.CloudChanged = true;
+                }
+                else operation.BodyAlreadyThere = true;
+
+                // 以回放元数据中的 KeybdSoundFileName 为准；回放主体被改名后，
+                // 旁挂 WAV 仍是录制时的名字。**本体已在云端也要查这一步**，
+                // 否则上次超限跳过的键音永远补不上。
                 bool wavUploaded = false;
                 try
                 {
-                    string wavPath = Path.Combine(
-                        Path.GetDirectoryName(localPath) ?? string.Empty,
-                        Path.GetFileNameWithoutExtension(name) + ".wav");
-                    string wavRemote = RemoteNameOf(Path.GetFileName(wavPath));
-                    if (File.Exists(wavPath) && !SteamCloud.Exists(wavRemote))
+                    string wavName = SidecarWavFileName(replay);
+                    string directory = Path.GetDirectoryName(localPath);
+                    string wavPath = wavName == null || string.IsNullOrEmpty(directory)
+                        ? null : Path.Combine(directory, wavName);
+                    string wavRemote = wavName == null ? null : RemoteNameOf(wavName);
+                    if (wavPath != null && File.Exists(wavPath) && !SteamCloud.Exists(wavRemote))
                     {
                         long len = new FileInfo(wavPath).Length;
                         if (len <= MaxWavBytes)
@@ -838,14 +941,9 @@ namespace SpectreReplay.Features.Cloud
                     Debug.LogWarning("[SpectreReplay] 键盘音云同步异常（不影响本地文件）：" + ex.Message);
                 }
 
-                // 什么都没传才算「云端已有」；只补传了键盘音也要如实说上传过
-                bool changed = !bodyThere || wavUploaded;
-                alreadyCloud = !changed;
-                if (changed)
-                {
-                    InvalidateStats();
-                    LogQuotaHint();
-                }
+                operation.CloudChanged |= wavUploaded;
+                alreadyCloud = !operation.CloudChanged;
+                if (reportChange && operation.CloudChanged) { InvalidateStats(); LogQuotaHint(); }
                 return true;
             }
             catch (Exception ex)
@@ -899,7 +997,7 @@ namespace SpectreReplay.Features.Cloud
                     try
                     {
                         if (DownloadTo(name, localPath, out string err)) r.Restored++;
-                        else { r.Failed++; r.LastError = err; }
+                        else if (err != "exists") { r.Failed++; r.LastError = err; }
                     }
                     catch (Exception ex)
                     {
@@ -991,8 +1089,7 @@ namespace SpectreReplay.Features.Cloud
                     if (File.Exists(path)) continue;
                     try
                     {
-                        AtomicFile.WriteAllBytes(path, bytes);
-                        result.Restored++;
+                        if (AtomicFile.WriteNewAllBytes(path, bytes)) result.Restored++;
                     }
                     catch (Exception ex)
                     {

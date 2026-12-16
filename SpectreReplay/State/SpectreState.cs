@@ -257,10 +257,10 @@ public static class SpectreState
         /// </summary>
         internal static void UnloadReplay()
         {
-            // 用户在捕获期间卸载/换装不是自然播完：先取消作业，再翻播放标志，
-            // 避免捕获循环把 is_playing 变假误当成耗尽并报告不完整视频成功。
-            // 正常成片的消费发生在 CaptureInProgress 已清零之后，不受影响。
-            if (Features.VideoRender.VideoRender.CaptureInProgress)
+            // 等待起跑或捕获时卸载/换装都是外部中断：先取消，再翻播放标志，
+            // 避免接管另一份回放或把停止误当成自然耗尽并报告不完整视频成功。
+            // 合成阶段不再占用输入；正常成片的消费不触发取消。
+            if (Features.VideoRender.VideoRender.ReplayInputInUse)
                 Features.VideoRender.VideoRender.CancelRender();
             PlayActions.StopPlaying();
             PlayActions.StopRecording();
