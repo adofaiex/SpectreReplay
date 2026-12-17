@@ -109,6 +109,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Collections;
 using System.Runtime.InteropServices;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Threading;
 using Newtonsoft.Json.Linq;
@@ -239,9 +240,10 @@ static class SteamCloud {
     internal struct Entry { internal string Name; internal int Size; internal uint Timestamp; }
     internal static Dictionary<string, byte[]> Data = new Dictionary<string, byte[]>();
     internal static int Downloads;
+    internal static List<string> UploadOrder = new List<string>();
     internal static bool Exists(string name) => Data.ContainsKey(name);
-    internal static bool UploadFile(string name, string path, out string error) { error = null; Data[name] = File.ReadAllBytes(path); return true; }
-    internal static bool Upload(string name, byte[] bytes, out string error) { error = null; Data[name] = bytes.ToArray(); return true; }
+    internal static bool UploadFile(string name, string path, out string error) { error = null; UploadOrder.Add(name); Data[name] = File.ReadAllBytes(path); return true; }
+    internal static bool Upload(string name, byte[] bytes, out string error) { error = null; UploadOrder.Add(name); Data[name] = bytes.ToArray(); return true; }
     internal static bool Download(string name, out byte[] bytes, out string error) { Downloads++; return NativeDownload.Download(name, out bytes, out error); }
     internal static bool Delete(string name, out string error) { error = Data.Remove(name) ? null : "not_found"; return error == null; }
     internal static bool TryGetEntry(string name,out Entry entry,out string error) {
@@ -255,7 +257,7 @@ static class SteamCloud {
     internal static List<Entry> List(string prefix) => Data.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).Select(k => new Entry { Name = k }).ToList();
 }
 sealed class ReplayData {
-    internal string KeybdSoundFileName, KeybdSoundHash;
+    internal string FileName, KeybdSoundFileName, KeybdSoundHash;
     internal AudioData KeybdAudio;
 }
 struct AudioData { internal bool HasData; }
@@ -338,6 +340,11 @@ static class CloudReplay {
     static readonly List<string> Results = new List<string>();
     static void Expect(bool ok, string name) => Results.Add((ok ? "✓ " : "✗ ") + name);
     static bool RemoteIs(string name, byte first) => SteamCloud.Data.TryGetValue(RemoteNameOf(name), out var bytes) && bytes.Length > 0 && bytes[0] == first;
+    static bool InvokeAutoSave(string bodyPath, string wavPath, ReplayData replay) {
+        var method = typeof(CloudReplay).GetMethod("OnReplaySaved", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        object[] args = method.GetParameters().Length == 2 ? new object[] { bodyPath, wavPath } : new object[] { bodyPath, wavPath, replay };
+        return (bool)method.Invoke(null, args);
+    }
     static byte[] Config = Encoding.UTF8.GetBytes("{\"Sets\":{\"ReplayOn\":true}}");
     static void Reset() {
         File.Data.Clear(); SteamCloud.Data.Clear(); File.FailWrite = File.FailCopy = false; File.PublishRace = null; FakeDirectory.FailEnumeration=false;
@@ -346,7 +353,7 @@ static class CloudReplay {
         Settings.CloudSyncOn = Settings.CloudRestoreOnLoad = true; Settings.EffectRemoverOn = true;
         Settings.SavePath = Path.GetFullPath("replays"); ReplayManager.Metadata = null;
         ConfigManager.configPath = Path.Combine("mod", "Configs.json"); ConfigManager.LoadFails = ConfigManager.NormalizeOnCheck = false;
-        SteamCloud.Ready = true; SteamCloud.Downloads = 0; MainThread.Last = null;
+        SteamCloud.Ready = true; SteamCloud.Downloads = 0; SteamCloud.UploadOrder.Clear(); MainThread.Last = null;
         Features.EffectRemover.EffectRemover.Restores = Features.EffectRemover.EffectRemover.Buttons = Ui.OnGui.Refreshes = 0;
         Pages.Pages.Invalidations = Stats = 0;
     }
@@ -361,13 +368,26 @@ static class CloudReplay {
         Reset(); File.WriteAllText(LocalConfigPath(), "existing"); Main.LoadInitial(new Main.Entry()); RestoreOnStartup(); SteamCloud.Data[RemoteConfigName] = Config;
         Expect(!RestoreConfigIfMissing() && File.ReadAllText(LocalConfigPath()) == "existing", "F01 existing configuration is never overwritten");
         Reset(); File.WriteAllBytes("body.sprp", new byte[] { 1, 2, 3 }); File.WriteAllBytes("body.wav", new byte[] { 5 });
-        SteamCloud.Data[RemoteNameOf("body.sprp")] = new byte[] { 8 }; SteamCloud.Data[RemoteNameOf("body.wav")] = new byte[] { 9 };
-        OnReplaySaved("body.sprp", "body.wav");
-        Expect(RemoteIs("body.sprp", 8) && RemoteIs("body.wav", 9), "F02 same-name body and WAV retain first arrival");
-        SteamCloud.Data.Remove(RemoteNameOf("body.wav")); OnReplaySaved("body.sprp", "body.wav");
-        Expect(RemoteIs("body.sprp", 8) && RemoteIs("body.wav", 5), "F02 missing WAV fills independently of existing body");
-        SteamCloud.Data.Remove(RemoteNameOf("body.sprp")); OnReplaySaved("body.sprp", "body.wav");
-        Expect(RemoteIs("body.sprp", 1) && RemoteIs("body.wav", 5), "F02 missing body fills independently of existing WAV");
+        var savedReplay = new ReplayData { FileName = "body", KeybdSoundFileName = "body.wav", KeybdSoundHash = "hash" };
+        SteamCloud.Data[RemoteNameOf("body.sprp")] = new byte[] { 1, 2, 3 }; SteamCloud.Data[RemoteNameOf("body.wav")] = new byte[] { 9 };
+        bool mismatchedFirstArrival = InvokeAutoSave("body.sprp", "body.wav", savedReplay);
+        Expect(!mismatchedFirstArrival && RemoteIs("body.sprp", 1) && RemoteIs("body.wav", 9), "F02 mismatched existing WAV is preserved and not paired with the saved body");
+        SteamCloud.Data.Remove(RemoteNameOf("body.wav")); bool filledWav = InvokeAutoSave("body.sprp", "body.wav", savedReplay);
+        Expect(filledWav && RemoteIs("body.sprp", 1) && RemoteIs("body.wav", 5), "F02 matching WAV fills independently of an identical existing body");
+        SteamCloud.Data.Remove(RemoteNameOf("body.sprp")); bool filledBody = InvokeAutoSave("body.sprp", "body.wav", savedReplay);
+        Expect(filledBody && RemoteIs("body.sprp", 1) && RemoteIs("body.wav", 5), "F02 body uploads after its matching WAV is already present");
+
+        Reset(); string autoSavePath = Path.Combine(Settings.SavePath, "auto-save.sprp");
+        string autoSaveWav = Path.Combine(Settings.SavePath, "auto-save.wav");
+        File.WriteAllBytes(autoSavePath, new byte[] { 1, 2, 3 }); File.WriteAllBytes(autoSaveWav, new byte[] { 6 });
+        bool badAutoSave = InvokeAutoSave(autoSavePath, autoSaveWav, new ReplayData { FileName = "auto-save", KeybdSoundFileName = "auto-save.wav", KeybdSoundHash = "hash" });
+        Expect(!badAutoSave && SteamCloud.Data.Count == 0, "F54 automatic save rejects a mismatched local WAV before publishing either cloud file");
+
+        Reset(); autoSavePath = Path.Combine(Settings.SavePath, "auto-save.sprp"); autoSaveWav = Path.Combine(Settings.SavePath, "auto-save.wav");
+        File.WriteAllBytes(autoSavePath, new byte[] { 1, 2, 3 }); File.WriteAllBytes(autoSaveWav, new byte[] { 5 });
+        bool goodAutoSave = InvokeAutoSave(autoSavePath, autoSaveWav, new ReplayData { FileName = "auto-save", KeybdSoundFileName = "auto-save.wav", KeybdSoundHash = "hash" });
+        Expect(goodAutoSave && SteamCloud.UploadOrder.SequenceEqual(new[] { RemoteNameOf("auto-save.wav"), RemoteNameOf("auto-save.sprp") }),
+            "F55 automatic save publishes validated sidecar bytes before the replay that references them");
         foreach (string bad in new[] { "not json", "[]", "{\"Sets\":[]}", "{\"unrelated\":true}" }) {
             Reset(); File.WriteAllText(LocalConfigPath(), "original"); SteamCloud.Data[RemoteConfigName] = Encoding.UTF8.GetBytes(bad);
             bool ok = RestoreConfigManual(out _);
@@ -455,6 +475,20 @@ static class CloudReplay {
         Expect(remoteWavDone && remoteWavError=="cloud_wav_hash_mismatch" && SteamCloud.Data.Count==1 && RemoteIs("existing.wav",6),
             "F51 已有云端同名WAV哈希不符时上传报告失败");
 
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"cloud-wav-race.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="race.wav",KeybdSoundHash="hash"};
+        SteamCloud.Data[RemoteNameOf("race.wav")]=new byte[]{5};
+        AudioRecorder.DeferVerification=true; AudioRecorder.VerificationStarted.Reset(); AudioRecorder.VerificationGate.Reset();
+        bool cloudRacePrepared=BeginUploadOne(snapshotPath,out UploadOperation cloudRaceUpload,out string cloudRaceError);
+        bool cloudRaceFirst=cloudRacePrepared && !CompleteUploadOne(cloudRaceUpload,out cloudRaceError,out _) && cloudRaceError=="still_running";
+        bool cloudRaceHashStarted=AudioRecorder.VerificationStarted.Wait(1000);
+        SteamCloud.Data[RemoteNameOf("race.wav")]=new byte[]{6};
+        AudioRecorder.DeferVerification=false; AudioRecorder.VerificationGate.Set();
+        bool cloudRaceUploaded=cloudRaceFirst && cloudRaceHashStarted && CompleteUpload(cloudRaceUpload,out cloudRaceError,out _);
+        Expect(!cloudRaceUploaded && cloudRaceError=="changed" && !SteamCloud.Exists(RemoteNameOf("cloud-wav-race.sprp"))
+            && RemoteIs("race.wav",6), "F57 cloud WAV replacement during async hash validation prevents publishing its replay (uploaded="+cloudRaceUploaded+", error="+cloudRaceError+", replay="+SteamCloud.Exists(RemoteNameOf("cloud-wav-race.sprp"))+", wav="+RemoteIs("race.wav",6)+")");
+
         Reset(); snapshotPath=Path.Combine(Settings.SavePath,"missing-local.sprp");
         File.WriteAllBytes(snapshotPath,new byte[]{1,2,3});
         ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="existing.wav",KeybdSoundHash="hash"};
@@ -484,15 +518,15 @@ static class CloudReplay {
             "F47 空云回放仍可从云列表删除");
         SteamCloud.Data[RemoteNameOf("oversized.sprp")]=new byte[]{1,2,3,4};
         bool oversizedDeletePrepared=BeginDeleteOne("oversized.sprp",out DeleteOperation oversizedDelete,out string oversizedDeleteError);
-        SteamCloud.Data[RemoteNameOf("oversized.sprp")]=new byte[]{1,2,3,4,5};
-        bool oversizedChanged=oversizedDeletePrepared && !CompleteDeleteOne(oversizedDelete,out oversizedDeleteError,out _);
-        Expect(oversizedChanged && oversizedDeleteError=="changed" && SteamCloud.Exists(RemoteNameOf("oversized.sprp")),
-            "F50 超限回放元数据变化时拒绝删除");
-        SteamCloud.Data[RemoteNameOf("oversized.sprp")]=new byte[]{1,2,3,4};
-        oversizedDeletePrepared=BeginDeleteOne("oversized.sprp",out oversizedDelete,out oversizedDeleteError);
-        bool oversizedDeleted=oversizedDeletePrepared && CompleteDeleteOne(oversizedDelete,out oversizedDeleteError,out _);
-        Expect(oversizedDeleted && !SteamCloud.Exists(RemoteNameOf("oversized.sprp")),
-            "F48 超过解码上限的云回放仍可删除本体");
+        Expect(!oversizedDeletePrepared && oversizedDeleteError=="too_large_to_verify"
+            && SteamCloud.Exists(RemoteNameOf("oversized.sprp")),
+            "F50 超过安全下载上限的回放拒绝在无法核验内容时删除");
+
+        Reset(); SteamCloud.Data[RemoteNameOf("oversized-same-metadata.sprp")]=new byte[]{1,2,3,4};
+        bool sameMetadataPrepared=BeginDeleteOne("oversized-same-metadata.sprp",out DeleteOperation sameMetadataDelete,out string sameMetadataError);
+        Expect(!sameMetadataPrepared && sameMetadataError=="too_large_to_verify"
+            && SteamCloud.Exists(RemoteNameOf("oversized-same-metadata.sprp")),
+            "F56 oversized replay cannot be deleted based only on colliding size/timestamp metadata");
 
         Reset(); snapshotPath=Path.Combine(Settings.SavePath,"snapshot.sprp");
         File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"original.wav"),new byte[]{5});

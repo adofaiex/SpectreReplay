@@ -1591,20 +1591,18 @@ namespace UiPreview
                 "㊷ 录制诊断复位必须接在 ReplayRecorder.Start（每局录制起点）",
                 "Features\\Replay\\Runtime\\ReplayRecorder.cs",
                 s => s.Contains("Patch_Hit.ResetDiagnostics();", StringComparison.Ordinal));
-            // ㊷b 「第 0 块命中去重」状态必须随新一局重置。2026-11-07 实测：
-            //    上一局第一个 hit 记过 CurrentHitFloor/HitMarginCounts，data.Reset()
-            //    只清列表不清这两个；重开后第一个 hit 误判「与上一块相同」走
-            //    RemoveAt(Count-1)=RemoveAt(-1)，异常被吞后整局 HitSnapshots=0、
-            //    元数据空——保存出来一份 2521B 的「空壳回放」。Start 必须重置。
+            // ㊷b 判定计数去重基线必须随新一局重置，不能与上一局残留状态比较。
             fail += Check(projectRoot,
-                "㊷b 每局录制起点必须重置去重状态（CurrentHitFloor/HitMarginCounts）",
+                "㊷b 每局录制起点必须重置去重状态（HitMarginCounts）",
                 "Features\\Replay\\Runtime\\ReplayRecorder.cs",
                 s => s.Contains("CurrentHitFloor = null;", StringComparison.Ordinal)
                     && s.Contains("Array.Clear(HitMarginCounts, 0, HitMarginCounts.Length);", StringComparison.Ordinal));
             fail += Check(projectRoot,
-                "㊷c Hit 前缀去重分支必须在列表非空时才允许 RemoveAt",
+                "㊷c 只有同格且判定计数未变化的重复 Hit 才替换上一条快照",
                 "Features\\Replay\\Patches\\Patch_Recording.cs",
-                s => s.Contains("else if (data.HitSnapshots.Count > 0)", StringComparison.Ordinal));
+                s => s.Contains("HitSnapshotDeduplicator.ShouldDiscardPrevious(data.HitSnapshots", StringComparison.Ordinal)
+                    && s.Contains("CurrentHitFloor == controller.chosenPlanet.currfloor", StringComparison.Ordinal)
+                    && s.Contains("data.HitSnapshots.RemoveAt(data.HitSnapshots.Count - 1);", StringComparison.Ordinal));
             // ㊸ 录制/回放启动前必须运行时核对关键补丁仍在目标上。2026-10-31 实测：
             //    JALib（Jipper 全家桶公共库，自动联网更新）的 JAPatcher 按捕获
             //    快照重写目标方法的整套补丁集（JRP 的 Bpm.OnHit 两个 JAPatch 正压

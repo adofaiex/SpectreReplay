@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Envoyé dans le cloud : {0}",
     "playback.cloud.err.unavailable": "Steam Cloud est indisponible",
     "playback.cloud.err.unreadable": "ce replay est illisible (il est peut-être endommagé)",
+    "playback.cloud.err.delete_too_large": "Ce replay dépasse la taille vérifiable en toute sécurité. Il n’a pas été supprimé afin d’éviter d’effacer un fichier cloud qui aurait été remplacé.",
     "playback.cloud.err.notfound": "ce fichier ne figure plus dans le cloud",
     "playback.cloud.failed": "Échec de l'opération cloud : {0}",
     "playback.cloud.list": "Replays dans le cloud",

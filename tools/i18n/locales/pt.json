@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Enviado para a nuvem: {0}",
     "playback.cloud.err.unavailable": "A Steam Cloud não está disponível",
     "playback.cloud.err.unreadable": "não é possível ler este replay (pode estar corrompido)",
+    "playback.cloud.err.delete_too_large": "Este replay excede o tamanho que pode ser verificado com segurança, então não foi excluído para evitar apagar um arquivo substituído na nuvem.",
     "playback.cloud.err.notfound": "este arquivo não está mais na nuvem",
     "playback.cloud.failed": "Falha na operação na nuvem: {0}",
     "playback.cloud.list": "Reproduções na nuvem",

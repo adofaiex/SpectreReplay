@@ -703,6 +703,8 @@ public static class LocalizationManager
         }
         if (langlist.TryGetValue(RDString.language, out var code))
             currentLanguage = code;
+        else
+            currentLanguage = "en";
     }
 
     internal static string GetLocalizedText(string key, string lang = null)

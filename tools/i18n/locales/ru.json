@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Загружено в облако: {0}",
     "playback.cloud.err.unavailable": "Steam Cloud недоступен",
     "playback.cloud.err.unreadable": "этот повтор не читается (возможно, он повреждён)",
+    "playback.cloud.err.delete_too_large": "Этот повтор слишком велик для безопасной проверки, поэтому он не удалён, чтобы не удалить заменённый файл из облака.",
     "playback.cloud.err.notfound": "этого файла больше нет в облаке",
     "playback.cloud.failed": "Сбой операции с облаком: {0}",
     "playback.cloud.list": "Повторы в облаке",

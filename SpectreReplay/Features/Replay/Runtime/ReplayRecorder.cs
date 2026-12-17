@@ -24,10 +24,7 @@ internal static class ReplayRecorder
             LateSaveMode = false;
             IgnoreMarkFail = false;
             PrevKeyState = new byte[256];
-            // 「第 0 块命中去重」的状态必须跟着新一局重置：上一局第一个 hit
-            // 记过 CurrentHitFloor/HitMarginCounts，data.Reset() 只清列表不清
-            // 这两个，下一局第一个 hit 会误判「与上一块相同」而去 RemoveAt(-1)，
-            // 异常被吞后整局再也录不到快照——表现为保存的回放 Hits=0、元数据空。
+            // 判定计数是识别重复 Hit 的基线，每局开始时清空。
             CurrentHitFloor = null;
             Array.Clear(HitMarginCounts, 0, HitMarginCounts.Length);
             // 录制诊断是「每一局第一次」语义，不清的话上一局的门状态会压住

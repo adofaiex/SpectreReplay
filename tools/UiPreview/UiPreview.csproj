@@ -52,6 +52,7 @@
     
     <Compile Include="..\..\SpectreReplay\Features\Replay\Data\keyEvent.cs" Link="Real\keyEvent.cs" />
     <Compile Include="..\..\SpectreReplay\Features\Replay\Data\HitSnapshot.cs" Link="Real\HitSnapshot.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\Replay\Runtime\HitSnapshotDeduplicator.cs" Link="Real\HitSnapshotDeduplicator.cs" />
     <Compile Include="..\..\SpectreReplay\Features\Replay\Data\CursorSample.cs" Link="Real\CursorSample.cs" />
     <!-- 指针轨迹按时间取样：纯 System，离线闸门直接验插值/夹取/倒计时负区间 -->
     <Compile Include="..\..\SpectreReplay\Features\Replay\Runtime\CursorTrackSampler.cs" Link="Real\CursorTrackSampler.cs" />

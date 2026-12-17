@@ -144,22 +144,13 @@ internal static class Patch_Hit
                 for (int i = 0; i < count; i++)
                     HitMarginCounts[i] = marginCounts[i];
             }
-            else if (data.HitSnapshots.Count > 0)
+            else if (HitSnapshotDeduplicator.ShouldDiscardPrevious(data.HitSnapshots,
+                HitMarginCounts, marginCounts, CurrentHitFloor == controller.chosenPlanet.currfloor))
             {
-                bool changed = false;
-                for (int j = 0; j < count; j++)
-                {
-                    if (HitMarginCounts[j] != marginCounts[j])
-                    { changed = true; break; }
-                }
-                if (CurrentHitFloor != controller.chosenPlanet.currfloor) changed = true;
-                if (!changed)
-                {
 #if DEBUG
-                    Debug.Log("hit deleted");
+                Debug.Log("[SpectreReplay] 重复 Hit 未产生新判定或楼层推进，丢弃上一条命中快照");
 #endif
-                    data.HitSnapshots.RemoveAt(data.HitSnapshots.Count - 1);
-                }
+                data.HitSnapshots.RemoveAt(data.HitSnapshots.Count - 1);
             }
 
             CurrentHitFloor = controller.chosenPlanet.currfloor;

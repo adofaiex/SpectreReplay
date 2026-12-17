@@ -2516,6 +2516,11 @@
   "en": "this replay could not be read (it may be damaged)"
  },
  {
+  "key": "playback.cloud.err.delete_too_large",
+  "zh": "这份回放超过安全校验大小，未删除，以免误删已替换的云端文件。",
+  "en": "This replay is too large to verify safely, so it was not deleted."
+ },
+ {
   "key": "playback.cloud.err.notfound",
   "zh": "云端已经没有这份文件",
   "en": "that file is no longer in the cloud"

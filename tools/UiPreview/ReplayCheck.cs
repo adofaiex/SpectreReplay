@@ -22,6 +22,8 @@ namespace UiPreview
             fail += RoundTrip("⑶ 空回放", Sample(0, 0, 0));
             fail += RoundTrip("⑷ 只有命中无按键", Sample(3, 3, 0));
             fail += RejectsGarbage();
+            fail += RejectsInvalidKeyEventTimes();
+            fail += DuplicateHitSnapshotIsReplacedOnlyWithoutJudgementOrAdvance();
             fail += DecodesV1HitSnapshots();
             fail += StartTimeSurvivesReplayDataRoundTrip();
             fail += StructureHashTailRoundTrip();
@@ -344,6 +346,112 @@ namespace UiPreview
                     + ex.GetType().Name + ": " + ex.Message);
                 return 1;
             }
+        }
+
+        private static int RejectsInvalidKeyEventTimes()
+        {
+            var cases = new (string Name, Action<Replay> Corrupt)[]
+            {
+                ("NaN", replay => replay.KeyEvents[0].SongPosition = double.NaN),
+                ("infinity", replay => replay.KeyEvents[0].SongPosition = double.PositiveInfinity),
+                ("decreasing", replay => replay.KeyEvents[1].SongPosition = replay.KeyEvents[0].SongPosition - 1),
+            };
+
+            foreach (var test in cases)
+            {
+                try
+                {
+                    Replay replay = Sample(0, 2, 31);
+                    test.Corrupt(replay);
+                    ReplayDecoder.Decode(ReplayEncoder.Encode(replay));
+                    Console.WriteLine("    ✗ 按键事件时间无效时未拒绝 " + test.Name);
+                    return 1;
+                }
+                catch (InvalidDataException ex)
+                {
+                    string message = ex.Message ?? "";
+                    if (!message.Contains("Key event", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine("    ✗ 按键事件时间被其他守卫拒绝，测试无效（" + test.Name + "）：" + message);
+                        return 1;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("    ✗ 按键事件时间拒绝方式错误（" + test.Name + "）："
+                        + ex.GetType().Name + ": " + ex.Message);
+                    return 1;
+                }
+            }
+
+            try
+            {
+                Replay replay = Sample(0, 2, 32);
+                replay.KeyEvents[0].SongPosition = double.NaN;
+                var read = ReplayReadOperation.Start(ReplayEncoder.Encode(replay), "invalid-time.psprp")
+                    .GetAwaiter().GetResult();
+                if (read.Data != null || string.IsNullOrEmpty(read.Error)
+                    || !read.Error.Contains("Key event", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine("    ✗ 后台回放读取未将损坏按键时间作为解码失败返回");
+                    return 1;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("    ✗ 后台回放读取路径测试自身异常：" + ex.GetType().Name + ": " + ex.Message);
+                return 1;
+            }
+
+            Console.WriteLine("    ✓ NaN、无穷、倒序事件被拒，后台读取返回解码失败且不发布回放数据");
+            return 0;
+        }
+
+        private static int DuplicateHitSnapshotIsReplacedOnlyWithoutJudgementOrAdvance()
+        {
+            var snapshots = new List<HitSnapshot>
+            {
+                new HitSnapshot { CurrentFloorID = 9, CurrAngle = 90 },
+            };
+            int[] recordedMargins = { 3 };
+            int[] afterPreviousJudgement = { 4 };
+
+            bool firstCallWasDeduplicated = HitSnapshotDeduplicator.ShouldDiscardPrevious(
+                snapshots, recordedMargins, afterPreviousJudgement, sameFloor: false);
+            if (firstCallWasDeduplicated)
+            {
+                Console.WriteLine("    ✗ 首次到达新楼层的 Hit 被误认为重复");
+                return 1;
+            }
+            snapshots.Add(new HitSnapshot { CurrentFloorID = 10, CurrAngle = 100 });
+            recordedMargins = afterPreviousJudgement;
+
+            // This represents the second Hit call on the same cell. It is the first
+            // call that actually produces the judgement and advances the player.
+            bool repeatedCall = HitSnapshotDeduplicator.ShouldDiscardPrevious(
+                snapshots, recordedMargins, afterPreviousJudgement, sameFloor: true);
+            if (!repeatedCall)
+            {
+                Console.WriteLine("    ✗ 同格且判定计数未变的第二次 Hit 未识别为重复");
+                return 1;
+            }
+            snapshots.RemoveAt(snapshots.Count - 1);
+            snapshots.Add(new HitSnapshot { CurrentFloorID = 10, CurrAngle = 200 });
+
+            bool keptRealHit = snapshots.Count == 2 && snapshots[0].CurrentFloorID == 9
+                && snapshots[1].CurrentFloorID == 10 && snapshots[1].CurrAngle == 200;
+            bool keptJudgedSameCellHit = !HitSnapshotDeduplicator.ShouldDiscardPrevious(
+                snapshots, afterPreviousJudgement, new[] { 5 }, sameFloor: true);
+            bool keptDifferentCellHit = !HitSnapshotDeduplicator.ShouldDiscardPrevious(
+                snapshots, afterPreviousJudgement, afterPreviousJudgement, sameFloor: false);
+            if (!keptRealHit || !keptJudgedSameCellHit || !keptDifferentCellHit)
+            {
+                Console.WriteLine("    ✗ Hit 快照去重误删了实际判定或其它楼层数据");
+                return 1;
+            }
+
+            Console.WriteLine("    ✓ 同格空转 Hit 的快照由后续实际判定替换，上一格与有效判定保留");
+            return 0;
         }
 
         /// <summary>

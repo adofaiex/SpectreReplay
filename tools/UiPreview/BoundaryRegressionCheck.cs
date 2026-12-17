@@ -399,7 +399,7 @@ static class SpectreAPI
         if (BoundaryFixture.Reenter) { BoundaryFixture.Reenter = false; GameObject.TickAll(); }
     }
 }
-static class CloudReplay { public static bool OnReplaySaved(string path, string audio) => false; }
+static class CloudReplay { public static bool OnReplaySaved(string path, string audio, object replay) => false; }
 static class Ui { public static class Loc { public static string T(string key) => key; } }
 // 故障注入止于 IO 边界；快照、重试、音频嵌入、加密、通知均由上面的真实源码完成。
 static class SaveProbe

@@ -25,6 +25,7 @@ internal sealed class ReplaySaveOperation
     internal bool AudioFailed { get; private set; }
     internal bool BackupFailed { get; private set; }
     internal int WorkerThreadId { get; private set; }
+    internal ReplayData SavedReplay => data;
 
     // 接受请求至主线程发布结果的完整生命周期，不只统计已开始写盘的线程。
     internal static bool HasPendingSaves

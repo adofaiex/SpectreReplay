@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Încărcat în cloud: {0}",
     "playback.cloud.err.unavailable": "Steam Cloud nu este disponibil",
     "playback.cloud.err.unreadable": "această reluare nu poate fi citită (poate fi deteriorată)",
+    "playback.cloud.err.delete_too_large": "Această reluare depășește dimensiunea care poate fi verificată în siguranță, așa că nu a fost ștearsă, pentru a evita ștergerea unui fișier înlocuit din cloud.",
     "playback.cloud.err.notfound": "acest fișier nu mai este în cloud",
     "playback.cloud.failed": "Operațiunea în cloud a eșuat: {0}",
     "playback.cloud.list": "Reluări din cloud",

@@ -718,13 +718,17 @@ public static string[] Run(){
  var quitNormal=NewData("quit-normal");
  object saveLock=typeof(ReplaySaveOperation).GetField("SaveLock",BindingFlags.Static|BindingFlags.NonPublic).GetValue(null);
  bool deferred;
- lock(saveLock){SpectreState.SaveFile(savedData:quitNormal);Application.Quit();Application.Quit();
+  ReplaySaveOperation quitNormalOperation;
+  lock(saveLock){SpectreState.SaveFile(savedData:quitNormal);quitNormalOperation=quitNormal.SaveOperation;Application.Quit();Application.Quit();
   deferred=quitAcceptedRequest&&!Application.QuitAccepted&&Application.QuitRequests==2&&ReplaySaveOperation.HasPendingSaves;}
  Wait(()=>quitNormal.SaveOperation==null);
  deferred&=!Application.QuitAccepted&&Application.QuitRequests==2&&ReplaySaveOperation.HasPendingSaves&&Saved.Count==1;
  quitRecorder.Seal();quitRecorder.Publish();Wait(()=>Application.QuitAccepted);
  bool quitFinished=deferred&&Application.QuitAccepted&&Application.QuitRequests==3&&Application.QuitHandlerCalls==3
   &&Saved.Count==2&&CloudReplay.Uploads==cloudBefore+2&&!ReplaySaveOperation.HasPendingSaves
+   &&quitNormalOperation.SavedReplay.FileName==Path.GetFileNameWithoutExtension(quitNormalOperation.SavedPath)
+   &&quitAudioOperation.SavedReplay.FileName==Path.GetFileNameWithoutExtension(quitAudioOperation.SavedPath)
+   &&quitAudioOperation.SavedReplay.KeybdSoundFileName=="quit-audio.wav"
   &&File.Exists(Path.Combine(Root,"quit-normal.sprp"))
   &&ReplayDecoder.Decode(ReplayCrypto.Decrypt(File.ReadAllBytes(Path.Combine(Root,"quit-audio.sprp")))).KeybdAudio.HasData;
  Check(quitFinished,
@@ -781,7 +785,7 @@ static class AudioRecorder{public static bool VerifyAudioData(byte[] w,string h)
 static class WavLoader{public static AudioClip LoadFromMemory(byte[] w,string n)=>new();public static void ReplaceLoadedClip(AudioClip c){}}
 }
 namespace SpectreReplay.API{static class SpectreAPI{public static void RaiseReplaySaved(string p){Fixture.Saved.Add(p);Fixture.EventThreads.Add(Thread.CurrentThread.ManagedThreadId);if(Fixture.Reenter){Fixture.Reenter=false;GameObject.TickAll();}}}}
-namespace SpectreReplay.Features.Cloud{static class CloudReplay{public static int Uploads;public static bool OnReplaySaved(string p,string w){Uploads++;return false;}}}
+namespace SpectreReplay.Features.Cloud{static class CloudReplay{public static int Uploads;public static bool OnReplaySaved(string p,string w,object replay){Uploads++;return false;}}}
 namespace SpectreReplay.Ui{static class Loc{public static string T(string s)=>s;}}
 namespace SpectreReplay.Features.Replay{static class ReplayManager{const int MaxEmbedPayloadBytes=4*1024*1024;
 static void TryLoadKeybdSoundFromBlob(ReplayData d,string p){}public static void LoadSound(string p,ReplayData d)=>TryLoadKeybdSound(p,d);

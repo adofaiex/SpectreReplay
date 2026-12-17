@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "クラウドにアップロードしました：{0}",
     "playback.cloud.err.unavailable": "Steam クラウドが利用できません",
     "playback.cloud.err.unreadable": "このリプレイを読み込めません（破損している可能性があります）",
+    "playback.cloud.err.delete_too_large": "このリプレイは安全に確認できるサイズを超えているため、置き換えられたクラウドファイルを誤って削除しないよう削除しませんでした。",
     "playback.cloud.err.notfound": "このファイルはすでにクラウドにありません",
     "playback.cloud.failed": "クラウド操作に失敗しました：{0}",
     "playback.cloud.list": "クラウドのリプレイ",

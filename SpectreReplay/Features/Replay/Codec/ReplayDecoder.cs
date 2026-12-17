@@ -185,13 +185,24 @@ internal static class ReplayDecoder
                 $"KeyEvent version {ver} too new (known: {ReplayConstants.KeyEventVersion})");
         var count = ReadCount(r, MinKeyEventBytes);
         var events = NewRecordList<KeyEvent>(count);
+        double previousPosition = double.NegativeInfinity;
         for (int i = 0; i < count; i++)
+        {
+            double songPosition = r.ReadDouble();
+            if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)
+                || songPosition < previousPosition)
+            {
+                throw new InvalidDataException(
+                    $"Key event {i} has an invalid or decreasing song position: {songPosition}");
+            }
+            previousPosition = songPosition;
             events.Add(new KeyEvent
             {
-                SongPosition = r.ReadDouble(),
+                SongPosition = songPosition,
                 KeyCode = r.ReadUInt16(),
                 IsPressed = r.ReadBoolean()
             });
+        }
         return events;
     }
 

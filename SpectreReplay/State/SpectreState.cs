@@ -634,7 +634,7 @@ public static class SpectreState
             SpectreAPI.RaiseReplaySaved(operation.SavedPath);
             try
             {
-                if (CloudReplay.OnReplaySaved(operation.SavedPath, operation.WavPath))
+                if (CloudReplay.OnReplaySaved(operation.SavedPath, operation.WavPath, operation.SavedReplay))
                     message += Ui.Loc.T("playback.cloud.saved") + "\n";
             }
             catch (Exception ex) { Debug.LogWarning("[SpectreReplay] 云同步入口异常（不影响本地保存）：" + ex.Message); }

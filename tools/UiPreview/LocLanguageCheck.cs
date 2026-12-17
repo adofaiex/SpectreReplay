@@ -17,8 +17,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace UiPreview
 {
@@ -175,7 +179,66 @@ namespace UiPreview
                 }
             }
 
+            fail += CheckUnsupportedLanguageFallback(projectRoot);
             return fail;
+        }
+
+        private static int CheckUnsupportedLanguageFallback(string projectRoot)
+        {
+            string sourcePath = Path.Combine(projectRoot, "State", "LocalizationManager.cs");
+            var root = CSharpSyntaxTree.ParseText(File.ReadAllText(sourcePath)).GetRoot();
+            var method = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+                .Where(type => type.Identifier.ValueText == "LocalizationManager")
+                .SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>())
+                .SingleOrDefault(candidate => candidate.Identifier.ValueText == "GetLanguages");
+            if (method == null)
+            {
+                Console.WriteLine("    ✗ 找不到 LocalizationManager.GetLanguages（语言回退检查无效）");
+                return 1;
+            }
+
+            string source = """
+using System.Collections.Generic;
+using UnityEngine;
+namespace SpectreReplay.Ui { public static class Loc { public static string OverrideLanguage; } }
+public static class Probe {
+    static string currentLanguage = "en";
+    static Dictionary<UnityEngine.SystemLanguage, string> langlist = new() {
+        { SystemLanguage.English, "en" },
+        { SystemLanguage.Japanese, "ja" }
+    };
+    static Dictionary<string, bool> languageData = new() { { "en", true }, { "ja", true } };
+""" + method.ToString() + """
+    public static string Run() {
+        RDString.language = SystemLanguage.Japanese;
+        GetLanguages();
+        if (currentLanguage != "ja") return "supported_language_failed";
+        RDString.language = (SystemLanguage)999;
+        GetLanguages();
+        return currentLanguage;
+    }
+}
+""";
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path));
+            var compilation = CSharpCompilation.Create("LocFallback_" + Guid.NewGuid().ToString("N"),
+                new[] { CSharpSyntaxTree.ParseText(source) }, references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var image = new MemoryStream();
+            var result = compilation.Emit(image);
+            if (!result.Success)
+            {
+                Console.WriteLine("    ✗ LocalizationManager.GetLanguages fixture failed to compile: "
+                    + string.Join("; ", result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+                return 1;
+            }
+
+            string selected = (string)Assembly.Load(image.ToArray()).GetType("Probe")
+                .GetMethod("Run").Invoke(null, null);
+            bool passed = selected == "en";
+            Console.WriteLine("    " + (passed ? "✓" : "✗")
+                + " unsupported game language resets runtime notifications to English after a supported language");
+            return passed ? 0 : 1;
         }
 
         /// <summary>

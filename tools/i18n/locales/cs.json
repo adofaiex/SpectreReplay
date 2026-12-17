@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Nahráno do cloudu: {0}",
     "playback.cloud.err.unavailable": "Steam Cloud není dostupný",
     "playback.cloud.err.unreadable": "tento záznam nelze přečíst (může být poškozený)",
+    "playback.cloud.err.delete_too_large": "Tento záznam překračuje velikost, kterou lze bezpečně ověřit, proto nebyl smazán, aby nedošlo ke smazání nahrazeného souboru v cloudu.",
     "playback.cloud.err.notfound": "tento soubor už v cloudu není",
     "playback.cloud.failed": "Operace v cloudu selhala: {0}",
     "playback.cloud.list": "Záznamy v cloudu",

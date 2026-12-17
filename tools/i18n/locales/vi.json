@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Đã tải lên đám mây: {0}",
     "playback.cloud.err.unavailable": "Steam Cloud không khả dụng",
     "playback.cloud.err.unreadable": "không đọc được bản phát lại này (có thể đã hỏng)",
+    "playback.cloud.err.delete_too_large": "Bản phát lại này vượt quá kích thước có thể xác minh an toàn nên chưa bị xóa, nhằm tránh xóa nhầm tệp đã được thay thế trên đám mây.",
     "playback.cloud.err.notfound": "tệp này không còn trên đám mây",
     "playback.cloud.failed": "Thao tác trên đám mây thất bại: {0}",
     "playback.cloud.list": "Bản phát lại trên đám mây",

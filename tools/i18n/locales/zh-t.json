@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "已上傳到雲端：{0}",
     "playback.cloud.err.unavailable": "Steam 雲端不可用",
     "playback.cloud.err.unreadable": "這份回放讀不出來（可能已損壞）",
+    "playback.cloud.err.delete_too_large": "這份回放超過安全驗證大小，未予刪除，以免誤刪已被替換的雲端檔案。",
     "playback.cloud.err.notfound": "雲端已經沒有這份檔案",
     "playback.cloud.failed": "雲端操作失敗：{0}",
     "playback.cloud.list": "雲端回放",

@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Subido a la nube: {0}",
     "playback.cloud.err.unavailable": "Steam Cloud no está disponible",
     "playback.cloud.err.unreadable": "no se puede leer esta repetición (puede estar dañada)",
+    "playback.cloud.err.delete_too_large": "Esta repetición supera el tamaño que se puede verificar con seguridad, así que no se eliminó para evitar borrar un archivo de la nube que haya sido reemplazado.",
     "playback.cloud.err.notfound": "este archivo ya no está en la nube",
     "playback.cloud.failed": "La operación en la nube falló: {0}",
     "playback.cloud.list": "Repeticiones en la nube",

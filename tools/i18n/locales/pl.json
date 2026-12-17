@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "Wysłano do chmury: {0}",
     "playback.cloud.err.unavailable": "Steam Cloud jest niedostępny",
     "playback.cloud.err.unreadable": "nie można odczytać tej powtórki (może być uszkodzona)",
+    "playback.cloud.err.delete_too_large": "Ten plik powtórki przekracza rozmiar, który można bezpiecznie zweryfikować, więc nie został usunięty, aby nie skasować podmienionego pliku w chmurze.",
     "playback.cloud.err.notfound": "tego pliku nie ma już w chmurze",
     "playback.cloud.failed": "Operacja w chmurze nie powiodła się: {0}",
     "playback.cloud.list": "Powtórki w chmurze",

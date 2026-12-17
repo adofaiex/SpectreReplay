@@ -602,6 +602,7 @@
     "playback.cloud.uploaded.one": "클라우드로 업로드했습니다: {0}",
     "playback.cloud.err.unavailable": "Steam 클라우드를 사용할 수 없습니다",
     "playback.cloud.err.unreadable": "이 리플레이를 읽을 수 없습니다(손상되었을 수 있음)",
+    "playback.cloud.err.delete_too_large": "이 리플레이는 안전하게 확인할 수 있는 크기를 초과하여, 교체된 클라우드 파일을 잘못 삭제하지 않도록 삭제하지 않았습니다.",
     "playback.cloud.err.notfound": "이 파일은 더 이상 클라우드에 없습니다",
     "playback.cloud.failed": "클라우드 작업 실패: {0}",
     "playback.cloud.list": "클라우드 리플레이",
