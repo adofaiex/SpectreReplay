@@ -23,7 +23,7 @@ namespace UiPreview
             fail += RoundTrip("⑷ 只有命中无按键", Sample(3, 3, 0));
             fail += RejectsGarbage();
             fail += RejectsInvalidKeyEventTimes();
-            fail += RejectsNonFiniteHitSnapshotAngles();
+            fail += RejectsNonFiniteHitSnapshotValues();
             fail += DuplicateHitSnapshotIsReplacedOnlyWithoutJudgementOrAdvance();
             fail += DecodesV1HitSnapshots();
             fail += StartTimeSurvivesReplayDataRoundTrip();
@@ -455,39 +455,48 @@ namespace UiPreview
             return 0;
         }
 
-        private static int RejectsNonFiniteHitSnapshotAngles()
+        private static int RejectsNonFiniteHitSnapshotValues()
         {
-            var invalidAngles = new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity };
-            foreach (double angle in invalidAngles)
+            var invalidValues = new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity };
+            var fields = new (string Name, Action<HitSnapshot, double> SetValue)[]
+            {
+                (nameof(HitSnapshot.CurrAngle), (snapshot, value) => snapshot.CurrAngle = value),
+                (nameof(HitSnapshot.CachedAngle), (snapshot, value) => snapshot.CachedAngle = value),
+                (nameof(HitSnapshot.TargetExitAngle), (snapshot, value) => snapshot.TargetExitAngle = value),
+                (nameof(HitSnapshot.OverloadCounter), (snapshot, value) => snapshot.OverloadCounter = (float)value),
+            };
+
+            foreach (var field in fields)
+            foreach (double value in invalidValues)
             {
                 Replay replay = Sample(1, 0, 33);
-                replay.HitSnapshots[0].CurrAngle = angle;
+                field.SetValue(replay.HitSnapshots[0], value);
                 byte[] bytes = ReplayEncoder.Encode(replay);
                 try
                 {
                     ReplayDecoder.Decode(bytes);
-                    Console.WriteLine("    ✗ 非有限命中角度未被拒绝");
+                    Console.WriteLine("    ✗ 非有限命中字段未被拒绝：" + field.Name);
                     return 1;
                 }
                 catch (InvalidDataException ex)
                 {
-                    if (!(ex.Message ?? "").Contains("HitSnapshot", StringComparison.OrdinalIgnoreCase))
+                    if (!(ex.Message ?? "").Contains(field.Name, StringComparison.Ordinal))
                     {
-                        Console.WriteLine("    ✗ 非有限命中角度被其他解码错误拒绝：" + ex.Message);
+                        Console.WriteLine("    ✗ 非有限命中字段被其他解码错误拒绝：" + ex.Message);
                         return 1;
                     }
                 }
 
-                var read = ReplayReadOperation.Start(bytes, "non-finite-angle.psprp").GetAwaiter().GetResult();
+                var read = ReplayReadOperation.Start(bytes, "non-finite-hit-value.psprp").GetAwaiter().GetResult();
                 if (read.Data != null || string.IsNullOrEmpty(read.Error)
-                    || !read.Error.Contains("HitSnapshot", StringComparison.OrdinalIgnoreCase))
+                    || !read.Error.Contains(field.Name, StringComparison.Ordinal))
                 {
-                    Console.WriteLine("    ✗ 后台读取把非有限命中角度作为有效回放发布");
+                    Console.WriteLine("    ✗ 后台读取把非有限命中字段作为有效回放发布：" + field.Name);
                     return 1;
                 }
             }
 
-            Console.WriteLine("    ✓ NaN 与正负无穷命中角度被同步及后台解码路径拒绝");
+            Console.WriteLine("    ✓ 四个回放命中数值字段的 NaN 与正负无穷均被同步及后台解码路径拒绝");
             return 0;
         }
 

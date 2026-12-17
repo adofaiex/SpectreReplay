@@ -228,22 +228,38 @@ internal static class ReplayDecoder
         {
             int currentFloorId = r.ReadInt32();
             double currAngle = r.ReadDouble();
+            float overloadCounter = r.ReadSingle();
+            bool noFailHit = r.ReadBoolean();
+            bool isAuto = r.ReadBoolean();
+            bool nextFloorAuto = r.ReadBoolean();
+            double cachedAngle = r.ReadDouble();
+            double targetExitAngle = r.ReadDouble();
+            bool midspinInfiniteMargin = r.ReadBoolean();
+            bool rdcAuto = r.ReadBoolean();
+            int freeRoamSection = r.ReadInt32();
+
             if (double.IsNaN(currAngle) || double.IsInfinity(currAngle))
                 throw new InvalidDataException($"HitSnapshot[{i}] has a non-finite CurrAngle");
+            if (float.IsNaN(overloadCounter) || float.IsInfinity(overloadCounter))
+                throw new InvalidDataException($"HitSnapshot[{i}] has a non-finite OverloadCounter");
+            if (double.IsNaN(cachedAngle) || double.IsInfinity(cachedAngle))
+                throw new InvalidDataException($"HitSnapshot[{i}] has a non-finite CachedAngle");
+            if (double.IsNaN(targetExitAngle) || double.IsInfinity(targetExitAngle))
+                throw new InvalidDataException($"HitSnapshot[{i}] has a non-finite TargetExitAngle");
 
             contexts.Add(new HitSnapshot
             {
                 CurrentFloorID = currentFloorId,
                 CurrAngle = currAngle,
-                OverloadCounter = r.ReadSingle(),
-                NoFailHit = r.ReadBoolean(),
-                IsAuto = r.ReadBoolean(),
-                NextFloorAuto = r.ReadBoolean(),
-                CachedAngle = r.ReadDouble(),
-                TargetExitAngle = r.ReadDouble(),
-                MidspinInfiniteMargin = r.ReadBoolean(),
-                RDC_auto = r.ReadBoolean(),
-                curFreeRoamSection = r.ReadInt32()
+                OverloadCounter = overloadCounter,
+                NoFailHit = noFailHit,
+                IsAuto = isAuto,
+                NextFloorAuto = nextFloorAuto,
+                CachedAngle = cachedAngle,
+                TargetExitAngle = targetExitAngle,
+                MidspinInfiniteMargin = midspinInfiniteMargin,
+                RDC_auto = rdcAuto,
+                curFreeRoamSection = freeRoamSection
             });
             if (ver >= 2)
             {
