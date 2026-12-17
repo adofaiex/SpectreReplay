@@ -226,10 +226,15 @@ internal static class ReplayDecoder
         var contexts = NewRecordList<HitSnapshot>(count);
         for (int i = 0; i < count; i++)
         {
+            int currentFloorId = r.ReadInt32();
+            double currAngle = r.ReadDouble();
+            if (double.IsNaN(currAngle) || double.IsInfinity(currAngle))
+                throw new InvalidDataException($"HitSnapshot[{i}] has a non-finite CurrAngle");
+
             contexts.Add(new HitSnapshot
             {
-                CurrentFloorID = r.ReadInt32(),
-                CurrAngle = r.ReadDouble(),
+                CurrentFloorID = currentFloorId,
+                CurrAngle = currAngle,
                 OverloadCounter = r.ReadSingle(),
                 NoFailHit = r.ReadBoolean(),
                 IsAuto = r.ReadBoolean(),

@@ -44,6 +44,7 @@ namespace SpectreReplay.Pages
                 case "load_failed":
                 case "local_missing":
                 case "changed":
+                case "body_conflict":
                     return Loc.T("playback.cloud.err.unreadable");
                 case "too_large_to_verify":
                     return Loc.T("playback.cloud.err.delete_too_large");

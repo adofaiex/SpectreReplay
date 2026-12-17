@@ -261,6 +261,21 @@ internal static class ReviewRegressionCheck
             && Before(verify, "$previewBuildExit = $LASTEXITCODE", "if ($previewBuildExit -ne 0)")
             && Before(verify, "$previewRunExit = $LASTEXITCODE", "if ($previewRunExit -ne 0)"),
             "R43 主项目构建、预览器构建与运行均按原生退出码判红");
+        Check(Before(verify, "$deployExitCode = $LASTEXITCODE", "if ($deployExitCode -ne 0)")
+            && verify.Contains("$liveAdapter = Join-Path $mod 'SpectreReplay.Loader.UMM.dll'", StringComparison.Ordinal)
+            && verify.Contains("$liveManifest = Join-Path $mod 'info.json'", StringComparison.Ordinal)
+            && verify.Contains("$artifact.Live -Algorithm SHA256", StringComparison.Ordinal),
+            "R59 部署闸门核验子进程退出码、UMM adapter 与 manifest");
+        string cloudPanel = Read("Pages/CloudPanel.cs");
+        Check(Body(cloudPanel, "CloudErrorText").Contains("case \"body_conflict\":", StringComparison.Ordinal),
+            "R61 同名云回放冲突提示翻译为用户可读文案");
+
+        string renderJob = Read("Features/VideoRender/Pipeline/VideoRenderJob.cs");
+        string rescue = Body(renderJob, "RescueMuxFailure");
+        Check(rescue.Contains("File.Copy(rawVideoPath, videoCopy, overwrite: false);", StringComparison.Ordinal)
+            && rescue.Contains("File.Copy(wavPath, audioCopy, overwrite: false);", StringComparison.Ordinal)
+            && !rescue.Contains("overwrite: true", StringComparison.Ordinal),
+            "R60 mux 抢救副本不会覆盖已存在的同名视频或音频");
 
         string unloadReplay = Body(state, "UnloadReplay");
         Check(Before(unloadReplay, "if (Features.VideoRender.VideoRender.ReplayInputInUse)",

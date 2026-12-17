@@ -262,14 +262,44 @@ Step '部署一致性' {
         # 游戏开着是常态，不是异常。
         $d = ''
         try {
-            $d = & powershell -NoProfile -ExecutionPolicy Bypass `
-                -File (Join-Path $root 'tools\deploy.ps1') -Config Release 2>&1 |
+            $deployOutput = @(& powershell -NoProfile -ExecutionPolicy Bypass `
+                -File (Join-Path $root 'tools\deploy.ps1') -Config Release 2>&1)
+            $deployExitCode = $LASTEXITCODE
+            $d = $deployOutput |
                 Where-Object { $_.ToString().Trim() } | Select-Object -Last 1
             Write-Host ('  ' + $d)
+            if ($deployExitCode -ne 0) {
+                throw "deploy.ps1 exited with code $deployExitCode"
+            }
         } catch {
             Write-Host ('  ✗ 部署失败：' + $_.Exception.Message) -ForegroundColor Red
             Write-Host '    （游戏在跑时 dll 被锁，先关掉再部署）' -ForegroundColor DarkGray
             $script:fail++
+        }
+    }
+    $builtAdapter = Join-Path $root 'SpectreReplay.Loader.UMM\bin\Release\SpectreReplay.Loader.UMM.dll'
+    $liveAdapter = Join-Path $mod 'SpectreReplay.Loader.UMM.dll'
+    $builtManifest = Join-Path $root 'SpectreReplay\info.json'
+    $liveManifest = Join-Path $mod 'info.json'
+    foreach ($artifact in @(
+        @{ Name = 'UMM adapter'; Built = $builtAdapter; Live = $liveAdapter },
+        @{ Name = 'UMM manifest'; Built = $builtManifest; Live = $liveManifest }
+    )) {
+        if (-not (Test-Path -LiteralPath $artifact.Built -PathType Leaf)) {
+            Write-Host "  ✗ $($artifact.Name) 构建产物不存在" -ForegroundColor Red
+            $script:fail++
+        } elseif (-not (Test-Path -LiteralPath $artifact.Live -PathType Leaf)) {
+            Write-Host "  ✗ 已部署的 $($artifact.Name) 不存在" -ForegroundColor Red
+            $script:fail++
+        } else {
+            $builtHash = (Get-FileHash -LiteralPath $artifact.Built -Algorithm SHA256).Hash
+            $liveHash = (Get-FileHash -LiteralPath $artifact.Live -Algorithm SHA256).Hash
+            if ($builtHash -eq $liveHash) {
+                Write-Host "  ✓ 已部署的 $($artifact.Name) 与构建产物一致"
+            } else {
+                Write-Host "  ✗ 已部署的 $($artifact.Name) 与构建产物不一致" -ForegroundColor Red
+                $script:fail++
+            }
         }
     }
     if (-not (Test-Path $built)) {

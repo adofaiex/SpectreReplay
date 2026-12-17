@@ -25,7 +25,7 @@ internal static class ShippingCloudCheck
                 "ApplyRestoredConfig", "RestoreOnStartup", "ScheduleStartupRestore", "BeginConfigRestoreWindow",
                 "RestoreWhenReady", "DoRestoreOnce", "DoRestoreOnceAsync", "BytesEqual", "DownloadTo", "ConfigUploadAllowedNow",
                 "CaptureStartupConfigState", "CompleteStartupConfigInitialization", "CancelStartupRestore",
-                "StartupRestoreAllowed", "BeginUploadOne", "CompleteUploadOne", "UploadAllLocalRoutine",
+                "StartupRestoreAllowed", "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine",
                 "BeginDownloadOne", "CompleteDownloadOne", "SidecarWavFileName", "IsPureFileName",
                 "BeginDeleteOne", "CompleteDeleteOne" };
             string methods = string.Join("\n", cloud.Members.OfType<MethodDeclarationSyntax>()
@@ -411,9 +411,10 @@ static class CloudReplay {
             File.WriteAllBytes(replay,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"original.wav"),new byte[]{5});
             File.WriteAllBytes(Path.Combine(Settings.SavePath,"renamed.wav"),new byte[]{6});
             ReplayManager.Metadata = new ReplayData{KeybdSoundFileName="original.wav",KeybdSoundHash="hash"};
-            SteamCloud.Data[RemoteNameOf("renamed.sprp")]=new byte[]{8};
+            SteamCloud.Data[RemoteNameOf("renamed.sprp")]=new byte[]{1,2,3};
             if (batch) RunBatchUpload(); else RunSingleUpload(replay);
-            Expect(RemoteIs("renamed.sprp",8) && RemoteIs("original.wav",5) && !SteamCloud.Exists(RemoteNameOf("renamed.wav")),
+            Expect(SteamCloud.Data[RemoteNameOf("renamed.sprp")].SequenceEqual(new byte[]{1,2,3})
+                && RemoteIs("original.wav",5) && !SteamCloud.Exists(RemoteNameOf("renamed.wav")),
                 "F33 " + (batch ? "批量" : "单份") + "上传以元数据键音名补传，不覆盖主体、不误传同名无关WAV");
             foreach (ReplayData metadata in new[]{new ReplayData(),
                 new ReplayData{KeybdSoundFileName="../outside.wav",KeybdSoundHash="hash"},
@@ -489,6 +490,28 @@ static class CloudReplay {
         Expect(!cloudRaceUploaded && cloudRaceError=="changed" && !SteamCloud.Exists(RemoteNameOf("cloud-wav-race.sprp"))
             && RemoteIs("race.wav",6), "F57 cloud WAV replacement during async hash validation prevents publishing its replay (uploaded="+cloudRaceUploaded+", error="+cloudRaceError+", replay="+SteamCloud.Exists(RemoteNameOf("cloud-wav-race.sprp"))+", wav="+RemoteIs("race.wav",6)+")");
 
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"cloud-body-race.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"body-race.wav"),new byte[]{5});
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="body-race.wav",KeybdSoundHash="hash"};
+        SteamCloud.Data[RemoteNameOf("cloud-body-race.sprp")]=new byte[]{1,2,3};
+        AudioRecorder.DeferVerification=true; AudioRecorder.VerificationStarted.Reset(); AudioRecorder.VerificationGate.Reset();
+        bool bodyRacePrepared=BeginUploadOne(snapshotPath,out UploadOperation bodyRaceUpload,out string bodyRaceError);
+        bool bodyRaceFirst=bodyRacePrepared && !CompleteUploadOne(bodyRaceUpload,out bodyRaceError,out _) && bodyRaceError=="still_running";
+        bool bodyRaceHashStarted=AudioRecorder.VerificationStarted.Wait(1000);
+        int bodyDownloadsAfterFirst=SteamCloud.Downloads;
+        bool bodyRaceStayedPending=bodyRaceFirst && bodyRaceHashStarted;
+        for(int attempt=0;attempt<3;attempt++)
+            bodyRaceStayedPending &= !CompleteUploadOne(bodyRaceUpload,out bodyRaceError,out _)
+                && bodyRaceError=="still_running" && SteamCloud.Downloads==bodyDownloadsAfterFirst;
+        SteamCloud.Data[RemoteNameOf("cloud-body-race.sprp")]=new byte[]{8};
+        AudioRecorder.DeferVerification=false; AudioRecorder.VerificationGate.Set();
+        bool bodyRaceUploaded=bodyRaceStayedPending && CompleteUpload(bodyRaceUpload,out bodyRaceError,out _);
+        Expect(!bodyRaceUploaded && bodyRaceError=="changed" && bodyDownloadsAfterFirst==1
+            && SteamCloud.Downloads==2 && RemoteIs("cloud-body-race.sprp",8)
+            && !SteamCloud.Exists(RemoteNameOf("body-race.wav")),
+            "F59 异步哈希等待只缓存一次云回放读，发布前复核替换并拒绝上传WAV (uploaded="+bodyRaceUploaded
+                +", error="+bodyRaceError+", downloads="+SteamCloud.Downloads+", pending="+bodyRaceStayedPending+")");
+
         Reset(); snapshotPath=Path.Combine(Settings.SavePath,"missing-local.sprp");
         File.WriteAllBytes(snapshotPath,new byte[]{1,2,3});
         ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="existing.wav",KeybdSoundHash="hash"};
@@ -499,12 +522,22 @@ static class CloudReplay {
 
         Reset(); snapshotPath=Path.Combine(Settings.SavePath,"batch.sprp");
         File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"batch.wav"),new byte[]{5});
-        SteamCloud.Data[RemoteNameOf("batch.sprp")]=new byte[]{8};
+        SteamCloud.Data[RemoteNameOf("batch.sprp")]=new byte[]{1,2,3};
         ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="batch.wav",KeybdSoundHash="hash"};
         UploadResult batchResult=RunBatchUpload();
         Expect(batchResult.Uploaded==1 && batchResult.Skipped==0 && batchResult.Failed==0
             && SteamCloud.Exists(RemoteNameOf("batch.wav")),
             "F45 只补传WAV的批量云变更计入已上传");
+
+        Reset(); snapshotPath=Path.Combine(Settings.SavePath,"collision.sprp");
+        File.WriteAllBytes(snapshotPath,new byte[]{1,2,3}); File.WriteAllBytes(Path.Combine(Settings.SavePath,"collision.wav"),new byte[]{5});
+        SteamCloud.Data[RemoteNameOf("collision.sprp")]=new byte[]{8};
+        ReplayManager.Metadata=new ReplayData{KeybdSoundFileName="collision.wav",KeybdSoundHash="hash"};
+        UploadResult collisionResult=RunBatchUpload();
+        Expect(collisionResult.Failed==1 && collisionResult.LastError=="body_conflict"
+            && SteamCloud.Data[RemoteNameOf("collision.sprp")].SequenceEqual(new byte[]{8})
+            && !SteamCloud.Exists(RemoteNameOf("collision.wav")),
+            "F58 同名云回放内容冲突时拒绝把本地WAV配给云端旧回放");
 
         Reset(); FakeDirectory.FailEnumeration=true;
         UploadResult enumerationResult=RunBatchUpload();

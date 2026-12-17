@@ -1321,8 +1321,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
             string stem = Path.GetFileNameWithoutExtension(target);
             string videoCopy = Path.Combine(dir, stem + "_videoonly" + Path.GetExtension(rawVideoPath));
             string audioCopy = Path.Combine(dir, stem + "_audioonly" + Path.GetExtension(wavPath));
-            File.Copy(rawVideoPath, videoCopy, overwrite: true);
-            File.Copy(wavPath, audioCopy, overwrite: true);
+            File.Copy(rawVideoPath, videoCopy, overwrite: false);
+            File.Copy(wavPath, audioCopy, overwrite: false);
             string arguments = RenderMuxPolicy.Arguments(videoCopy, audioCopy, target, muxAudioOffsetSec,
                 options.Master, options.GainDb, false);
             Debug.Log("[SpectreReplay] mux 失败但已抢救原始流: " + videoCopy + "\n  " + audioCopy

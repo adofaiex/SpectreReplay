@@ -23,6 +23,7 @@ namespace UiPreview
             fail += RoundTrip("⑷ 只有命中无按键", Sample(3, 3, 0));
             fail += RejectsGarbage();
             fail += RejectsInvalidKeyEventTimes();
+            fail += RejectsNonFiniteHitSnapshotAngles();
             fail += DuplicateHitSnapshotIsReplacedOnlyWithoutJudgementOrAdvance();
             fail += DecodesV1HitSnapshots();
             fail += StartTimeSurvivesReplayDataRoundTrip();
@@ -451,6 +452,42 @@ namespace UiPreview
             }
 
             Console.WriteLine("    ✓ 同格空转 Hit 的快照由后续实际判定替换，上一格与有效判定保留");
+            return 0;
+        }
+
+        private static int RejectsNonFiniteHitSnapshotAngles()
+        {
+            var invalidAngles = new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity };
+            foreach (double angle in invalidAngles)
+            {
+                Replay replay = Sample(1, 0, 33);
+                replay.HitSnapshots[0].CurrAngle = angle;
+                byte[] bytes = ReplayEncoder.Encode(replay);
+                try
+                {
+                    ReplayDecoder.Decode(bytes);
+                    Console.WriteLine("    ✗ 非有限命中角度未被拒绝");
+                    return 1;
+                }
+                catch (InvalidDataException ex)
+                {
+                    if (!(ex.Message ?? "").Contains("HitSnapshot", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine("    ✗ 非有限命中角度被其他解码错误拒绝：" + ex.Message);
+                        return 1;
+                    }
+                }
+
+                var read = ReplayReadOperation.Start(bytes, "non-finite-angle.psprp").GetAwaiter().GetResult();
+                if (read.Data != null || string.IsNullOrEmpty(read.Error)
+                    || !read.Error.Contains("HitSnapshot", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine("    ✗ 后台读取把非有限命中角度作为有效回放发布");
+                    return 1;
+                }
+            }
+
+            Console.WriteLine("    ✓ NaN 与正负无穷命中角度被同步及后台解码路径拒绝");
             return 0;
         }
 
