@@ -57,11 +57,18 @@ namespace UiPreview
             // 都试，否则这条补丁会被误判成「目标类型不存在」——那是检查器自己的
             // 盲区，不是补丁挂不上。
             Assembly skyHook = null;
+            Assembly unityCore = null;
             string skyDll = Path.Combine(Path.GetDirectoryName(dll), "SkyHook.Unity.dll");
             if (File.Exists(skyDll))
             {
                 try { skyHook = Assembly.LoadFrom(skyDll); }
                 catch (Exception ex) { Console.WriteLine("    · SkyHook.Unity.dll 加载失败（按缺失处理）：" + ex.Message); }
+            }
+            string unityCoreDll = Path.Combine(Path.GetDirectoryName(dll), "UnityEngine.CoreModule.dll");
+            if (File.Exists(unityCoreDll))
+            {
+                try { unityCore = Assembly.LoadFrom(unityCoreDll); }
+                catch (Exception ex) { Console.WriteLine("    · UnityEngine.CoreModule.dll 加载失败（按缺失处理）:" + ex.Message); }
             }
 
             // 扫主项目源码收集 [SpectrePatch(...)] 声明
@@ -100,7 +107,8 @@ namespace UiPreview
                 if (s.MinVersion > 0 && GameRelease < s.MinVersion) { skipped++; continue; }
                 if (s.MaxVersion > 0 && GameRelease > s.MaxVersion) { skipped++; continue; }
 
-                Type t = game.GetType(s.ClassName) ?? skyHook?.GetType(s.ClassName);
+                Type t = game.GetType(s.ClassName) ?? skyHook?.GetType(s.ClassName)
+                    ?? unityCore?.GetType(s.ClassName) ?? ResolveGenericType(unityCore, skyHook, s.ClassName);
                 if (t == null)
                 {
                     // **补一次按简单名查找。** 源码里写的是 typeof(LevelData)，
@@ -178,6 +186,20 @@ namespace UiPreview
             return found;
         }
 
+        private static Type ResolveGenericType(Assembly definitionAssembly, Assembly argumentAssembly, string name)
+        {
+            int open = name?.IndexOf('<') ?? -1;
+            if (open < 0 || !name.EndsWith(">", StringComparison.Ordinal)) return null;
+            string definitionName = name.Substring(0, open) + ((char)96) + "1";
+            string argumentName = name.Substring(open + 1, name.Length - open - 2);
+            Type definition = definitionAssembly?.GetType(definitionName);
+            Type argument = argumentAssembly?.GetType(argumentName) ?? definitionAssembly?.GetType(argumentName)
+                ?? FindTypeBySimpleName(argumentAssembly, argumentName);
+            if (definition == null || argument == null || !definition.IsGenericTypeDefinition) return null;
+            try { return definition.MakeGenericType(argument); }
+            catch { return null; }
+        }
+
         /// <summary>按括号深度扫一行，更新 depth / started / closed。</summary>
         private static void ScanDepth(string s, ref int depth, ref bool started, ref bool closed)
         {
@@ -242,7 +264,7 @@ namespace UiPreview
 
                     var s = new Spec();
                     var mt = System.Text.RegularExpressions.Regex.Match(attr,
-                        @"typeof\(\s*([\w\.]+)\s*\)");
+                        @"typeof\(\s*([\w\.]+(?:<[^>]+>)?)\s*\)");
                     if (mt.Success) s.ClassName = mt.Groups[1].Value;
                     else
                     {

@@ -265,6 +265,18 @@ $followupExpected = @{
     'MUT-CF20' = 'F45'; 'MUT-CF21' = 'F46'; 'MUT-CF22' = 'F38'; 'MUT-CF23' = 'AC18'
     'MUT-CF24' = 'AC20'; 'MUT-CF25' = 'D01'; 'MUT-CF26' = 'F49'; 'MUT-CF27' = 'F52'
     'MUT-CF28' = 'AR34'; 'MUT-CF29' = 'AR35'
+    'MUT-TIMING1' = '㉕c'; 'MUT-TIMING2' = '㉕c'; 'MUT-TIMING3' = '㉕c'
+    'MUT-CLOUD1' = 'R40'; 'MUT-WAVRATE1' = 'WAV-ACTUAL-RATE'; 'MUT-ATOMIC1' = 'ATOMIC-CONCURRENCY'
+    'MUT-CLOUD2' = 'CLOUD-REPLAY-INDEPENDENT'; 'MUT-CLOUD3' = 'R40'; 'MUT-CLOUD4' = 'CLOUD-RESTORE-RETRY'
+    'MUT-CURSOR1' = 'CURSOR-VALIDATION'; 'MUT-RIBRIDGE1' = 'RI8'; 'MUT-ASYNCFIELD1' = 'ASYNC-INJECT-FIELD'
+    'MUT-INJECTTAKEOVER1' = 'ASYNC-FAIL-FALLBACK'; 'MUT-ASYNCFALLBACK1' = 'ASYNC-FAIL-STICKY'
+    'MUT-ASYNCQUEUE1' = 'ASYNC-FAIL-STICKY'
+    'MUT-ASYNCRELEASE1' = 'F14h'; 'MUT-ASYNCREALINPUT1' = 'F14i'; 'MUT-ASYNCRELEASE2' = 'F14j'; 'MUT-ASYNCEDGE1' = 'F14k'; 'MUT-ASYNCINFLIGHT1' = 'F14n'
+    'MUT-ASYNCINJECTEX1' = 'F14o'; 'MUT-KEYSAMPLEFAIL1' = 'F28'; 'MUT-UNITYEVENTLOCK1' = 'ASYNC-HOOK-CAPTURE'; 'MUT-ASYNCENABLED1' = 'ASYNC-HOOK-CAPTURE'
+    'MUT-MAINTHREAD1' = 'MAINTHREAD-PREINSTALL'; 'MUT-MAINTHREAD2' = 'MAINTHREAD-PREINSTALL'
+    'MUT-ISUP1' = 'UT13'; 'MUT-ISUP2' = 'UT14'; 'MUT-ISUP3' = 'UT14'; 'MUT-NOSOUND1' = 'SAVE-NO-SOUND'
+    'MUT-LDR32' = 'LDR32'
+    'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
     'MUT-FLC07' = 'LC15'; 'MUT-FLC08' = 'LC17|LC18'; 'MUT-FLC09' = 'LC17'
@@ -358,6 +370,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-UI-RF-' { 'all'; break }
         '^MUT-QUEUE-' { 'all'; break }
         '^MUT-RB' { 'all'; break }
+        '^MUT-(TIMING1|TIMING2|TIMING3|CLOUD1|CLOUD2|CLOUD3|CLOUD4|WAVRATE1|ATOMIC1|CURSOR1|RIBRIDGE1|ASYNCFIELD1|INJECTTAKEOVER1|ASYNCFALLBACK1|ASYNCQUEUE1|ASYNCRELEASE1|ASYNCRELEASE2|ASYNCREALINPUT1|ASYNCEDGE1|ASYNCINFLIGHT1|ASYNCINJECTEX1|KEYSAMPLEFAIL1|UNITYEVENTLOCK1|ASYNCENABLED1|ISUP1|ISUP2|ISUP3|NOSOUND1|LDR32|MAINTHREAD1|MAINTHREAD2|AUDIOTRACK1)$' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
         '^MUT-FPR' { 'presets'; break }
@@ -6543,6 +6556,229 @@ switch ($Which) {
     'MUT-CF29' {
         Backup 'Features/Replay/Runtime/ReplayManager.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' '!string.IsNullOrEmpty(data.KeybdSoundHash)' 'true'
+    }
+    'MUT-TIMING1' {
+        # 守住 IMGUI 命中分析只在回放/关卡上下文变化时重算；无条件命中会复活每趟布局的全量分析。
+        Backup 'repo:SpectreReplay/Pages/PlaybackPage.cs'
+        ReplaceExact 'repo:SpectreReplay/Pages/PlaybackPage.cs' 'if (!cacheHit)' 'if (true)'
+    }
+    'MUT-TIMING2' {
+        # 页面卸载/录制期间必须释放缓存的旧 ReplayData 和大样本报告，避免静态字段长期持有。
+        Backup 'repo:SpectreReplay/Pages/PlaybackPage.cs'
+        ReplaceExact 'repo:SpectreReplay/Pages/PlaybackPage.cs' '            timingAnalysisData = null;' '            timingAnalysisData = data;'
+    }
+    'MUT-TIMING3' {
+        # 卸载回放会绕过摘要绘制路径，必须在卸载调用点主动释放缓存引用。
+        Backup 'repo:SpectreReplay/State/SpectreState.cs'
+        ReplaceExact 'repo:SpectreReplay/State/SpectreState.cs' '            PlayActions.StopRecording();
+            SpectreReplay.Pages.Pages.InvalidateTimingAnalysisCache();
+            Features.Replay.ReplayManager.UnLoadReplay(out data);' '            PlayActions.StopRecording();
+            Features.Replay.ReplayManager.UnLoadReplay(out data);'
+    }
+    'MUT-AUDIOTRACK1' {
+        # 构造失败时调用方拿不到 VideoAudioTrack；清理代码必须释放已打开的混音文件句柄。
+        Backup 'Features/VideoRender/Pipeline/VideoAudioTrack.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoAudioTrack.cs' '            FileStream opened = file;
+            file = null;
+            try { opened?.Dispose(); } catch { }
+' ''
+    }
+    'MUT-CLOUD1' {
+        # 云恢复等待 Steam 超时后必须释放 scheduled 状态，否则本会话无法再安排恢复。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '            if (!SteamCloud.Ready)
+            {
+                Debug.Log("[SpectreReplay] Steam 云 60 秒内未就绪（原因：" + SteamCloud.Reason
+                    + "），本次跳过云回填");
+                Debug.LogWarning("[SpectreReplay] 云端配置恢复超时，自动上传继续关闭，需手动上传确认本地配置");
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
+                yield break;
+            }
+            yield return DoRestoreOnceAsync(generation);' '            if (!SteamCloud.Ready)
+            {
+                Debug.Log("[SpectreReplay] Steam 云 60 秒内未就绪（原因：" + SteamCloud.Reason
+                    + "），本次跳过云回填");
+                Debug.LogWarning("[SpectreReplay] 云端配置恢复超时，自动上传继续关闭，需手动上传确认本地配置");
+                yield break;
+            }
+            yield return DoRestoreOnceAsync(generation);'
+    }
+    'MUT-CLOUD2' {
+        # 配置冲突时错误地把配置与回放回填耦合，恢复本地回放也被跳过。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '            // Configuration conflict only blocks replacing/uploading Configs.json. Replay
+            // restoration is an independent file operation and should still repopulate the
+            // replay directory while preserving the player''s local settings.
+            if (!StartupRestoreAllowed(generation)) yield break;' '            if (!_configRestoreSettled)
+            {
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
+                yield break;
+            }
+            if (!StartupRestoreAllowed(generation)) yield break;'
+    }
+    'MUT-CLOUD3' {
+        # 云配置仍未落定时，回放文件恢复结束后必须释放调度标记以允许配置恢复重试。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'restoreFailures > 0 || !_configRestoreSettled' 'restoreFailures > 0'
+    }
+    'MUT-CLOUD4' {
+        # 云配置关闭自动恢复时必须释放启动调度标记，否则本会话无法重新安排回放恢复。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '            if (!StartupRestoreAllowed(generation))
+            {
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
+                yield break;
+            }
+            int restoreFailures = 0;' '            if (!StartupRestoreAllowed(generation))
+            {
+                yield break;
+            }
+            int restoreFailures = 0;'
+    }
+    'MUT-WAVRATE1' {
+        # WAV 头采样率必须来自 Microphone.Start 实际返回的 AudioClip，不能沿用请求/预热旧值。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' 'recordingFrequency = recordingClip.frequency;' 'recordingFrequency = frequency;'
+    }
+    'MUT-ATOMIC1' {
+        # 固定 .tmp 与 rolling backup 的写事务必须串行，公开 SaveSettings 可被并发调用。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'lock (WriteLock)' 'if (true)'
+    }
+    'MUT-CURSOR1' {
+        # 光标采样以升序时间二分定位，解码器必须拒绝逆序轨迹。
+        Backup 'Features/Replay/Codec/ReplayDecoder.cs'
+        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' '                || songPosition < previousPosition
+                || float.IsNaN(x) || float.IsInfinity(x)' '                || false
+                || float.IsNaN(x) || float.IsInfinity(x)'
+    }
+    'MUT-RIBRIDGE1' {
+        # ReplayInput 调用使用 Invoke(null)，实例方法不能作为静态契约目标接受。
+        Backup 'Features/Replay/Runtime/ReplayInputBridge.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayInputBridge.cs' '&& release != null && release.IsStatic)' '&& release != null)'
+    }
+    'MUT-ASYNCFIELD1' {
+        # Inject 后续会写 TimeSubsecNano，字段缺失时必须在反射赋值前回退。
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'if (_fTimeSec == null || _fTimeSubsecNano == null || _fType == null
+            || _fLabel == null || _fKey == null) return Fail();' 'if (_fTimeSec == null || _fType == null || _fLabel == null || _fKey == null) return Fail();'
+    }
+    'MUT-INJECTTAKEOVER1' {
+        # 同帧注入失败后要清空 NativeTakeover 缓存，后续查询才会使用托管回退。
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'ManagedInput.InvalidateNativeTakeover();' ''
+    }
+    'MUT-ASYNCFALLBACK1' {
+        # 注入失败后的托管回退必须保持到本次回放结束，不能经过两个帧号自动重新接管原生路径。
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'if (_managedFallbackRequired) return false;' 'if (false) return false;'
+    }
+    'MUT-ASYNCQUEUE1' {
+        # AsyncInputManager.ClearKeys 会清掉同一队列中的真实玩家输入，失败回退不得清空共享队列。
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' '        // keyQueue is shared by replay injections and real SkyHook keyboard input.' '        try { AsyncInputManager.ClearKeys(); }'
+    }
+    'MUT-ASYNCRELEASE1' {
+        # 释放失败后的回退必须移除回放实际持有的原生 keyMask，否则下一局会继承卡住的按键。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' '            AsyncInputManager.keyMask.Remove(key);' ''
+    }
+    'MUT-ASYNCREALINPUT1' {
+        # 与回放同VK实体键仍按住时必须保留共享 keyMask，不能把玩家按键误清掉。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'if (AsyncInputInjector.TryIsPhysicalKeyDown(vk, out bool physicalHeld) && !physicalHeld)' 'if (true)'
+    }
+    'MUT-ASYNCRELEASE2' {
+        # seek/停止重置输入元数据时不能提前丢掉尚待 UpdateInput postfix 消费的释放清理标记。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' '        Array.Clear(NativeHeldTick, 0, NativeHeldTick.Length);' '        Array.Clear(NativeHeldTick, 0, NativeHeldTick.Length);
+        Array.Clear(FailedNativeReleases, 0, FailedNativeReleases.Length);'
+    }
+    'MUT-ASYNCEDGE1' {
+        # 清理持键残留不得抹掉同 VK 的真实按下/抬起边沿掩码。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' '            AsyncInputManager.frameDependentKeyMask.Remove(key);' '            AsyncInputManager.frameDependentKeyMask.Remove(key);
+            AsyncInputManager.keyUpMask.Remove(key);'
+    }
+    'MUT-ASYNCINFLIGHT1' {
+        # 当前真实键盘快照必须覆盖监听器注册期间漏掉的按下事件。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'if ((PhysicalKeySnapshot[vk] & 0x80) != 0) continue;' 'if (false) continue;'
+    }
+    'MUT-ASYNCINJECTEX1' {
+        # UnityEvent 后续监听器抛异常时，游戏队列前置监听器可能已接受当前回放按键，必须单键登记清理。
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' '            ManagedInput.MarkNativeKeyForCleanup(vk);' ''
+    }
+    'MUT-KEYSAMPLEFAIL1' {
+        # GetKeyboardState 返回 0 表示采样失败，不能把旧快照当成当前实体键状态。
+        Backup 'Features/Replay/Runtime/KeyboardSimulation.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeyboardSimulation.cs' 'if (GetKeyboardState(pbKeyState) != 0) return true;' 'GetKeyboardState(pbKeyState); return true;'
+    }
+    'MUT-UNITYEVENTLOCK1' {
+        # 异步录制必须保留游戏 KeyUpdated 事件入口捕获，避免动态 UnityEvent listener 并发窗口。
+        Backup 'repo:SpectreReplay/Features/Replay/Patches/Patch_MirrorEchoSuppressor.cs'
+        ReplaceExact 'repo:SpectreReplay/Features/Replay/Patches/Patch_MirrorEchoSuppressor.cs' '        AsyncKeyRecorder.OnKeyUpdated(arg0);' ''
+    }
+    'MUT-ASYNCENABLED1' {
+        # UnityEvent 入口采集后仍必须尊重异步录制的接纳开关。
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            if (!_accepting) return;' '            if (false) return;'
+    }
+    'MUT-MAINTHREAD1' {
+        # 安全性回归：未知线程在主线程身份捕获前不能因 pump==null 被误判为主线程。
+        Backup 'State/MainThread.cs'
+        ReplaceExact 'State/MainThread.cs' 'return pump != null && pump.ThreadRef == Thread.CurrentThread;' 'return pump == null || pump.ThreadRef == Thread.CurrentThread;'
+    }
+    'MUT-MAINTHREAD2' {
+        # public API 可在泵安装前调用；Initialize 必须先从 loader 主线程捕获身份。
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '                MainThread.CaptureCurrentThread();' ''
+    }
+    'MUT-ISUP1' {
+        # 回放 IsUp 必须保留原生 isReleaseCount 结果，不能以托管层的 false 覆盖。
+        Backup 'Features/Replay/Patches/Patch_InputInjection.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_InputInjection.cs' 'if (state == ButtonState.IsUp) return;
+        if (ManagedInput.NativeTakeover) return;
+        __result = ManagedInput.Count(state);' 'if (ManagedInput.NativeTakeover) return;
+        __result = ManagedInput.Count(state);'
+    }
+    'MUT-ISUP2' {
+        # 时间轴捕获 IsUp 时也必须先清空游戏提供的物理按键列表，不能提前让位给原版。
+        Backup 'Features/Replay/Patches/Patch_InputInjection.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_InputInjection.cs' '        if (!ManagedInput.Active || keys == null) return;
+        if (TimelineController.InputCaptured)' '        if (!ManagedInput.Active || keys == null) return;
+        if (state == ButtonState.IsUp) return;
+        if (TimelineController.InputCaptured)'
+    }
+    'MUT-ISUP3' {
+        # r147-r149 旧版列表签名在时间轴捕获时也要先清空 IsUp 的真实释放键列表。
+        Backup 'Features/Replay/Patches/Patch_InputInjection.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_InputInjection.cs' '    internal static void GetStateKeys_PostfixOld(ref List<AnyKeyCode> __result, ButtonState state)
+    {
+        if (!ManagedInput.Active) return;
+        if (TimelineController.InputCaptured)' '    internal static void GetStateKeys_PostfixOld(ref List<AnyKeyCode> __result, ButtonState state)
+    {
+        if (!ManagedInput.Active) return;
+        if (state == ButtonState.IsUp) return;
+        if (TimelineController.InputCaptured)'
+    }
+    'MUT-NOSOUND1' {
+        # without_sound 会删除旁挂 WAV，写文件前必须同步清空 file name/hash 元数据。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' '            if (!withSound)
+            {
+                data.KeybdAudio = default;
+                // without_sound 同时删除旁挂 WAV。清掉元数据，否则刚写出的回放
+                // 仍会声称自己带键音，下一次加载会去寻找已经删除的文件。
+                data.KeybdSoundFileName = null;
+                data.KeybdSoundHash = null;
+            }' '            if (!withSound) data.KeybdAudio = default;'
+    }
+    'MUT-LDR32' {
+        # MelonBase.Registered 只表示已注册，不能作为真实启用状态展示给用户。
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'enabled state unknown (registered=' 'Enabled (registered='
     }
     default {
         throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-MUX3 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-AV1-10 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14 / MUT-LDR11-MELON-UNREGISTER / MUT-LDR12-SAVE-GUARD-FAILURE / MUT-LDR13-FORCED-HANDOFF / MUT-LDR14-UNCONFIRMED-GUARD）"

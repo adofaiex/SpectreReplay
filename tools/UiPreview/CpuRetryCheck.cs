@@ -454,6 +454,7 @@ namespace SpectreReplay {
 }
 namespace SpectreReplay.Features.Replay {
     public sealed class ReplayData { public List<int> HitSnapshots = new() { 1 }; public void Reset() { } }
+    internal static class AsyncInputInjector { internal static void Shutdown() { } internal static void InstallExternalKeyTracking() { } }
     internal static class ManualSaveHotkey { public static void Reset() { } }
     internal static class ReplaySaveShutdown { internal static bool WantsToQuit() => true; }
     internal static class KeyViewerBridge { public static void Reset() { } }
@@ -550,6 +551,7 @@ namespace SpectreReplay.Ui {
         internal static void Destroy() { }
     }
 }
+namespace SpectreReplay.Pages { internal static class Pages { internal static void InvalidateTimingAnalysisCache() { } } }
 namespace SpectreReplay.Ui.Timeline { internal static class TimelineOverlay { internal static void Ensure() { } internal static void Destroy() { } } }
 namespace SpectreReplay.PatchShared {
     internal static class GameVersion { internal const int Release = 150; }

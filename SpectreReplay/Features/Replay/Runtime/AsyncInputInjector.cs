@@ -36,6 +36,7 @@ internal static class AsyncInputInjector
     private static readonly long EpochTicks = new DateTime(1970, 1, 1).Ticks;
 
     private static bool _resolved;
+    private static bool _managedFallbackRequired;
     private static FieldInfo _fTimeSec;
     private static FieldInfo _fTimeSubsecNano;
     private static FieldInfo _fType;
@@ -50,9 +51,24 @@ internal static class AsyncInputInjector
     {
         get
         {
+            if (_managedFallbackRequired) return false;
             if (_lastFailFrame < 0) return true;
             return Time.frameCount - _lastFailFrame > 1;
         }
+    }
+
+    internal static void ResetForPlayback()
+    {
+        _lastFailFrame = -1;
+        _managedFallbackRequired = false;
+    }
+
+    internal static bool TrySnapshotPhysicalKeys(byte[] state)
+    {
+        if (state == null || state.Length < 256) return false;
+        // SampleKeyState checks the Win32 return value and falls back to Unity Input
+        // when the native query is unavailable or fails.
+        return KeyboardSimulation.SampleKeyState(state);
     }
 
     private static void Resolve()
@@ -124,6 +140,18 @@ internal static class AsyncInputInjector
         }
     }
 
+    internal static SkyHook.KeyLabel KeyLabelFor(ushort vk)
+    {
+        Resolve();
+        if (_nativeToLabel == null) return SkyHook.KeyLabel.Unknown;
+        try
+        {
+            object result = _nativeToLabel.Invoke(null, new object[] { vk });
+            return result is SkyHook.KeyLabel label ? label : SkyHook.KeyLabel.Unknown;
+        }
+        catch { return SkyHook.KeyLabel.Unknown; }
+    }
+
     /// <summary>
     /// 把一个回放按键作为合成事件入队。
     /// </summary>
@@ -137,7 +165,8 @@ internal static class AsyncInputInjector
     {
         eventTicks = 0;
         Resolve();
-        if (_fTimeSec == null || _fType == null || _fLabel == null || _fKey == null) return Fail();
+        if (_fTimeSec == null || _fTimeSubsecNano == null || _fType == null
+            || _fLabel == null || _fKey == null) return Fail();
 
         scrConductor conductor = ADOBase.conductor;
         if (conductor == null || conductor.song == null) return Fail();
@@ -186,16 +215,7 @@ internal static class AsyncInputInjector
             // label 只参与 "这个键算不算主键" 的筛选（RDInputType_AsyncKeyboard.Main
             // 里 Array.IndexOf(mainKeys, item.label)），KeyboardFull 收全部 label；
             // 映射失败时用 Unknown 也不影响 keyMask 本身。
-            SkyHook.KeyLabel label = SkyHook.KeyLabel.Unknown;
-            if (_nativeToLabel != null)
-            {
-                try
-                {
-                    object r = _nativeToLabel.Invoke(null, new object[] { vk });
-                    if (r is SkyHook.KeyLabel l) label = l;
-                }
-                catch { }
-            }
+            SkyHook.KeyLabel label = KeyLabelFor(vk);
             _fLabel.SetValue(box, label);
 
             // **走真实钩子的同一入口 KeyUpdated.Invoke，不能直接 keyQueue.Enqueue。**
@@ -213,7 +233,12 @@ internal static class AsyncInputInjector
         catch (Exception ex)
         {
             Debug.LogWarning("[SpectreReplay] 异步事件入队失败: " + ex.Message);
-            return Fail();
+            bool failed = Fail();
+            // UnityEvent propagates listener exceptions. The game's queue listener may
+            // already have accepted this edge before a later subscriber throws, so
+            // keep the corresponding VK on the failure-cleanup list.
+            ManagedInput.MarkNativeKeyForCleanup(vk);
+            return failed;
         }
     }
 
@@ -225,6 +250,11 @@ internal static class AsyncInputInjector
     private static bool Fail()
     {
         _lastFailFrame = Time.frameCount;
+        _managedFallbackRequired = true;
+        ManagedInput.MarkNativeKeysForCleanup();
+        // keyQueue is shared by replay injections and real SkyHook keyboard input.
+        // Clearing it here would also discard player input, including pause/restart.
+        ManagedInput.InvalidateNativeTakeover();
         return false;
     }
 }

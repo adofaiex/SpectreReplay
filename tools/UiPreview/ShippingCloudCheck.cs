@@ -169,7 +169,7 @@ static class Settings {
 static class ConfigManager {
     internal static string configPath = "mod/Configs.json";
     internal static bool NormalizeOnCheck, LoadFails;
-    internal static void LoadConfigs(string path) { configPath = path; if (LoadFails) throw new IOException("load failed"); if (File.Exists(path)) Settings.EffectRemoverOn = false; }
+    internal static void LoadConfigs(string path) { configPath = path; if (LoadFails) throw new IOException("load failed"); if (File.Exists(path)) { Settings.EffectRemoverOn = false; if (File.ReadAllText(path).Contains("\"CloudRestoreOnLoad\":false", StringComparison.Ordinal)) Settings.CloudRestoreOnLoad = false; } }
     internal static bool TryLoadConfigs(string path, out string error) { error = LoadFails ? "load_failed" : null; if (LoadFails) return false; LoadConfigs(path); return true; }
     internal static bool ValidateConfigData(byte[] data, out string error) {
         try { var j = JObject.Parse(Encoding.UTF8.GetString(data)); if (j["Sets"] is not JObject) throw new Exception(); error = null; return true; }
@@ -179,7 +179,8 @@ static class ConfigManager {
 static class MainThread {
     internal static bool IsMainThread = true;
     internal static IEnumerator Last;
-    internal static object StartCoroutine(IEnumerator routine) { Last = routine; return new object(); }
+    internal static int StartCount;
+    internal static object StartCoroutine(IEnumerator routine) { Last = routine; StartCount++; return new object(); }
     internal static void Run(Action action) => action();
 }
 static class SpectreState {
@@ -346,6 +347,7 @@ static class CloudReplay {
         return (bool)method.Invoke(null, args);
     }
     static byte[] Config = Encoding.UTF8.GetBytes("{\"Sets\":{\"ReplayOn\":true}}");
+    static byte[] ConfigDisablesRestore = Encoding.UTF8.GetBytes("{\"Sets\":{\"CloudRestoreOnLoad\":false}}");
     static void Reset() {
         File.Data.Clear(); SteamCloud.Data.Clear(); File.FailWrite = File.FailCopy = false; File.PublishRace = null; FakeDirectory.FailEnumeration=false;
         _configRestoreWindowActive = _configRestoreScheduled = _configRestoreSettled = _configLocalMissingAtStartup = false;
@@ -353,7 +355,7 @@ static class CloudReplay {
         Settings.CloudSyncOn = Settings.CloudRestoreOnLoad = true; Settings.EffectRemoverOn = true;
         Settings.SavePath = Path.GetFullPath("replays"); ReplayManager.Metadata = null;
         ConfigManager.configPath = Path.Combine("mod", "Configs.json"); ConfigManager.LoadFails = ConfigManager.NormalizeOnCheck = false;
-        SteamCloud.Ready = true; SteamCloud.Downloads = 0; SteamCloud.UploadOrder.Clear(); MainThread.Last = null;
+        SteamCloud.Ready = true; SteamCloud.Downloads = 0; SteamCloud.UploadOrder.Clear(); MainThread.Last = null; MainThread.StartCount = 0;
         Features.EffectRemover.EffectRemover.Restores = Features.EffectRemover.EffectRemover.Buttons = Ui.OnGui.Refreshes = 0;
         Pages.Pages.Invalidations = Stats = 0;
     }
@@ -362,6 +364,13 @@ static class CloudReplay {
         Main.LoadInitial(new Main.Entry()); RestoreOnStartup();
         Expect(_configLocalMissingAtStartup && !_configRestoreSettled, "F01 early snapshot survives normalization save");
         Expect(RestoreConfigIfMissing() && File.ReadAllBytes(LocalConfigPath()).SequenceEqual(Config), "F01 generated default is replaced by cloud configuration");
+        Reset(); SteamCloud.Data[RemoteConfigName] = ConfigDisablesRestore; Main.LoadInitial(new Main.Entry()); RestoreOnStartup();
+        var restoreDisabledWait = MainThread.Last; restoreDisabledWait.MoveNext();
+        var restoreDisabled = (IEnumerator)restoreDisabledWait.Current; restoreDisabled.MoveNext();
+        bool clearedAfterConfigDisabledRestore = !_configRestoreScheduled && !Settings.CloudRestoreOnLoad;
+        Settings.CloudRestoreOnLoad = true; File.WriteAllBytes(LocalConfigPath(), Config); OnConfigSaved(LocalConfigPath());
+        Expect(clearedAfterConfigDisabledRestore && _configRestoreScheduled && MainThread.StartCount == 2,
+            "F08 cloud config disabling restore releases startup schedule so re-enable-and-save can schedule again");
         Reset(); SteamCloud.Data[RemoteConfigName] = Config; Main.LoadInitial(new Main.Entry());
         File.WriteAllText(LocalConfigPath(), "local edit"); OnConfigSaved(LocalConfigPath()); RestoreOnStartup();
         Expect(!RestoreConfigIfMissing() && !ConfigUploadAllowedNow() && File.ReadAllText(LocalConfigPath()) == "local edit", "F01 late user save remains conflict locked after re-enable");

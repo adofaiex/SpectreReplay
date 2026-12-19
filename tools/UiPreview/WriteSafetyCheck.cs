@@ -18,6 +18,7 @@ internal static class WriteSafetyCheck
         string cfg = Read("State/ConfigManager.cs");
         string cloud = Read("Features/Cloud/CloudReplay.cs");
         string main = Read("Main.cs");
+        string mainThread = Read("State/MainThread.cs");
         string settings = Read("State/Settings.cs");
         string compression = Read("Features/Replay/Codec/ReplayCompression.cs");
         string replayMgr = Read("Features/Replay/Runtime/ReplayManager.cs");
@@ -27,11 +28,16 @@ internal static class WriteSafetyCheck
         Check(atomic.Contains("File.Replace(tmp, path, bak);", StringComparison.Ordinal),
             "① 原子写入使用 File.Replace");
         Check(atomic.Contains("string tmp = path + \".tmp\";", StringComparison.Ordinal)
-            && atomic.Contains("string bak = path + \".rolling.bak\";", StringComparison.Ordinal),
-            "① 有临时文件与独立滚动备份");
+            && atomic.Contains("string bak = path + \".rolling.bak\";", StringComparison.Ordinal)
+            && atomic.Contains("lock (WriteLock)", StringComparison.Ordinal),
+            "ATOMIC-CONCURRENCY 有临时文件、独立滚动备份与并发写入串行化");
         Check(atomic.Contains("File.Delete(path);", StringComparison.Ordinal)
             && atomic.Contains("File.Move(tmp, path);", StringComparison.Ordinal),
             "① 有删除+移动的回退路径");
+        Check(mainThread.Contains("return pump != null && pump.ThreadRef == Thread.CurrentThread;", StringComparison.Ordinal)
+            && !mainThread.Contains("return pump == null || pump.ThreadRef == Thread.CurrentThread;", StringComparison.Ordinal)
+            && main.Contains("MainThread.CaptureCurrentThread();", StringComparison.Ordinal),
+            "MAINTHREAD-PREINSTALL 未知线程在泵安装前也必须排队，不能就地碰 Unity");
         Check(cfg.Contains("AtomicFile.WriteAllText(filePath, contents);", StringComparison.Ordinal),
             "② 配置保存走原子写入");
         Check(cfg.Contains("AtomicFile.WriteAllText(configPath, json.ToString(Formatting.Indented));", StringComparison.Ordinal),

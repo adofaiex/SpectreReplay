@@ -97,7 +97,12 @@ namespace UiPreview
                 "⑥ VK→KeyCode 不走 SkyHook 逆链——另写映射表会与 KeyViewerBridge.ToNativeVk 的正向表漂移");
             Expect(bridge.Contains("if (vk == 93) return KeyCode.Menu;", StringComparison.Ordinal),
                 "⑥ 丢了 VK_APPS=93 → KeyCode.Menu 特判——正向表对 Menu 特判 93，反向丢了它 Menu 键永远映射失败");
-            Item(6, "桥本体：通用扫描/四方法/逆链/Menu 特判/不绑死一家", b6);
+            Expect(bridge.Contains("start != null && start.IsStatic", StringComparison.Ordinal)
+                && bridge.Contains("end != null && end.IsStatic", StringComparison.Ordinal)
+                && bridge.Contains("press != null && press.IsStatic", StringComparison.Ordinal)
+                && bridge.Contains("release != null && release.IsStatic", StringComparison.Ordinal),
+                "RI8 ReplayInput 只接受静态方法，实例方法不能用 Invoke(null) 收编");
+            Item(6, "桥本体：通用扫描/四方法/逆链/Menu 特判/静态契约/不绑死一家", b6);
 
             // ⑦ 接管日志必须一次性列出全部目标名。2026-11-12 用户实测误诊：
             //    旧版 _loggedFirst 只打第一个目标名，「扫描到 2 个驱动目标」

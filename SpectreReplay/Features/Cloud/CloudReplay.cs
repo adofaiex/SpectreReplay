@@ -2077,6 +2077,7 @@ namespace SpectreReplay.Features.Cloud
                 Debug.Log("[SpectreReplay] Steam 云 60 秒内未就绪（原因：" + SteamCloud.Reason
                     + "），本次跳过云回填");
                 Debug.LogWarning("[SpectreReplay] 云端配置恢复超时，自动上传继续关闭，需手动上传确认本地配置");
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
                 yield break;
             }
             yield return DoRestoreOnceAsync(generation);
@@ -2110,24 +2111,45 @@ namespace SpectreReplay.Features.Cloud
 
         private static IEnumerator DoRestoreOnceAsync(int generation)
         {
-            if (!StartupRestoreAllowed(generation)) yield break;
+            if (!StartupRestoreAllowed(generation))
+            {
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
+                yield break;
+            }
             string configError = null;
             try { RestoreConfigIfMissing(); }
             catch (Exception ex) { configError = ex.Message; }
             if (configError != null)
             {
                 Debug.LogWarning("[SpectreReplay] Startup cloud config restore failed: " + configError);
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
                 yield break;
             }
-            if (!StartupRestoreAllowed(generation)) yield break;
+            // Configuration conflict only blocks replacing/uploading Configs.json. Replay
+            // restoration is an independent file operation and should still repopulate the
+            // replay directory while preserving the player's local settings.
+            if (!StartupRestoreAllowed(generation))
+            {
+                if (generation == _restoreGeneration) _configRestoreScheduled = false;
+                yield break;
+            }
+            int restoreFailures = 0;
             yield return RestoreMissingRoutine(r =>
             {
+                restoreFailures = r.Failed;
                 if (r.Restored > 0)
                     Debug.Log("[SpectreReplay] Startup cloud restore: " + r.Restored
                         + " replay files; failed=" + r.Failed);
                 else if (r.Failed > 0)
                     Debug.LogWarning("[SpectreReplay] Startup cloud restore failed: " + r.LastError);
-            }, () => StartupRestoreAllowed(generation));
+            }, () =>
+            {
+                bool allowed = StartupRestoreAllowed(generation);
+                if (!allowed && generation == _restoreGeneration) _configRestoreScheduled = false;
+                return allowed;
+            });
+            if (generation == _restoreGeneration && (restoreFailures > 0 || !_configRestoreSettled))
+                _configRestoreScheduled = false;
         }
 
         private static string RemoteNameOf(string localFileName)

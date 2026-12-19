@@ -71,27 +71,28 @@ namespace UiPreview
             //    结果 MUT-W1 改了生产代码而检查照旧全绿——正是"拿副本当判据对象"
             //    那种假断言（本项目已记过多次）。现在直接读 AudioRecorder.cs 的字面值。
             int tagAt20 = -1, chAt22 = -1, rateAt24 = -1, bitsAt34 = -1, hdrLen = -1;
+            string source = "";
             try
             {
                 string root = Driver.ProjectDir;   // 从程序集位置推导，不依赖工作目录
-                string src = System.IO.File.ReadAllText(
+                source = System.IO.File.ReadAllText(
                     System.IO.Path.Combine(root, @"State\AudioRecorder.cs"));
                 // 必须锚定到 CreateWAVHeader 方法体：文件里另有 5 处 new byte[...]
                 // （如 TransformFinalBlock(new byte[0],...)），不锚定会先撞上 new byte[0]
-                var m44 = System.Text.RegularExpressions.Regex.Match(src,
+                var m44 = System.Text.RegularExpressions.Regex.Match(source,
                     @"byte\[\]\s*header\s*=\s*new byte\[(\d+)\]");
                 if (m44.Success) hdrLen = int.Parse(m44.Groups[1].Value);
-                var mTag = System.Text.RegularExpressions.Regex.Match(src,
+                var mTag = System.Text.RegularExpressions.Regex.Match(source,
                     @"GetBytes\(\(short\)(\d+)\)\.CopyTo\(header,\s*20\)");
                 if (mTag.Success) tagAt20 = int.Parse(mTag.Groups[1].Value);
-                var mBits = System.Text.RegularExpressions.Regex.Match(src,
+                var mBits = System.Text.RegularExpressions.Regex.Match(source,
                     @"CreateWAVHeader\(\s*(\d+)\s*,\s*recordingFrequency\s*,\s*(\d+)\s*,");
                 if (mBits.Success)
                 {
                     chAt22 = int.Parse(mBits.Groups[1].Value);
                     bitsAt34 = int.Parse(mBits.Groups[2].Value);
                 }
-                var mRate = System.Text.RegularExpressions.Regex.Match(src, @"int\s+frequency\s*=\s*(\d+)");
+                var mRate = System.Text.RegularExpressions.Regex.Match(source, @"int\s+frequency\s*=\s*(\d+)");
                 if (mRate.Success) rateAt24 = int.Parse(mRate.Groups[1].Value);
                 if (hdrLen < 0 || tagAt20 < 0 || chAt22 < 0 || rateAt24 < 0 || bitsAt34 < 0)
                 {
@@ -106,13 +107,15 @@ namespace UiPreview
                 return 1;
             }
 
-            bool hdrOk = tagAt20 == 1 && chAt22 == 1 && rateAt24 == freq && bitsAt34 == 16 && hdrLen == 44;
+            bool actualClipRate = source.Contains("recordingFrequency = recordingClip.frequency;", StringComparison.Ordinal);
+            bool hdrOk = tagAt20 == 1 && chAt22 == 1 && rateAt24 == freq && bitsAt34 == 16 && hdrLen == 44
+                && actualClipRate;
             // 顺带验证复刻件的字节形状没跑偏（这条只保证复刻件自身仍可用）
             bool replicaOk = wav.Length == 44
                 && BitConverter.ToInt16(wav, 20) == 1
                 && Encoding.ASCII.GetString(wav, 0, 4) == "RIFF";
-            Console.WriteLine($"    {(hdrOk ? "✓" : "✗")} ① 写侧头部契约成立"
-                + $"（PCM={tagAt20} ch={chAt22} rate={rateAt24} bits={bitsAt34} len={hdrLen}；取自真源码）");
+            Console.WriteLine($"    {(hdrOk ? "✓" : "✗")} WAV-ACTUAL-RATE 写侧头部契约成立"
+                + $"（PCM={tagAt20} ch={chAt22} rate={rateAt24} bits={bitsAt34} len={hdrLen} actualClipRate={actualClipRate}；取自真源码）");
             if (!hdrOk) fail++;
             Console.WriteLine($"    {(replicaOk ? "✓" : "✗")} ①b 复刻的头部生成器与真源码形状一致"
                 + $"（复刻出 len={wav.Length} tag={BitConverter.ToInt16(wav, 20)}）");

@@ -30,9 +30,9 @@ internal static class SessionRepairCheck
             var info = Method(apiType, "GetLoadedReplayInfo");
             var managed = Type(projectDir, "Features/Replay/Runtime/ManagedInput.cs", "ManagedInput");
             var inputMembers = managed.Members.Where(m => m is FieldDeclarationSyntax f &&
-                (f.Declaration.Variables.Any(v => new[] { "Held", "SourceHeld", "SourceVk", "HeldSourceCount", "PressedFrame", "PressCountFrame", "ReleasedFrame", "_heldCount", "_loggedFirstInjection", "_takeoverFrame", "_takeover", "InjectedEvents", "NativeFallbackTicks", "CollisionPressSource", "_nativeTickContext", "NativeHeld", "NativeHeldTick" }.Contains(v.Identifier.ValueText))))
+                (f.Declaration.Variables.Any(v => new[] { "Held", "SourceHeld", "SourceVk", "HeldSourceCount", "PressedFrame", "PressCountFrame", "ReleasedFrame", "_heldCount", "_loggedFirstInjection", "_takeoverFrame", "_takeover", "InjectedEvents", "NativeFallbackTicks", "CollisionPressSource", "_nativeTickContext", "NativeHeld", "NativeHeldTick", "FailedNativeReleases", "PhysicalKeySnapshot" }.Contains(v.Identifier.ValueText))))
                 .Select(m => m.ToString());
-            var inputMethods = new[] { "Note", "TrackSource", "Clear", "SnapshotHeld", "IsHeldVk", "Count", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "ClearNativeEvents", "TryGetNativeTickPresses", "MatchesNativeTick" }
+            var inputMethods = new[] { "Note", "TrackSource", "Clear", "SnapshotHeld", "IsHeldVk", "Count", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "ClearNativeEvents", "ClearFailedNativeKeys", "TryGetNativeTickPresses", "MatchesNativeTick" }
                 .Select(name => managed.Members.OfType<MethodDeclarationSyntax>()
                     .Single(m => m.Identifier.ValueText == name).ToString());
             var asyncState = Parse(projectDir, "State/SpectreState.cs");
@@ -127,7 +127,7 @@ static class SessionRepairFixture
     static bool IgnoreMarkFail;
     static bool HitLocked;
     static bool IsFullRun;
-    static bool UseAsyncInput;
+    public static bool UseAsyncInput;
     static bool ReplayOn;
     static bool GetDataFromAsyncInput = true;
     static bool ApiBlockPlaying;
@@ -258,16 +258,19 @@ static class SessionRepairFixture
         Events.Clear();
         AsyncKeyRecorder.Seeded = false;
         AsyncKeyRecorder.Flushed = false;
+        AsyncKeyRecorder.Resumes = AsyncKeyRecorder.Pauses = 0;
         AsyncKeyRecorder.Discarded = 0;
         SkyHook.SkyHookManager.KeyUpdated.Added = SkyHook.SkyHookManager.KeyUpdated.Removed = 0;
         SetGetKeyAsyncEnabled(true);
-        bool enabled = UseAsyncInput && SkyHook.SkyHookManager.KeyUpdated.Added == 1
+        bool enabled = UseAsyncInput && AsyncKeyRecorder.Resumes == 1
+            && SkyHook.SkyHookManager.KeyUpdated.Added == 0
             && AsyncKeyRecorder.Seeded && KeyboardSimulation.Samples == 1
             && AsyncKeyRecorder.Discarded == 1;
         is_recording = true;
         SetGetKeyAsyncEnabled(false);
         Check(lines, enabled && !UseAsyncInput
-            && SkyHook.SkyHookManager.KeyUpdated.Removed == 1
+            && AsyncKeyRecorder.Pauses == 1
+            && SkyHook.SkyHookManager.KeyUpdated.Removed == 0
             && AsyncKeyRecorder.Flushed && AsyncKeyRecorder.Discarded == 1
             && KeyboardSimulation.Samples == 2 && PrevKeyState[65] == 128,
             "SR08 异步输入开关完整交接监听、队列和基线");
@@ -331,6 +334,7 @@ namespace UnityEngine
 namespace UnityEngine.Events { public delegate void UnityAction<T>(T value); }
 namespace SkyHook
 {
+    public enum KeyLabel { Unknown }
     public class SkyHookEvent { }
     public sealed class Listener
     {
@@ -340,13 +344,29 @@ namespace SkyHook
     }
     public static class SkyHookManager { public static Listener KeyUpdated = new Listener(); }
 }
+struct AsyncKeyCode { public readonly ushort key; public readonly SkyHook.KeyLabel label; public AsyncKeyCode(ushort key, SkyHook.KeyLabel label) { this.key = key; this.label = label; } }
+static class AsyncInputManager
+{
+    public static readonly HashSet<AsyncKeyCode> keyMask = new HashSet<AsyncKeyCode>();
+    public static readonly HashSet<AsyncKeyCode> keyDownMask = new HashSet<AsyncKeyCode>();
+    public static readonly HashSet<AsyncKeyCode> keyUpMask = new HashSet<AsyncKeyCode>();
+    public static readonly HashSet<AsyncKeyCode> frameDependentKeyMask = new HashSet<AsyncKeyCode>();
+    public static readonly HashSet<AsyncKeyCode> frameDependentKeyDownMask = new HashSet<AsyncKeyCode>();
+    public static readonly HashSet<AsyncKeyCode> frameDependentKeyUpMask = new HashSet<AsyncKeyCode>();
+}
+static class AsyncInputInjector
+{
+    public static SkyHook.KeyLabel KeyLabelFor(ushort vk) => SkyHook.KeyLabel.Unknown;
+    public static bool TrySnapshotPhysicalKeys(byte[] state) => true;
+}
 static class AsyncKeyRecorder
 {
     public static bool Seeded, Flushed;
+    public static int Resumes, Pauses;
     public static int Discarded;
     public static void OnKeyUpdated(SkyHook.SkyHookEvent value) { }
-    public static UnityEngine.Events.UnityAction<SkyHook.SkyHookEvent> CreateListener() => OnKeyUpdated;
-    public static void PauseListener() { }
+    public static void ResumeCapture() { Resumes++; SessionRepairFixture.UseAsyncInput = true; }
+    public static void PauseCapture() { Pauses++; SessionRepairFixture.UseAsyncInput = false; }
     public static void SeedHeldState(byte[] value) { Seeded = true; }
     public static void FlushFrame(bool force = false) { Flushed = true; }
     public static void DiscardPending() { Discarded++; }

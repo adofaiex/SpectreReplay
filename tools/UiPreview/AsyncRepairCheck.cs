@@ -83,9 +83,13 @@ using SpectreReplay.Features.Compat;
 using UnityEngine;
 public static class Fixture
 {
+    private static UnityEngine.Events.UnityAction<SkyHook.SkyHookEvent> CaptureHookCallback()
+        => AsyncKeyRecorder.OnKeyUpdated;
+
     static void Stop() { __STOP__ }
     public static bool[] Run()
     {
+        SpectreState.UseAsyncInput = true;
         SpectreState.is_recording = true;
         SpectreState.data = new ReplayData();
         AsyncKeyRecorder.BeginRecording();
@@ -176,7 +180,7 @@ public static class Fixture
         KeyboardSimulation.Physical = new byte[256];
         AsyncKeyRecorder.BeginRecording();
         SpectreState.SetGetKeyAsyncEnabled(true);
-        var oldListener = SkyHook.SkyHookManager.KeyUpdated.Current;
+        var oldListener = CaptureHookCallback();
         var lateDown = new SkyHook.SkyHookEvent(65, true);
         var ready = new System.Threading.ManualResetEventSlim(false);
         var release = new System.Threading.ManualResetEventSlim(false);
@@ -191,7 +195,6 @@ public static class Fixture
         bool handoff = started && lateJoined && PendingCount() == 0 && SpectreState.data.KeyEvents.Count == 2
             && SpectreState.data.KeyEvents[0].IsPressed && !SpectreState.data.KeyEvents[1].IsPressed;
         SpectreState.SetGetKeyAsyncEnabled(true);
-        oldListener(new SkyHook.SkyHookEvent(65, true));
         KeyboardSimulation.Physical[66] = 128;
         SkyHook.SkyHookManager.KeyUpdated.Current(new SkyHook.SkyHookEvent(66, true));
         AsyncKeyRecorder.FlushFrame();
@@ -203,7 +206,7 @@ public static class Fixture
         ADOBase.conductor = null;
         AsyncKeyRecorder.BeginRecording();
         SpectreState.SetGetKeyAsyncEnabled(true);
-        var noClockListener = SkyHook.SkyHookManager.KeyUpdated.Current;
+        var noClockListener = CaptureHookCallback();
         KeyboardSimulation.Physical[65] = 128;
         SpectreState.SetGetKeyAsyncEnabled(false);
         bool missingClock = SpectreState.data.KeyEvents.Count == 0 && SpectreState.PrevKeyState[65] == 0;
@@ -572,7 +575,6 @@ namespace SpectreReplay
     {
         public static bool is_recording, IgnoreMarkFail, LateSaveMode, UseAsyncInput;
         public static byte[] CurrKeyState = new byte[256];
-        private static UnityEngine.Events.UnityAction<SkyHook.SkyHookEvent> _asyncKeyListener;
         __TOGGLE__
         public static ReplayData data;
         public static byte[] PrevKeyState = new byte[256];
@@ -643,7 +645,14 @@ namespace SkyHook
         public void AddListener(UnityEngine.Events.UnityAction<SkyHookEvent> listener) { Current = listener; }
         public void RemoveListener(UnityEngine.Events.UnityAction<SkyHookEvent> listener) { if (Current == listener) Current = null; }
     }
-    static class SkyHookManager { public static Listener KeyUpdated = new Listener(); }
+    static class SkyHookManager
+    {
+        private static void Dispatch(SkyHookEvent keyEvent)
+        {
+            AsyncKeyRecorder.OnKeyUpdated(keyEvent);
+        }
+        public static Listener KeyUpdated = new Listener { Current = Dispatch };
+    }
     enum KeyLabel { Key, MouseLeft, MouseMiddle, MouseRight, MouseX1, MouseX2 }
     enum EventType { KeyPressed, KeyReleased }
     sealed class SkyHookEvent

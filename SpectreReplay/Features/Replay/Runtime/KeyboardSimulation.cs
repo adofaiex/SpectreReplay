@@ -89,19 +89,17 @@ internal static class KeyboardSimulation
     /// 把当前键盘状态采样进 <paramref name="pbKeyState"/>
     /// （高位 = 按下，与 Win32 GetKeyboardState 同布局）。
     ///
-    /// 先直接调 user32；只有它**确实不存在**（DllNotFoundException）才退回
-    /// Unity 的 <c>Input.GetKey</c> 逐键查询——那正是游戏自己 RDInputType_Keyboard
-    /// 用的同一份数据源，语义一致。
+    /// 先直接调 user32；API 缺失或返回失败时退回 Unity 的 <c>Input.GetKey</c>
+    /// 逐键查询——那正是游戏自己 RDInputType_Keyboard 用的同一份数据源。
     /// </summary>
-    internal static void SampleKeyState(byte[] pbKeyState)
+    internal static bool SampleKeyState(byte[] pbKeyState)
     {
-        if (pbKeyState == null) return;
+        if (pbKeyState == null) return false;
         if (!_dllMissing)
         {
             try
             {
-                GetKeyboardState(pbKeyState);
-                return;
+                if (GetKeyboardState(pbKeyState) != 0) return true;
             }
             catch (DllNotFoundException)
             {
@@ -113,14 +111,20 @@ internal static class KeyboardSimulation
             }
         }
         Array.Clear(pbKeyState, 0, pbKeyState.Length);
+        bool sampledUnityInput = false;
         foreach (KeyCode key in Enum.GetValues(typeof(KeyCode)))
         {
             // Unity 的字母/方向键/修饰键不在 VK 编码域；与 API/热键桥共用同源转换。
             ushort vk = KeyViewerBridge.ToNativeVk(key);
             if (vk == 0 || vk >= pbKeyState.Length) continue;
-            try { if (Input.GetKey(key)) pbKeyState[vk] = 0x80; }
+            try
+            {
+                if (Input.GetKey(key)) pbKeyState[vk] = 0x80;
+                sampledUnityInput = true;
+            }
             catch { /* 未支持的 Unity 键不影响其它键的采样。 */ }
         }
+        return sampledUnityInput;
     }
 
     internal static void SendInputs(List<INPUT> inputs)

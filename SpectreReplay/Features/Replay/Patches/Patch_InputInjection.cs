@@ -72,6 +72,13 @@ internal static class Patch_RDInput
         catch (Exception ex) { Debug.LogException(ex); }
     }
 
+    [SpectrePatch(typeof(scrController), "UpdateInput", PatchType.Postfix, Feature = FeatureKeys.Replay)]
+    internal static void UpdateInput_Postfix()
+    {
+        try { ManagedInput.ClearFailedNativeKeys(); }
+        catch (Exception ex) { Debug.LogException(ex); }
+    }
+
     // 原生 UpdateInput 按 eventTick 分组并对每组各调用 ProcessKeyInputs。
     // 多来源同VK时只在被HashSet合并的tick组内用托管来源计数，不能整帧回退，
     // 否则同帧多个tick组会重复读取整帧PressCount。
@@ -116,6 +123,7 @@ internal static class Patch_RDInput
             __result = 0;
             return;
         }
+        if (state == ButtonState.IsUp) return;
         if (ManagedInput.NativeTakeover) return;
         __result = ManagedInput.Count(state);
     }
@@ -131,6 +139,7 @@ internal static class Patch_RDInput
             __result = false;
             return;
         }
+        if (state == ButtonState.IsUp) return;
         if (ManagedInput.NativeTakeover) return;
         __result = ManagedInput.Matches(inputAction, state);
     }
@@ -158,6 +167,7 @@ internal static class Patch_RDInput
                 __result.Clear();
             return;
         }
+        if (state == ButtonState.IsUp) return;
         if (ManagedInput.NativeTakeover) return;
         List<AnyKeyCode> list = __result;
         if (list == null) list = new List<AnyKeyCode>();
@@ -179,6 +189,7 @@ internal static class Patch_RDInput
             keys.Clear();
             return;
         }
+        if (state == ButtonState.IsUp) return;
         if (ManagedInput.NativeTakeover) return;
         keys.Clear();
         ManagedInput.Append(keys, state);

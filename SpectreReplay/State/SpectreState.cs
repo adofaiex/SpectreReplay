@@ -264,6 +264,7 @@ public static class SpectreState
                 Features.VideoRender.VideoRender.CancelRender();
             PlayActions.StopPlaying();
             PlayActions.StopRecording();
+            SpectreReplay.Pages.Pages.InvalidateTimingAnalysisCache();
             Features.Replay.ReplayManager.UnLoadReplay(out data);
             PlayActions.SwitchToRecordMode();
             // 命中分布图是静态缓存的贴图，判据里有"上一份 data 的引用"：
@@ -300,6 +301,7 @@ public static class SpectreState
         {
             bool wasRec = is_recording;
             StopPlaying();
+            SpectreReplay.Pages.Pages.InvalidateTimingAnalysisCache();
             ReplayRecorder.Start();
             if (!wasRec && is_recording)
                 SpectreAPI.RaiseRecordingStarted();
@@ -695,15 +697,13 @@ public static class SpectreState
     internal static void Record_kbdstate(bool forceSync = false)
         => ReplayRecorder.RecordKeyboardState(forceSync);
 
-    private static UnityEngine.Events.UnityAction<SkyHook.SkyHookEvent> _asyncKeyListener;
-
     public static void SetGetKeyAsyncEnabled(bool enabled)
     {
         if (enabled == UseAsyncInput)
         {
             if (!enabled)
             {
-                AsyncKeyRecorder.PauseListener();
+                AsyncKeyRecorder.PauseCapture();
                 if (is_recording) AsyncKeyRecorder.FlushFrame(force: true);
                 else AsyncKeyRecorder.DiscardPending();
             }
@@ -712,14 +712,13 @@ public static class SpectreState
 
         if (enabled)
         {
-            // Start the listener before sampling. Events arriving during the handoff
-            // stay queued; the recorder reconciles late edges with the handoff snapshot
-            // instead of discarding the first DOWN against the final sampled state.
+            // Open event acceptance before sampling. The always-on UnityEvent prefix
+            // captures raw edges independently of the replay feature refresh.
             // 同局关闭时可能因缺少歌曲时钟留下了尾部事件；再次开启仍须保留。
             // 新局由 BeginRecording 清理，局外切换才可直接丢弃。
             if (!is_recording) AsyncKeyRecorder.DiscardPending();
-            _asyncKeyListener = AsyncKeyRecorder.CreateListener();
-            SkyHook.SkyHookManager.KeyUpdated.AddListener(_asyncKeyListener);
+            AsyncKeyRecorder.ResumeCapture();
+            UseAsyncInput = true;
             bool asyncSyncStateRecorded = !is_recording;
             if (is_recording)
                 asyncSyncStateRecorded = ReplayRecorder.RecordKeyboardState(forceSync: true, reconcileAsyncHandoff: true);
@@ -728,15 +727,12 @@ public static class SpectreState
             // On a missing clock, CurrKeyState is only an uncommitted observation. Seed
             // async de-duplication from PrevKeyState so queued edges remain recordable.
             AsyncKeyRecorder.SeedHeldState(asyncSyncStateRecorded ? CurrKeyState : PrevKeyState);
-            UseAsyncInput = true;
             return;
         }
 
         // 与事件线程同锁关门，已在途的旧订阅回调即使稍后恢复也不能再次入队。
         // 排空后做一次同步记账，补上关门与采样之间发生的真实边沿，不能只改基线。
-        AsyncKeyRecorder.PauseListener();
-        if (_asyncKeyListener != null)
-            SkyHook.SkyHookManager.KeyUpdated.RemoveListener(_asyncKeyListener);
+        AsyncKeyRecorder.PauseCapture();
         if (is_recording)
             AsyncKeyRecorder.FlushFrame(force: true);
         else

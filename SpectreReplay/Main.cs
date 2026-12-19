@@ -56,6 +56,7 @@ namespace SpectreReplay
                 if (string.IsNullOrWhiteSpace(loader.Path) || !System.IO.Directory.Exists(loader.Path))
                     throw new InvalidOperationException("Mod loader returned an invalid mod directory: " + loader.Path);
 
+                MainThread.CaptureCurrentThread();
                 Loader = loader;
                 initialized = true;
                 AppDomain.CurrentDomain.SetData(ActiveLoaderKey, loader.LoaderName);
@@ -246,6 +247,8 @@ namespace SpectreReplay
             try { SpectreState.PlayActions.StopPlaying(); }
             catch (Exception ex) { CleanupError(ex); }
             try { SpectreState.PlayActions.StopRecording(); }
+            catch (Exception ex) { CleanupError(ex); }
+            try { Pages.Pages.InvalidateTimingAnalysisCache(); }
             catch (Exception ex) { CleanupError(ex); }
             try { Features.Replay.ManualSaveHotkey.Reset(); }
             catch (Exception ex) { CleanupError(ex); }

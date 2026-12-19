@@ -69,40 +69,60 @@ internal sealed class VideoAudioTrack : IDisposable
         // **64KB 写缓冲**（默认 4096）：240fps 下每帧只产出 ~1.6KB 音频，
         // 默认缓冲几乎每帧一次内核写；64KB 把它压到每 ~40 帧一次。
         file = new FileStream(wavPath, FileMode.Create, FileAccess.Write, FileShare.Read, 65536);
-        WriteHeader(0); // 占位，结束时回写真实长度
-        if (!AudioRenderer.Start())
-        {
-            try { AudioRenderer.Stop(); } catch { }
-            if (!AudioRenderer.Start())
-            {
-                Dead = true;
-                DeathReason = "AudioRenderer.Start returned false";
-                return;
-            }
-            Debug.Log("[SpectreReplay] mixdown: first start failed once, retry succeeded");
-        }
-        capturing = true;
-        // 启动时把设备快照整条打出来：故障反馈里最常见的一句是「以前能渲染，现在不行」，
-        // 而"现在"与"以前"的差别往往就在这几项（换了耳机、插了 HDMI、改了采样率）。
-        // 有了这一行，两次日志可以直接对拍。
-        string cfgText;
         try
         {
-            AudioConfiguration cfg = AudioSettings.GetConfiguration();
-            cfgText = "dspBufferSize=" + cfg.dspBufferSize
-                + " numRealVoices=" + cfg.numRealVoices
-                + " numVirtualVoices=" + cfg.numVirtualVoices
-                + " cfgSampleRate=" + cfg.sampleRate
-                + " speakerMode=" + cfg.speakerMode;
+            WriteHeader(0); // 占位，结束时回写真实长度
+            if (!AudioRenderer.Start())
+            {
+                try { AudioRenderer.Stop(); } catch { }
+                if (!AudioRenderer.Start())
+                {
+                    Dead = true;
+                    DeathReason = "AudioRenderer.Start returned false";
+                    return;
+                }
+                Debug.Log("[SpectreReplay] mixdown: first start failed once, retry succeeded");
+            }
+            capturing = true;
+            // 启动时把设备快照整条打出来：故障反馈里最常见的一句是「以前能渲染，现在不行」，
+            // 而"现在"与"以前"的差别往往就在这几项（换了耳机、插了 HDMI、改了采样率）。
+            // 有了这一行，两次日志可以直接对拍。
+            string cfgText;
+            try
+            {
+                AudioConfiguration cfg = AudioSettings.GetConfiguration();
+                cfgText = "dspBufferSize=" + cfg.dspBufferSize
+                    + " numRealVoices=" + cfg.numRealVoices
+                    + " numVirtualVoices=" + cfg.numVirtualVoices
+                    + " cfgSampleRate=" + cfg.sampleRate
+                    + " speakerMode=" + cfg.speakerMode;
+            }
+            catch (Exception ex)
+            {
+                cfgText = "cfgUnreadable=" + ex.GetType().Name + ":" + ex.Message;
+            }
+            Debug.Log("[SpectreReplay] mixdown started. sampleRate=" + SampleRate
+                + " channels=" + Channels
+                + " " + cfgText
+                + " dspNow=" + AudioSettings.dspTime.ToString("0.0000"));
         }
-        catch (Exception ex)
+        catch
         {
-            cfgText = "cfgUnreadable=" + ex.GetType().Name + ":" + ex.Message;
+            // 构造函数抛出时调用方拿不到本对象，不能指望 TearDown 调用 Dispose。
+            // 写头、AudioRenderer 启动或后续构造日志失败时都先停止可能半启动的 renderer，
+            // 再释放非托管回读缓冲和 WAV 句柄，避免临时目录删除/重试撞锁。
+            capturing = false;
+            try { AudioRenderer.Stop(); } catch { }
+            if (_render.IsCreated)
+            {
+                try { _render.Dispose(); } catch { }
+                _render = default;
+            }
+            FileStream opened = file;
+            file = null;
+            try { opened?.Dispose(); } catch { }
+            throw;
         }
-        Debug.Log("[SpectreReplay] mixdown started. sampleRate=" + SampleRate
-            + " channels=" + Channels
-            + " " + cfgText
-            + " dspNow=" + AudioSettings.dspTime.ToString("0.0000"));
     }
 
     internal void CaptureFrame()

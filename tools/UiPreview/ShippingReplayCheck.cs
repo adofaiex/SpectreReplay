@@ -279,8 +279,9 @@ public static class Fixture {
 }
 static class Patch_MirrorEchoSuppressor { __FIELDS__ __PREFIX__ }
 static class ManagedInput {public static bool Mirror;}
-namespace SpectreReplay { static class SpectreState {public static bool is_playing;} }
-namespace SkyHook { struct SkyHookEvent {public int Key;} }
+namespace SpectreReplay { static class SpectreState {public static bool is_playing,UseAsyncInput;} }
+namespace SkyHook { class SkyHookManager{public bool requireFocus;public static bool IsFocused=true;} struct SkyHookEvent {public int Key;public EventType Type;} enum EventType{KeyPressed,KeyReleased} }
+static class AsyncKeyRecorder{public static void OnKeyUpdated(SkyHook.SkyHookEvent e){}}
 namespace UnityEngine { static class Debug {public static void Log(object x){} } }
 """.Replace("__FIELDS__", fields).Replace("__PREFIX__", prefix);
     }
@@ -288,12 +289,12 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
     private static string InputFixture()
     {
         var managed = Type("Features/Replay/Runtime/ManagedInput.cs", "ManagedInput");
-        string[] fields = { "Held", "SourceHeld", "SourceVk", "HeldSourceCount", "PressedFrame", "PressCountFrame", "ReleasedFrame", "_heldCount", "_loggedFirstInjection", "_takeoverFrame", "_takeover", "InjectedEvents", "NativeFallbackTicks", "CollisionPressSource", "_nativeTickContext", "NativeHeld", "NativeHeldTick" };
+        string[] fields = { "Held", "SourceHeld", "SourceVk", "HeldSourceCount", "PressedFrame", "PressCountFrame", "ReleasedFrame", "_heldCount", "_loggedFirstInjection", "_takeoverFrame", "_takeover", "InjectedEvents", "NativeFallbackTicks", "CollisionPressSource", "_nativeTickContext", "NativeHeld", "NativeHeldTick", "FailedNativeReleases", "PhysicalKeySnapshot" };
         string members = string.Join("\n", managed.Members.Where(m => m is FieldDeclarationSyntax f
             && f.Declaration.Variables.Any(v => fields.Contains(v.Identifier.ValueText))))
             + "\n" + string.Join("\n", managed.Members.OfType<StructDeclarationSyntax>().Where(s => s.Identifier.ValueText == "TickEvent"))
             + "\n" + managed.Members.OfType<PropertyDeclarationSyntax>().Single(m => m.Identifier.ValueText == "NativeTakeover")
-            + "\n" + string.Join("\n", new[] { "Note", "TrackSource", "Clear", "Restore", "ClearNativeEvents", "SnapshotHeld", "IsHeldVk", "Count", "Append", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "TryGetNativeTickPresses", "MatchesNativeTick", "ToNativeVk" }.Select(n => Method(managed,n)))
+            + "\n" + string.Join("\n", new[] { "Note", "TrackSource", "Clear", "Restore", "ClearNativeEvents", "SnapshotHeld", "IsHeldVk", "Count", "Append", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "TryGetNativeTickPresses", "MatchesNativeTick", "MarkNativeKeysForCleanup", "ClearFailedNativeKeys", "ToNativeVk" }.Select(n => Method(managed,n)))
             + "\n" + string.Join("\n", managed.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == "Matches" || m.Identifier.ValueText == "Any"));
         var pump = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer").Members.OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText=="PumpInput" && m.ParameterList.Parameters.Count==2);
@@ -421,6 +422,76 @@ public static string[] Run(){
  Check(ManagedInput.Matches(InputAction.Action2,ButtonState.IsDown)&&!ManagedInput.Matches(InputAction.Action2,ButtonState.WentDown),
   "F14f 跳转恢复的按住键播种tick基线，但不伪造按下沿");
  ManagedInput.EndNativeTick();
+ ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();
+ ManagedInput.Note(81,true,65,out _,out _);long heldTick=DateTime.Now.Ticks;
+ ManagedInput.AssociateInjectedEvent(65,81,true,false,true,heldTick);
+ ManagedInput.BeginNativeTick(heldTick);ManagedInput.EndNativeTick();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
+ ManagedInput.Clear();ManagedInput.ClearFailedNativeKeys();
+ Check(!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14h 异步抬起失败后只清理回放原生持键，避免残留到下一局");
+ ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();
+ ManagedInput.Note(81,true,65,out _,out _);heldTick=DateTime.Now.Ticks;
+ ManagedInput.AssociateInjectedEvent(65,81,true,false,true,heldTick);
+ ManagedInput.BeginNativeTick(heldTick);ManagedInput.EndNativeTick();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ AsyncInputInjector.PhysicalSnapshotHeld[81]=true;
+ ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
+ ManagedInput.Clear();ManagedInput.ClearFailedNativeKeys();
+ Check(AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14i 同VK实体键仍按住时不清除共享原生掩码");
+ ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();
+ ManagedInput.Note(81,true,65,out _,out _);heldTick=DateTime.Now.Ticks;
+ ManagedInput.AssociateInjectedEvent(65,81,true,false,true,heldTick);
+ ManagedInput.BeginNativeTick(heldTick);ManagedInput.EndNativeTick();
+ ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
+ ManagedInput.Clear();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ ManagedInput.ClearFailedNativeKeys();
+ Check(!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14j seek/停止清状态时保留延迟输入清理，下一次消费后移除残留");
+ ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();AsyncInputManager.keyUpMask.Clear();
+ ManagedInput.Note(81,true,65,out _,out _);heldTick=DateTime.Now.Ticks;
+ ManagedInput.AssociateInjectedEvent(65,81,true,false,true,heldTick);
+ ManagedInput.BeginNativeTick(heldTick);ManagedInput.EndNativeTick();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ AsyncInputManager.keyUpMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ AsyncInputInjector.PhysicalSnapshotHeld[81]=false;
+ ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
+ ManagedInput.ClearFailedNativeKeys();
+ Check(AsyncInputManager.keyUpMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14k 回放失败清理不会吞掉同VK实体抬起边沿");
+ ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();AsyncInputInjector.PhysicalAvailable=false;
+ ManagedInput.Note(81,true,65,out _,out _);heldTick=DateTime.Now.Ticks;
+ ManagedInput.AssociateInjectedEvent(65,81,true,false,true,heldTick);
+ ManagedInput.BeginNativeTick(heldTick);ManagedInput.EndNativeTick();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
+ ManagedInput.ClearFailedNativeKeys();
+ bool retryRetained=ManagedInput.SnapshotHeld().Contains((ushort)81)
+  && AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ AsyncInputInjector.PhysicalAvailable=true;
+ AsyncInputInjector.PhysicalSnapshotHeld[81]=true;
+ ManagedInput.ClearFailedNativeKeys();
+ bool stillHeld=AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ AsyncInputInjector.PhysicalSnapshotHeld[81]=false;
+ ManagedInput.ClearFailedNativeKeys();
+ Check(retryRetained&&stillHeld&&!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14l 实体状态未知时保留清理标记，状态可观测后重试成功");
+ ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();AsyncInputInjector.PhysicalSnapshotHeld[81]=false;
+ AsyncInputInjector.PhysicalSnapshotHeld[81]=true;
+ ManagedInput.Note(81,true,65,out _,out _);heldTick=DateTime.Now.Ticks;
+ ManagedInput.AssociateInjectedEvent(65,81,true,false,true,heldTick);
+ ManagedInput.BeginNativeTick(heldTick);ManagedInput.EndNativeTick();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
+ ManagedInput.ClearFailedNativeKeys();
+ bool missedListenerDownPreserved=AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ AsyncInputInjector.PhysicalSnapshotHeld[81]=false;
+ ManagedInput.ClearFailedNativeKeys();
+ Check(missedListenerDownPreserved&&!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14n 监听器漏掉在途实体按下时用当前键盘快照保护按住状态");
  return Lines.ToArray();}
 static Data data=new();static int KeyEventIndex;static bool _mirrorUsedThisPlayback;
 static byte[] CurrKeyState=new byte[256];
@@ -439,9 +510,10 @@ class Key{public ushort KeyCode;public bool IsPressed;public double SongPosition
 class Data{public List<Key> KeyEvents=new();}
 static class Settings{public static ushort[] key_code_convert=new ushort[256];public static ushort Hotkey;}
 struct AnyKeyCode{public readonly AsyncKeyCode Value;public AnyKeyCode(AsyncKeyCode k)=>Value=k;}
-struct AsyncKeyCode{public readonly ushort Vk;public AsyncKeyCode(ushort vk)=>Vk=vk;}
+struct AsyncKeyCode{public readonly ushort Vk;public readonly SkyHook.KeyLabel Label;public AsyncKeyCode(ushort vk,SkyHook.KeyLabel label=SkyHook.KeyLabel.Unknown){Vk=vk;Label=label;}}
 static class KeyboardSimulation{public struct INPUT{} public static INPUT MakeInput(byte k,bool p,bool e)=>new();}
-static class AsyncInputInjector{public static bool Healthy=true,Usable=true,Injectable=true;public static ushort FailVk;public static double FailAt;public static readonly Dictionary<long,HashSet<ushort>> Groups=new();static readonly HashSet<ushort> held=new();static readonly long Epoch=DateTime.Now.Ticks;public static void Reset(){Groups.Clear();held.Clear();Healthy=true;FailVk=0;FailAt=0;}public static bool Inject(ushort k,bool p,double d,out long tick){if(k==FailVk&&d==FailAt){tick=0;Healthy=false;return false;}tick=Epoch+10000+(long)(d*100);if(!Groups.TryGetValue(tick,out var group))Groups[tick]=group=new();if(p){if(held.Add(k))group.Add(k);}else held.Remove(k);return true;} }
+static class AsyncInputInjector{public static bool Healthy=true,Usable=true,Injectable=true,PhysicalAvailable=true;public static ushort FailVk;public static double FailAt;public static readonly bool[] PhysicalSnapshotHeld=new bool[256];public static readonly Dictionary<long,HashSet<ushort>> Groups=new();static readonly HashSet<ushort> held=new();static readonly long Epoch=DateTime.Now.Ticks;public static void Reset(){Groups.Clear();held.Clear();Array.Clear(PhysicalSnapshotHeld,0,PhysicalSnapshotHeld.Length);Healthy=true;FailVk=0;FailAt=0;}public static SkyHook.KeyLabel KeyLabelFor(ushort vk)=>SkyHook.KeyLabel.Unknown;public static bool TrySnapshotPhysicalKeys(byte[] state){for(int i=0;i<state.Length&&i<PhysicalSnapshotHeld.Length;i++)state[i]=PhysicalSnapshotHeld[i]?(byte)128:(byte)0;return PhysicalAvailable;}public static bool Inject(ushort k,bool p,double d,out long tick){if(k==FailVk&&d==FailAt){tick=0;Healthy=false;ManagedInput.MarkNativeKeysForCleanup();return false;}tick=Epoch+10000+(long)(d*100);if(!Groups.TryGetValue(tick,out var group))Groups[tick]=group=new();if(p){if(held.Add(k))group.Add(k);}else held.Remove(k);return true;} }
+static class AsyncInputManager{public static readonly HashSet<AsyncKeyCode> keyMask=new(),keyDownMask=new(),keyUpMask=new(),frameDependentKeyMask=new(),frameDependentKeyDownMask=new(),frameDependentKeyUpMask=new();}
 static class QuartzLiveBridge{public static void Edge(ushort k,bool p){} }
 static class ReplayInputBridge{public static void Edge(ushort k,bool p){} }
 namespace Features.VideoRender{static class RenderOverlayCapture{public static void QuartzKey(ushort k,bool p){}}}
@@ -452,6 +524,7 @@ enum KeyCode{Q,W,R,Escape,LeftArrow,RightArrow,UpArrow,DownArrow,LeftShift,Right
 static class KeyViewerBridge{public static int CachedNativeVk(KeyCode k)=>k switch{KeyCode.Q=>81,KeyCode.W=>87,_=>(int)k};}
 static class RDInputType_Keyboard{public static readonly KeyCode[] LeftKeys={KeyCode.Q};public static readonly KeyCode[] RightKeys={KeyCode.W};public static readonly KeyCode[] ConfirmKeys={KeyCode.Q};}
 namespace SpectreReplay{static class SpectreState{public static bool is_playing=true;}}
+namespace SkyHook{enum KeyLabel{Unknown}}
 namespace UnityEngine{static class Time{public static int frameCount=7;}static class Debug{public static void Log(string s){}public static void LogException(Exception e){}}}
 """.Replace("__CHECKS__",Checks).Replace("__MEMBERS__",members).Replace("__LOOP__",loop)
             .Replace("__CLEAR_KEYS__",clearKeys);
@@ -495,12 +568,18 @@ namespace UnityEngine{public struct Color{public float r,g,b;public Color(float 
     private static string SampleFixture()
     {
         return """
-using System;using UnityEngine;
+using System;using System.Collections.Generic;using UnityEngine;
 public static class Fixture{
 __CHECKS__
-static bool _dllMissing;static int GetKeyboardState(byte[] b)=>throw new DllNotFoundException();
+static bool _dllMissing;static bool FailNative;
+static int GetKeyboardState(byte[] b){if(FailNative)throw new DllNotFoundException();b[90]=128;return 0;}
 __SAMPLE__
-public static string[] Run(){var b=new byte[256];b[97]=128;SampleKeyState(b);
+public static string[] Run(){var failedNative=new byte[256];failedNative[90]=128;UnityEngine.Input.Down=new HashSet<KeyCode>{KeyCode.A};
+ bool fallback=SampleKeyState(failedNative);
+ Check(fallback&&failedNative[65]==128&&failedNative[90]==0,
+  "F28 GetKeyboardState 返回失败后清掉旧快照并回退 Unity 输入");
+ FailNative=true;UnityEngine.Input.Down=new HashSet<KeyCode>{KeyCode.A,KeyCode.Z,KeyCode.UpArrow,KeyCode.LeftShift};
+ var b=new byte[256];b[97]=128;SampleKeyState(b);
  Check(b[65]==128&&b[90]==128&&b[38]==128&&b[160]==128&&b[97]==0,
   "F27 Unity字母/方向键/Shift同源转换到VK，清理陈旧采样");return Lines.ToArray();}
 }
@@ -508,7 +587,7 @@ static class KeyViewerBridge{
 static int CachedNativeVk(KeyCode c)=>c switch{KeyCode.A=>65,KeyCode.Z=>90,KeyCode.UpArrow=>38,KeyCode.LeftShift=>160,_=>-1};
 __TO_VK__
 }
-namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}static class Input{public static bool GetKey(KeyCode k)=>k!=KeyCode.None;}}
+namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}static class Input{public static HashSet<KeyCode> Down=new();public static bool GetKey(KeyCode k)=>Down.Contains(k);}}
 """.Replace("__CHECKS__",Checks)
             .Replace("__SAMPLE__",Method(Type("Features/Replay/Runtime/KeyboardSimulation.cs","KeyboardSimulation"),"SampleKeyState"))
             .Replace("__TO_VK__",Method(Type("Features/Replay/Runtime/KeyViewerBridge.cs","KeyViewerBridge"),"ToNativeVk"));

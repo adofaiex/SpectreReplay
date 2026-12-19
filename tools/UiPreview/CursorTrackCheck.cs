@@ -28,6 +28,7 @@ namespace UiPreview
             fail += UnknownTrailerIgnored();
             fail += RejectsFutureVersion();
             fail += RejectsHugeCount();
+            fail += RejectsMalformedSamples();
             fail += SamplerChecks();
             if (fail == 0) Console.WriteLine("    ✓ 指针轨迹全部通过");
             return fail;
@@ -181,6 +182,52 @@ namespace UiPreview
             catch (Exception ex)
             {
                 return ReportException("⑸ 轨迹段 count 防护", ex);
+            }
+        }
+
+        /// <summary>轨迹被二分采样：非有限坐标和逆序时间必须在解码时拒绝。</summary>
+        private static int RejectsMalformedSamples()
+        {
+            try
+            {
+                byte[] valid = PayloadWithTrack(out _);
+                try { ReplayDecoder.Decode(ReplayCompression.Compress(valid)); }
+                catch (Exception ex)
+                {
+                    return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验",
+                        new List<string> { "合法升序轨迹被拒绝：" + ex.Message });
+                }
+                int at = IndexOfBytes(valid, MousePtsMagic);
+                if (at < 0) return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验", new List<string> { "找不到轨迹段，测试无效" });
+
+                byte[] nonFinite = (byte[])valid.Clone();
+                Array.Copy(BitConverter.GetBytes(float.NaN), 0, nonFinite, at + 16 + 8, 4);
+                if (!RejectsSamplePayload(nonFinite, "non-finite coordinates"))
+                    return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验", new List<string> { "NaN 坐标未被拒绝" });
+
+                byte[] decreasing = (byte[])valid.Clone();
+                Array.Copy(BitConverter.GetBytes(-3.0), 0, decreasing, at + 16 + 16, 8);
+                if (!RejectsSamplePayload(decreasing, "decreasing song position"))
+                    return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验", new List<string> { "逆序时间未被拒绝" });
+
+                return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验（非有限坐标 / 逆序时间）", new List<string>());
+            }
+            catch (Exception ex)
+            {
+                return ReportException("CURSOR-VALIDATION ⑸b 轨迹样本校验", ex);
+            }
+        }
+
+        private static bool RejectsSamplePayload(byte[] payload, string expectedMessage)
+        {
+            try
+            {
+                ReplayDecoder.Decode(ReplayCompression.Compress(payload));
+                return false;
+            }
+            catch (InvalidDataException ex)
+            {
+                return (ex.Message ?? "").IndexOf(expectedMessage, StringComparison.OrdinalIgnoreCase) >= 0;
             }
         }
 

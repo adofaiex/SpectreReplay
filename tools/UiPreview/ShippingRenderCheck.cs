@@ -26,6 +26,18 @@ internal static class ShippingRenderCheck
         int fail = Fixture("F17", () => SubmissionSource(encoder, job) + SubmissionFixture);
         fail += Fixture("F18", () => ProbeSource(encoder, page, render) + ProbeFixture);
         fail += Fixture("F19", () => AudioSource(audio, job) + AudioFixture);
+        var audioConstructor = Class(audio, "VideoAudioTrack").Members.OfType<ConstructorDeclarationSyntax>().Single();
+        string constructorBody = audioConstructor.Body?.ToFullString() ?? string.Empty;
+        int headerAt = constructorBody.IndexOf("WriteHeader(0);", StringComparison.Ordinal);
+        int catchAt = headerAt < 0 ? -1 : constructorBody.IndexOf("catch", headerAt, StringComparison.Ordinal);
+        int disposeAt = catchAt < 0 ? -1 : constructorBody.IndexOf("opened?.Dispose()", catchAt, StringComparison.Ordinal);
+        int rethrowAt = disposeAt < 0 ? -1 : constructorBody.IndexOf("throw;", disposeAt, StringComparison.Ordinal);
+        bool constructorFailureClosesFile = headerAt >= 0 && catchAt > headerAt
+            && constructorBody.IndexOf("file = null;", catchAt, StringComparison.Ordinal) > catchAt
+            && disposeAt > catchAt && rethrowAt > disposeAt;
+        Console.WriteLine("    " + (constructorFailureClosesFile ? "✓" : "✗")
+            + " AUDIO-CTOR-CLEANUP AudioRenderer WAV 头写入失败时构造函数关闭已打开文件");
+        if (!constructorFailureClosesFile) fail++;
         fail += Fixture("F20", () => RateSource(job, clock, settings) + RateFixture);
         return fail;
     }

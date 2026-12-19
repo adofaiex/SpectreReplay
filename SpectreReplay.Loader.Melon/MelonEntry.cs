@@ -165,7 +165,8 @@ namespace SpectreReplay.Loader.Melon
                     {
                         var info = mod.Info;
                         return "[" + (info.Name ?? "?") + "] v" + (info.Version ?? "?")
-                            + " by " + (info.Author ?? "?") + " : Enabled";
+                            + " by " + (info.Author ?? "?")
+                            + " : enabled state unknown (registered=" + mod.Registered + ")";
                     }).ToArray();
                 }
                 catch (Exception ex)

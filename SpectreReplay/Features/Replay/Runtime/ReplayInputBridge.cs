@@ -237,7 +237,10 @@ internal static class ReplayInputBridge
                 MethodInfo press = type.GetMethod("OnKeyPressed", Any, null, new[] { typeof(KeyCode) }, null);
                 MethodInfo release = type.GetMethod("OnKeyReleased", Any, null, new[] { typeof(KeyCode) }, null);
 
-                if (start != null && end != null && press != null && release != null)
+                if (start != null && start.IsStatic
+                    && end != null && end.IsStatic
+                    && press != null && press.IsStatic
+                    && release != null && release.IsStatic)
                 {
                     var t = new DriverTarget { Origin = origin, Start = start, End = end, Press = press, Release = release };
                     Targets.Add(t);
@@ -247,10 +250,10 @@ internal static class ReplayInputBridge
                 // 至少有一个方法存在才告警——避免误伤「恰好同名」的无关类型。
                 if (start != null || end != null || press != null || release != null)
                 {
-                    string missing = (start == null ? "OnStartInputs " : "")
-                        + (end == null ? "OnEndInputs " : "")
-                        + (press == null ? "OnKeyPressed " : "")
-                        + (release == null ? "OnKeyReleased" : "");
+                    string missing = (start == null ? "OnStartInputs " : !start.IsStatic ? "OnStartInputs must be static " : "")
+                        + (end == null ? "OnEndInputs " : !end.IsStatic ? "OnEndInputs must be static " : "")
+                        + (press == null ? "OnKeyPressed " : !press.IsStatic ? "OnKeyPressed must be static " : "")
+                        + (release == null ? "OnKeyReleased" : !release.IsStatic ? "OnKeyReleased must be static" : "");
                     Debug.LogWarning("[SpectreReplay] ReplayInput[" + origin + "] 形状不完整，缺 "
                         + missing + "（回放时该键位显示不跟随）");
                 }

@@ -55,6 +55,9 @@ namespace UiPreview
                 && melonEntry.Contains("Main.ShutdownForMelonUnload()", StringComparison.Ordinal)
                 && melonEntry.Contains("MelonMod.RegisteredMelons", StringComparison.Ordinal),
                 "LDR04 MelonLoader adapter provides discovery, metadata, lifecycle and mod list", ref failures);
+            Check(melonEntry.Contains("enabled state unknown (registered=", StringComparison.Ordinal)
+                && !melonEntry.Contains(" : Enabled", StringComparison.Ordinal),
+                "LDR32 Melon Registered 标记不再冒充真实启用状态", ref failures);
 
             string effectRemover = File.ReadAllText(Path.Combine(projectDirectory, "Features", "EffectRemover", "EffectRemover.cs"));
             int deinitStart = melonEntry.IndexOf("public override void OnDeinitializeMelon()", StringComparison.Ordinal);

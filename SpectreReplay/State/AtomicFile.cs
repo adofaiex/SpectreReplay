@@ -18,6 +18,8 @@ namespace SpectreReplay
     /// </summary>
     internal static class AtomicFile
     {
+        private static readonly object WriteLock = new object();
+
         internal static void WriteAllText(string path, string contents)
             => Write(path, tmp => File.WriteAllText(tmp, contents));
 
@@ -55,6 +57,14 @@ namespace SpectreReplay
         }
 
         private static void Write(string path, Action<string> write)
+        {
+            lock (WriteLock)
+            {
+                WriteCore(path, write);
+            }
+        }
+
+        private static void WriteCore(string path, Action<string> write)
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));
 

@@ -170,15 +170,6 @@ public class AudioRecorder : MonoBehaviour
                 recordingFrequency = frequency;
                 maxRecordingLength = duration;
             }
-            if (!string.IsNullOrEmpty(filePath))
-            {
-                initThread = new Thread(InitializeWavFile)
-                {
-                    IsBackground = true,
-                    Priority = ThreadPriority.AboveNormal
-                };
-                initThread.Start(filePath);
-            }
             if (!prewarmed)
             {
                 Debug.Log("未能预先开始录制，可能存在卡顿");
@@ -187,12 +178,22 @@ public class AudioRecorder : MonoBehaviour
             if (!Microphone.IsRecording(microphoneDevice))
             {
                 Debug.Log("开始录制失败！");
-                // 走到这里时 initThread 可能已经打开了 WAV 流（它在上一步就启动了），
-                // 直接 return 会把句柄泄漏在那里：文件删不掉（Windows 上 FileShare.Read
-                // 不含 Delete），下次 StartRecording 也会撞上残留。收尾后再报失败。
+                // 麦克风启动失败时仍需先完成已创建资源的收尾，避免残留句柄让下次
+                // StartRecording 撞上无法删除的 tmp.wav。
                 WaitForInitThread();
                 Cleanup();
                 return false;
+            }
+            if (recordingClip != null && recordingClip.frequency > 0)
+                recordingFrequency = recordingClip.frequency;
+            if (!string.IsNullOrEmpty(filePath))
+            {
+                initThread = new Thread(InitializeWavFile)
+                {
+                    IsBackground = true,
+                    Priority = ThreadPriority.AboveNormal
+                };
+                initThread.Start(filePath);
             }
             isRecording = true;
             processingThread = new Thread(StreamProcessingLoop)

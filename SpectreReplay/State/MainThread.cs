@@ -10,7 +10,7 @@ namespace SpectreReplay;
 // 主线程调度器：后台线程要动 Unity API（UI/GameObject/协程）时经 Run() 转回主线程执行。
 // 泵由隐藏的常驻 MonoBehaviour 每 Update 驱动，mod 开启时 Install、关闭时 Uninstall。
 // - 主线程调用 Run：直接同步执行（零开销路径）
-// - 首次 Install 之前（mod 未开启的极早期）：也直接执行，不排队不等待
+// - 尚未捕获主线程身份时：按未知线程处理并排队，避免外部 API 的极早期后台调用碰 Unity
 // - Install 过之后（含 Uninstall 之后）：一律按「当前线程是不是主线程」判断，
 //   后台线程只会入队、绝不就地执行——否则关模组那一拍留下的收尾线程会撞上
 //   非主线程访问 Unity API
@@ -35,20 +35,27 @@ internal static class MainThread
             Thread main = _mainThread;
             if (main != null)
                 return main == Thread.CurrentThread;
-            // 首次 Install 之前：既没有泵也没有主线程身份，按「就地执行」老语义处理。
+            // 尚未 Install 且身份未知时，不推断当前线程就是主线程。
             PumpBehaviour pump = _pump;
-            return pump == null || pump.ThreadRef == Thread.CurrentThread;
+            // 未捕获主线程身份时必须按未知线程处理，不能把任意后台调用当主线程。
+            // Run 会把动作排队，Install 后由主线程泵执行；启用前没有已运行的游戏状态需要同步改写。
+            return pump != null && pump.ThreadRef == Thread.CurrentThread;
         }
     }
 
     internal static void Install()
     {
         if (_pump != null) return;
-        _mainThread = Thread.CurrentThread;
+        CaptureCurrentThread();
         GameObject go = new GameObject("SpectreMainThread");
         Object.DontDestroyOnLoad(go);
         _pump = go.AddComponent<PumpBehaviour>();
     }
+
+    // Loader initialization runs on Unity's main thread, before public API calls are
+    // handed to other mods. Capture it before the pump is installed so pre-enable
+    // main-thread calls can still run synchronously while worker calls are queued.
+    internal static void CaptureCurrentThread() => _mainThread = Thread.CurrentThread;
 
     internal static void Uninstall()
     {

@@ -20,6 +20,30 @@ namespace SpectreReplay.Pages
     /// </summary>
     internal static partial class Pages
     {
+        private static ReplayData timingAnalysisData;
+        private static object timingAnalysisLevelManager;
+        private static object timingAnalysisFloors;
+        private static int timingAnalysisFloorFingerprint;
+        private static scrConductor timingAnalysisConductor;
+        private static Difficulty timingAnalysisDifficulty;
+        private static float timingAnalysisSpeedTrial;
+        private static double timingAnalysisBpm;
+        private static float timingAnalysisPitch;
+        private static int timingAnalysisRecordingGeneration;
+        private static int timingAnalysisHitCount;
+        private static ReplayAnalyzer.Report timingAnalysisReport;
+        private static bool timingAnalysisCached;
+
+        internal static void InvalidateTimingAnalysisCache()
+        {
+            timingAnalysisCached = false;
+            timingAnalysisData = null;
+            timingAnalysisLevelManager = null;
+            timingAnalysisFloors = null;
+            timingAnalysisConductor = null;
+            timingAnalysisReport = null;
+        }
+
         // ── 回放 ────────────────────────────────────────────────
         internal static void DrawPlayback()
         {
@@ -472,6 +496,7 @@ namespace SpectreReplay.Pages
             // recording's Stop path still saves its own data object.
             PlayActions.StopPlaying();
             PlayActions.StopRecording();
+            InvalidateTimingAnalysisCache();
             data = loaded;
             IsFullRun = data.StartTile.HasValue && data.EndTile.HasValue
                 && data.StartTile == 0
@@ -1363,21 +1388,73 @@ namespace SpectreReplay.Pages
         /// </summary>
         private static void DrawTimingSummary()
         {
-            if (data == null)
-                return;
-            string reason;
-            ReplayAnalyzer.Report rep;
-            try
+            if (data == null || is_recording)
             {
-                rep = ReplayAnalyzer.Analyze(data, out reason);
-            }
-            catch (Exception ex)
-            {
-                // 分析纯属附加信息，任何异常都不该把整个设置页带走
-                // （OnGUI 抛异常 = UMM 收掉整个面板）
-                Debug.LogWarning("[SpectreReplay] 命中误差分析失败：" + ex.Message);
+                InvalidateTimingAnalysisCache();
                 return;
             }
+
+            object levelManager = ADOBase.lm;
+            var floors = ADOBase.lm != null ? ADOBase.lm.listFloors : null;
+            int floorFingerprint = 17;
+            if (floors != null)
+            {
+                unchecked
+                {
+                    floorFingerprint = floorFingerprint * 31 + floors.Count;
+                    for (int i = 0; i < floors.Count; i++)
+                    {
+                        var floor = floors[i];
+                        floorFingerprint = floorFingerprint * 31 + (floor?.speed.GetHashCode() ?? 0);
+                        floorFingerprint = floorFingerprint * 31 + (floor != null && floor.isCCW ? 1 : 0);
+                    }
+                }
+            }
+            scrConductor conductor = ADOBase.conductor;
+            Difficulty difficulty = GCS.difficulty;
+            float speedTrial = GCS.currentSpeedTrial;
+            double bpm = conductor != null ? conductor.bpm : 0.0;
+            float pitch = conductor != null && conductor.song != null ? conductor.song.pitch : 1f;
+            bool cacheHit = timingAnalysisCached
+                && ReferenceEquals(timingAnalysisData, data)
+                && ReferenceEquals(timingAnalysisLevelManager, levelManager)
+                && ReferenceEquals(timingAnalysisFloors, floors)
+                && timingAnalysisFloorFingerprint == floorFingerprint
+                && ReferenceEquals(timingAnalysisConductor, conductor)
+                && timingAnalysisDifficulty == difficulty
+                && timingAnalysisSpeedTrial.Equals(speedTrial)
+                && timingAnalysisBpm.Equals(bpm)
+                && timingAnalysisPitch.Equals(pitch)
+                && timingAnalysisRecordingGeneration == data.RecordingGeneration
+                && timingAnalysisHitCount == data.HitSnapshots.Count;
+            if (!cacheHit)
+            {
+                timingAnalysisData = data;
+                timingAnalysisLevelManager = levelManager;
+                timingAnalysisFloors = floors;
+                timingAnalysisFloorFingerprint = floorFingerprint;
+                timingAnalysisConductor = conductor;
+                timingAnalysisDifficulty = difficulty;
+                timingAnalysisSpeedTrial = speedTrial;
+                timingAnalysisBpm = bpm;
+                timingAnalysisPitch = pitch;
+                timingAnalysisRecordingGeneration = data.RecordingGeneration;
+                timingAnalysisHitCount = data.HitSnapshots.Count;
+                timingAnalysisCached = true;
+                timingAnalysisReport = null;
+                try
+                {
+                    timingAnalysisReport = ReplayAnalyzer.Analyze(data, out _);
+                }
+                catch (Exception ex)
+                {
+                    timingAnalysisCached = false;
+                    Debug.LogWarning("[SpectreReplay] 命中误差分析失败：" + ex.Message);
+                    return;
+                }
+            }
+
+            ReplayAnalyzer.Report rep = timingAnalysisReport;
             if (rep == null)
                 return;
 

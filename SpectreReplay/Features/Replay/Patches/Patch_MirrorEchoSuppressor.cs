@@ -36,6 +36,7 @@
 // 退路断线由 CrossPlatformInputCheck ⑪c 钉住。
 
 global using SpectreReplay.PatchShared;
+using System;
 using UnityEngine;
 
 namespace SpectreReplay.Features.Replay;
@@ -46,8 +47,7 @@ internal static class Patch_MirrorEchoSuppressor
     // ADOFAI 的暂停键：Esc。回放期间唯一放行的用户按键。
     private const int PauseKey = 27;
 
-    [SpectrePatch(typeof(SkyHook.SkyHookManager), "HookCallback", PatchType.Prefix,
-        Feature = FeatureKeys.Replay)]
+    [SpectrePatch(typeof(SkyHook.SkyHookManager), "HookCallback", PatchType.Prefix)]
     internal static bool Prefix(SkyHook.SkyHookEvent ev)
     {
         // 非回放期（含渲染收尾后）一切照旧；Esc 永远放行（暂停必须能用）。
@@ -62,5 +62,18 @@ internal static class Patch_MirrorEchoSuppressor
                 + "键位显示模组的再注入都拦在钩子入口，判定只认合成事件");
         }
         return false;
+    }
+}
+
+// Capture async-recording events at the game event, filtered to the actual SkyHook
+// manager instance so unrelated UnityEvent<SkyHookEvent> users remain untouched.
+internal static class Patch_AsyncRecordingEventCapture
+{
+    [SpectrePatch(typeof(UnityEngine.Events.UnityEvent<SkyHook.SkyHookEvent>), "Invoke", PatchType.Prefix)]
+    internal static void Prefix(UnityEngine.Events.UnityEvent<SkyHook.SkyHookEvent> __instance, SkyHook.SkyHookEvent arg0)
+    {
+        if (!ReferenceEquals(__instance, SkyHook.SkyHookManager.KeyUpdated)
+            || SpectreReplay.SpectreState.is_playing) return;
+        AsyncKeyRecorder.OnKeyUpdated(arg0);
     }
 }

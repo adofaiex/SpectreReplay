@@ -35,6 +35,7 @@ internal static class ReplayPlayer
             _mirrorUsedThisPlayback = false;
             CurrKeyState = new byte[256];
             ManagedInput.Clear();
+            AsyncInputInjector.ResetForPlayback();
             PlayIndex = 0;
             // **这里必须从 0 开始，不能按 songposition_minusi 对齐。**
             // 那一刻 songposition_minusi 还是上一局遗留的陈旧值（Rewind() 只重置
@@ -167,15 +168,22 @@ internal static class ReplayPlayer
     {
         try
         {
-            if (!AsyncInputInjector.Injectable || !AsyncInputInjector.Healthy)
+            if (!AsyncInputInjector.Injectable)
+            {
+                ManagedInput.MarkNativeKeysForCleanup();
                 return;
+            }
             // 用当前钉扎/实时位置都行：这里只关心「事件到达且是抬起」，
             // 时间戳落在现在即可（Inject 内部按 dsp 基准换算）。
             scrConductor conductor = ADOBase.conductor;
-            if (conductor == null || conductor.song == null) return;
+            if (conductor == null || conductor.song == null)
+            {
+                ManagedInput.MarkNativeKeysForCleanup();
+                return;
+            }
             double pos = CurrentSongPosition(conductor, out bool ready);
-            if (!ready) return;
-            AsyncInputInjector.Inject(vk, false, pos);
+            if (!ready || !AsyncInputInjector.Inject(vk, false, pos))
+                ManagedInput.MarkNativeKeysForCleanup();
         }
         catch (Exception ex)
         {

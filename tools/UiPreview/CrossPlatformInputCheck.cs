@@ -118,7 +118,9 @@ namespace UiPreview
                 "⑤c 录制侧直接调了 GetKeyboardState —— 绕过了平台守卫与 Input.GetKey 回退");
             Expect(kbsim.Contains("Input.GetKey("),
                 "⑤c SampleKeyState 没有 Input.GetKey 回退 —— 非 Windows 上录制拿不到任何按键状态");
-
+            Expect(kbsim.Contains("GetKeyboardState(pbKeyState) != 0", StringComparison.Ordinal)
+                && kbsim.Contains("return sampledUnityInput;", StringComparison.Ordinal),
+                "F28 GetKeyboardState 失败后不使用旧状态并回退到 Unity 键盘状态");
             // ⑥ holdKeys 必须是真实键码，不能是 AnyKeyCode(null) 占位。
             Expect(!patch.Contains("new AnyKeyCode(null)"),
                 "⑥ 仍在用 AnyKeyCode(null) 占位 —— 它只骗过 CheckPreHoldFail，不是真实按键");
@@ -266,6 +268,49 @@ namespace UiPreview
                 "⑫a Inject 出现了 `dspTimeSong <= 0.0` —— 检查点起跑时该值为负，异步注入会被整段拒绝");
             Expect(Has(injector, @"Math\.Abs\(evTicks - nowTicks\)"),
                 "⑫a Inject 没有 evTicks 相对 nowTicks 的窗口兜底 —— 任何基准错乱都会灌进陈旧 tick");
+            Expect(Has(injector, @"internal static bool Inject\(ushort vk, bool pressed, double songPosition, out long eventTicks\)\s*\{\s*eventTicks\s*=\s*0;\s*Resolve\(\);\s*if\s*\(_fTimeSec == null \|\| _fTimeSubsecNano == null"),
+                "ASYNC-INJECT-FIELD Inject 缺少 _fTimeSubsecNano 时未在反射写字段前退回托管路径");
+            Expect(Has(injector, @"private static bool Fail\(\)\s*\{\s*_lastFailFrame = Time\.frameCount;\s*_managedFallbackRequired = true;")
+                && Has(injector, @"ManagedInput\.InvalidateNativeTakeover\(\);"),
+                "ASYNC-FAIL-FALLBACK 注入失败后使当前帧切换托管回退");
+            Expect(Has(injector, @"internal static bool Healthy\s*\{\s*get\s*\{\s*if \(_managedFallbackRequired\) return false;")
+                && injector.Contains("_managedFallbackRequired = true;", StringComparison.Ordinal)
+                && !injector.Contains("AsyncInputManager.ClearKeys();", StringComparison.Ordinal)
+                && injector.Contains("internal static void ResetForPlayback()", StringComparison.Ordinal)
+                && player.Contains("AsyncInputInjector.ResetForPlayback();", StringComparison.Ordinal),
+                "ASYNC-FAIL-STICKY 注入失败后保留共享实体输入队列，并在本次回放持续托管回退");
+            string managedInput = SrcUtil.Source(projectRoot, "Features/Replay/Runtime/ManagedInput.cs");
+            string inputPatch = SrcUtil.Source(projectRoot, "Features/Replay/Patches/Patch_InputInjection.cs");
+            string state = SrcUtil.Source(projectRoot, "State/SpectreState.cs");
+            string echoPatch = SrcUtil.Source(projectRoot, "Features/Replay/Patches/Patch_MirrorEchoSuppressor.cs");
+            string asyncRecorder = SrcUtil.Source(projectRoot, "Features/Replay/Runtime/AsyncKeyRecorder.cs");
+            Expect(injector.Contains("ManagedInput.MarkNativeKeysForCleanup();", StringComparison.Ordinal)
+                && inputPatch.Contains("UpdateInput_Postfix", StringComparison.Ordinal)
+                && inputPatch.Contains("ManagedInput.ClearFailedNativeKeys();", StringComparison.Ordinal)
+                && managedInput.Contains("AsyncInputManager.keyMask.Remove(key);", StringComparison.Ordinal)
+                && managedInput.Contains("if (!hasPhysicalSnapshot) return;", StringComparison.Ordinal)
+                && managedInput.Contains("(PhysicalKeySnapshot[vk] & 0x80) != 0", StringComparison.Ordinal)
+                && injector.Contains("return KeyboardSimulation.SampleKeyState(state);", StringComparison.Ordinal)
+                && state.Contains("AsyncKeyRecorder.ResumeCapture();", StringComparison.Ordinal)
+                && state.Contains("AsyncKeyRecorder.PauseCapture();", StringComparison.Ordinal)
+                && !state.Contains("KeyUpdated.AddListener", StringComparison.Ordinal)
+                && !state.Contains("KeyUpdated.RemoveListener", StringComparison.Ordinal)
+                && asyncRecorder.Contains("if (!_accepting) return;", StringComparison.Ordinal),
+                "ASYNC-FAIL-RELEASE 失败回退后清理回放原生持键，不遗留卡住的按键");
+            int captureStart = echoPatch.IndexOf("internal static class Patch_AsyncRecordingEventCapture", StringComparison.Ordinal);
+            string capturePatch = captureStart < 0 ? string.Empty : echoPatch.Substring(captureStart);
+            Expect(capturePatch.Contains("typeof(UnityEngine.Events.UnityEvent<SkyHook.SkyHookEvent>)", StringComparison.Ordinal)
+                && capturePatch.Contains("ReferenceEquals(__instance, SkyHook.SkyHookManager.KeyUpdated)", StringComparison.Ordinal)
+                && capturePatch.Contains("AsyncKeyRecorder.OnKeyUpdated(arg0);", StringComparison.Ordinal)
+                && !capturePatch.Contains("Feature =", StringComparison.Ordinal)
+                && state.Contains("UseAsyncInput = true;", StringComparison.Ordinal),
+                "ASYNC-HOOK-CAPTURE 在常开入口仅观察游戏 KeyUpdated，不随 Replay feature 开关重订阅");
+            Expect(asyncRecorder.Contains("if (!_accepting) return;", StringComparison.Ordinal),
+                "ASYNC-HOOK-CAPTURE 录制关闭时仍拒收常驻事件源捕获");
+            Expect(injector.Contains("ManagedInput.MarkNativeKeyForCleanup(vk);", StringComparison.Ordinal)
+                && injector.IndexOf("SkyHook.SkyHookManager.KeyUpdated.Invoke", StringComparison.Ordinal)
+                    < injector.IndexOf("ManagedInput.MarkNativeKeyForCleanup(vk);", StringComparison.Ordinal),
+                "F14o UnityEvent 后续监听器抛异常时也标记已部分入队的当前回放键");
             Expect(player.Contains("MaxEventsPerFrame"),
                 "⑫b PumpInput 没有单帧事件上限 —— 游标积压时整段会在同一帧内重放");
             // 上限只许限速，不许丢弃：曾经在触顶后 SeekKeyEvents(songPosition)，

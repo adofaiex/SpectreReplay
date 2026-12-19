@@ -297,13 +297,28 @@ internal static class ReplayDecoder
                 $"CursorTrack version {ver} too new (known: {ReplayConstants.CursorTrackVersion})");
         var count = ReadCount(r, MinCursorSampleBytes);
         var track = NewRecordList<CursorSample>(count);
+        double previousPosition = double.NegativeInfinity;
         for (int i = 0; i < count; i++)
+        {
+            double songPosition = r.ReadDouble();
+            float x = r.ReadSingle();
+            float y = r.ReadSingle();
+            if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)
+                || songPosition < previousPosition
+                || float.IsNaN(x) || float.IsInfinity(x)
+                || float.IsNaN(y) || float.IsInfinity(y))
+            {
+                throw new InvalidDataException(
+                    $"CursorSample[{i}] has non-finite coordinates or decreasing song position");
+            }
+            previousPosition = songPosition;
             track.Add(new CursorSample
             {
-                SongPosition = r.ReadDouble(),
-                X = r.ReadSingle(),
-                Y = r.ReadSingle()
+                SongPosition = songPosition,
+                X = x,
+                Y = y
             });
+        }
         return track;
     }
 

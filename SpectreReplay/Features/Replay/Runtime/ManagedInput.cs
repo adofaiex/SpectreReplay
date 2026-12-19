@@ -54,6 +54,8 @@ internal static class ManagedInput
     // State actually consumed by the native queue, not the final state pumped this frame.
     private static readonly bool[] NativeHeld = new bool[256];
     private static readonly long[] NativeHeldTick = new long[256];
+    private static readonly bool[] FailedNativeReleases = new bool[256];
+    private static readonly byte[] PhysicalKeySnapshot = new byte[256];
     private static readonly List<TickEvent> InjectedEvents = new();
     private static readonly HashSet<long> NativeFallbackTicks = new();
     private static readonly bool[] CollisionPressSource = new bool[256];
@@ -111,6 +113,53 @@ internal static class ManagedInput
                     && AsyncInputInjector.Healthy;
             }
             return _takeover;
+        }
+    }
+
+    // A failed synthetic injection changes Healthy within the current frame.
+    // Drop the cached native-route decision so subsequent RDInput queries in this
+    // frame fall back to the managed event state.
+    internal static void InvalidateNativeTakeover() => _takeoverFrame = -1;
+
+    internal static void MarkNativeKeysForCleanup()
+    {
+        Array.Copy(NativeHeld, FailedNativeReleases, NativeHeld.Length);
+        foreach (TickEvent edge in InjectedEvents)
+        {
+            if (edge.Vk >= FailedNativeReleases.Length || edge.Tick < NativeHeldTick[edge.Vk]) continue;
+            FailedNativeReleases[edge.Vk] = edge.HeldAfter;
+        }
+    }
+
+    internal static void MarkNativeKeyForCleanup(ushort vk)
+    {
+        if (vk < FailedNativeReleases.Length)
+            FailedNativeReleases[vk] = true;
+    }
+
+    internal static void ClearFailedNativeKeys()
+    {
+        bool hasFailedNativeRelease = false;
+        for (int i = 0; i < FailedNativeReleases.Length; i++)
+        {
+            if (!FailedNativeReleases[i]) continue;
+            hasFailedNativeRelease = true;
+            break;
+        }
+        if (!hasFailedNativeRelease) return;
+
+        bool hasPhysicalSnapshot = AsyncInputInjector.TrySnapshotPhysicalKeys(PhysicalKeySnapshot);
+        if (!hasPhysicalSnapshot) return;
+        for (ushort vk = 0; vk < FailedNativeReleases.Length; vk++)
+        {
+            if (!FailedNativeReleases[vk]) continue;
+            if ((PhysicalKeySnapshot[vk] & 0x80) != 0) continue;
+            AsyncKeyCode key = new AsyncKeyCode(vk, AsyncInputInjector.KeyLabelFor(vk));
+            AsyncInputManager.keyMask.Remove(key);
+            AsyncInputManager.frameDependentKeyMask.Remove(key);
+            NativeHeld[vk] = false;
+            NativeHeldTick[vk] = 0;
+            FailedNativeReleases[vk] = false;
         }
     }
 
@@ -361,7 +410,7 @@ internal static class ManagedInput
     {
         var list = new List<ushort>();
         for (int vk = 0; vk < Held.Length; vk++)
-            if (Held[vk]) list.Add((ushort)vk);
+            if (Held[vk] || FailedNativeReleases[vk]) list.Add((ushort)vk);
         return list;
     }
 
@@ -466,8 +515,8 @@ internal static class ManagedInput
             case ButtonState.WentDown: return PressedFrame[vk] == frame;
             case ButtonState.IsDown: return Held[vk];
             case ButtonState.WentUp: return ReleasedFrame[vk] == frame;
-            // IsUp 在游戏里的实现是 `!Input.GetKey(key)`，对全部键求反没有意义
-            // （会返回几百个"没按的键"），回放不提供。
+            // IsUp 的动作查询由 Patch_InputInjection 保留给游戏自己的 isReleaseCount
+            // 列表。这里保留 false，避免把「所有没有按住的 VK」伪造成按键列表。
             default: return false;
         }
     }

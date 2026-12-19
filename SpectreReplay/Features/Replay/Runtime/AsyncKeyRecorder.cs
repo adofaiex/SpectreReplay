@@ -15,7 +15,6 @@ internal static class AsyncKeyRecorder
     private static readonly ConcurrentQueue<SkyHookEvent> Pending = new();
     private static readonly object EventGate = new();
     private static bool _accepting;
-    private static int _listenerGeneration;
     // 来源持键由同步快照建立；交接期间的原始边沿可回溯修正快照，不能直接丢弃。
     private static readonly bool[] HeldAtLastEdge = new bool[256];
     private static bool _hasClock, _clockWarningShown;
@@ -55,7 +54,7 @@ internal static class AsyncKeyRecorder
         lock (EventGate)
         {
             DiscardPending();
-            _accepting = true;
+            _accepting = UseAsyncInput;
         }
         Array.Clear(HeldAtLastEdge, 0, HeldAtLastEdge.Length);
         _hasClock = false;
@@ -67,6 +66,10 @@ internal static class AsyncKeyRecorder
     internal static void EndRecording()
     {
         // 最终排空已关闭事件接纳，不再需要交接历史；不要静态保留旧会话及录音。
+        lock (EventGate)
+        {
+            _accepting = false;
+        }
         synchronousHandoff = null;
     }
 
@@ -76,34 +79,22 @@ internal static class AsyncKeyRecorder
     private static readonly Comparison<SkyHookEvent> ByEventTick = (a, b)
         => a.GetTimeInTicks().CompareTo(b.GetTimeInTicks());
 
-    // 每次订阅使用独立代际，RemoveListener 前已在途的旧回调不能跨开关复活。
-    internal static UnityEngine.Events.UnityAction<SkyHookEvent> CreateListener()
+    internal static void ResumeCapture()
     {
         lock (EventGate)
         {
-            int generation = ++_listenerGeneration;
             _accepting = true;
-            return keyEvent =>
-            {
-                lock (EventGate)
-                {
-                    if (generation != _listenerGeneration) return;
-                    OnKeyUpdated(keyEvent);
-                }
-            };
         }
     }
 
-    internal static void PauseListener()
+    internal static void PauseCapture()
     {
         lock (EventGate)
         {
             _accepting = false;
-            _listenerGeneration++;
         }
     }
 
-    // SkyHookManager.KeyUpdated 回调（事件线程）
     internal static void OnKeyUpdated(SkyHookEvent keyEvent)
     {
         // 鼠标不参与键盘回放

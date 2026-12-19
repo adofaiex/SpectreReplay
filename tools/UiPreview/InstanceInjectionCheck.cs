@@ -41,6 +41,13 @@ namespace UiPreview
                 Console.WriteLine("    ✗ 加载游戏程序集失败：" + ex.Message);
                 return 1;
             }
+            Assembly skyHook = null;
+            string skyDll = Path.Combine(Path.GetDirectoryName(dll), "SkyHook.Unity.dll");
+            if (File.Exists(skyDll))
+            {
+                try { skyHook = Assembly.LoadFrom(skyDll); }
+                catch (Exception ex) { Console.WriteLine("    · SkyHook.Unity.dll 加载失败（按缺失处理）:" + ex.Message); }
+            }
 
             var rows = new List<(string file, string target, bool isStatic, bool found)>();
             foreach (var f in Directory.GetFiles(projectRoot, "*.cs", SearchOption.AllDirectories))
@@ -82,13 +89,14 @@ namespace UiPreview
                     }
                     if (sig == null || !sig.Contains("__instance")) continue;
 
-                    Type t = game.GetType(typeName);
+                    Type t = game.GetType(typeName) ?? skyHook?.GetType(typeName);
                     if (t == null)
                     {
                         // **补一次按简单名查找。** 源码写 typeof(LevelData) 时解析出来
                         // 只有简单名，而 GetType 要全限定名——目标在 ADOFAI 命名空间下
                         // 就会查不到，把"检查器的盲区"误报成"补丁挂不上"。
                         t = FindTypeBySimpleName(game, typeName);
+                        if (t == null && skyHook != null) t = FindTypeBySimpleName(skyHook, typeName);
                     }
                     bool found = false, isStatic = false;
                     if (t != null)

@@ -233,6 +233,7 @@ internal static class ReviewRegressionCheck
         string localAppeared = BlockAfter(restoreConfig, "if (File.Exists(localPath) &&");
         string configConflict = BlockAfter(localAppeared, "if (SteamCloud.Exists(RemoteConfigName))");
         string restoreTimeout = BlockAfter(Body(cloudState, "RestoreWhenReady"), "if (!SteamCloud.Ready)");
+        string restoreAsync = Body(cloudState, "DoRestoreOnceAsync");
         bool r40Startup = Body(cloudState, "RestoreOnStartup").Contains("BeginConfigRestoreWindow();", StringComparison.Ordinal)
             && Body(cloudState, "BeginConfigRestoreWindow").Contains("_configLocalMissingAtStartup = string.IsNullOrEmpty(localPath) || !File.Exists(localPath);", StringComparison.Ordinal);
         bool r40Conflict = Before(restoreConfig, "if (!_configLocalMissingAtStartup)", "_configRestoreSettled = true;")
@@ -241,13 +242,34 @@ internal static class ReviewRegressionCheck
         bool r40Timeout = !string.IsNullOrEmpty(restoreTimeout)
             && restoreTimeout.Contains("yield break;", StringComparison.Ordinal)
             && restoreTimeout.Contains("需手动上传确认本地配置", StringComparison.Ordinal)
+            && restoreTimeout.Contains("_configRestoreScheduled = false;", StringComparison.Ordinal)
             && !restoreTimeout.Contains("_configRestoreSettled = true;", StringComparison.Ordinal)
             && !uploadGate.Contains("Time.realtimeSinceStartup > 90f", StringComparison.Ordinal);
-        if (!r40Startup || !r40Conflict || !r40Timeout)
+        bool r40RetryableFailure = restoreAsync.Contains("if (generation == _restoreGeneration) _configRestoreScheduled = false;", StringComparison.Ordinal)
+            && restoreAsync.Contains("restoreFailures > 0 || !_configRestoreSettled", StringComparison.Ordinal);
+        int configRestoreCall = restoreAsync.IndexOf("RestoreConfigIfMissing();", StringComparison.Ordinal);
+        int disabledConfigGate = configRestoreCall < 0
+            ? -1 : restoreAsync.IndexOf("if (!StartupRestoreAllowed(generation))", configRestoreCall, StringComparison.Ordinal);
+        int disabledConfigClear = disabledConfigGate < 0
+            ? -1 : restoreAsync.IndexOf("_configRestoreScheduled = false;", disabledConfigGate, StringComparison.Ordinal);
+        int disabledConfigExit = disabledConfigGate < 0
+            ? -1 : restoreAsync.IndexOf("yield break;", disabledConfigGate, StringComparison.Ordinal);
+        bool configDisabledReleasesSchedule = disabledConfigGate >= 0 && disabledConfigClear > disabledConfigGate
+            && disabledConfigExit > disabledConfigClear;
+        int replayRestoreCall = restoreAsync.IndexOf("yield return RestoreMissingRoutine(", StringComparison.Ordinal);
+        string restoreBeforeReplays = replayRestoreCall < 0 ? string.Empty : restoreAsync.Substring(0, replayRestoreCall);
+        bool replayRestoreIndependent = Before(restoreAsync, "RestoreConfigIfMissing();", "yield return RestoreMissingRoutine(")
+            && !restoreBeforeReplays.Contains("if (!_configRestoreSettled)", StringComparison.Ordinal);
+        if (!r40Startup || !r40Conflict || !r40Timeout || !r40RetryableFailure || !replayRestoreIndependent || !configDisabledReleasesSchedule)
             Console.WriteLine("    R40 detail: startup=" + r40Startup + " conflict=" + r40Conflict + " timeout=" + r40Timeout
-                + " conflictBlock=" + configConflict.Replace("\r", "").Replace("\n", " "));
-        Check(r40Startup && r40Conflict && r40Timeout,
+                + " retryableFailure=" + r40RetryableFailure + " replayIndependent=" + replayRestoreIndependent
+                + " configDisabledReleasesSchedule=" + configDisabledReleasesSchedule);
+        Check(r40Startup && r40Conflict && r40Timeout && r40RetryableFailure,
             "R40 启动期间本地配置与云端冲突时不因超时自动覆盖备份");
+        Check(replayRestoreIndependent,
+            "CLOUD-REPLAY-INDEPENDENT 云配置冲突不阻断互不覆盖的云回放文件恢复");
+        Check(configDisabledReleasesSchedule,
+            "CLOUD-RESTORE-RETRY 配置恢复关闭启动回填后释放调度标记，允许随后重新启用");
 
         string player = Read("Features/Replay/Runtime/ReplayPlayer.cs");
         Check(player.Contains("private static bool _mirrorUsedThisPlayback;", StringComparison.Ordinal)
@@ -269,6 +291,12 @@ internal static class ReviewRegressionCheck
         string cloudPanel = Read("Pages/CloudPanel.cs");
         Check(Body(cloudPanel, "CloudErrorText").Contains("case \"body_conflict\":", StringComparison.Ordinal),
             "R61 同名云回放冲突提示翻译为用户可读文案");
+        string saveOperation = Read("Features/Replay/Runtime/ReplaySaveOperation.cs");
+        string noSound = BlockAfter(saveOperation, "if (!withSound)");
+        Check(noSound.Contains("data.KeybdAudio = default;", StringComparison.Ordinal)
+            && noSound.Contains("data.KeybdSoundFileName = null;", StringComparison.Ordinal)
+            && noSound.Contains("data.KeybdSoundHash = null;", StringComparison.Ordinal),
+            "SAVE-NO-SOUND withSound=false 清除旁挂 WAV 元数据");
 
         string renderJob = Read("Features/VideoRender/Pipeline/VideoRenderJob.cs");
         string rescue = Body(renderJob, "RescueMuxFailure");

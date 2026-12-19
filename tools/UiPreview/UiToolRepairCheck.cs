@@ -87,6 +87,8 @@ internal static class UiToolRepairCheck
             Check(results[1], "UT10 三个时间轴输入框聚焦时捕获输入且停止旧拖拽，失焦恢复");
             Check(results[2], "UT11 焦点捕获经真实RDInput补丁阻断托管/原生玩法输入，保留界面动作");
             Check(results[3], "UT12 时间轴隐藏切换和显示时自动跟随语言，刷新标题、选区和提示且保留输入");
+            Check(results[4], "UT13 回放时 IsUp 保留游戏原始 release-count 结果");
+            Check(results[5], "UT14 时间轴捕获期间 IsUp 也必须清空游戏输入列表");
         }, "UT09 时间轴隐藏路径执行");
         const string charSource = """
 char quote = '"'; // remove-one
@@ -351,6 +353,21 @@ public class Fixture
             count = 7; GetMain_Postfix(ref count, ButtonState.IsDown);
             blocked &= count == (native ? 7 : 3);
         }
+        ManagedInput.Active = true; ManagedInput.NativeTakeover = false; TimelineController.Captured = false;
+        int isUpCount = 17; GetMain_Postfix(ref isUpCount, ButtonState.IsUp);
+        bool isUpAction = true; GetState_Postfix(ref isUpAction, InputAction.Action1, ButtonState.IsUp);
+        var oldIsUpKeys = new System.Collections.Generic.List<AnyKeyCode> { new AnyKeyCode() };
+        GetStateKeys_PostfixOld(ref oldIsUpKeys, ButtonState.IsUp);
+        var isUpKeys = new System.Collections.Generic.List<AnyKeyCode> { new AnyKeyCode() };
+        GetStateKeys_Postfix(isUpKeys, ButtonState.IsUp);
+        bool isUpPreserved = isUpCount == 17 && isUpAction && oldIsUpKeys.Count == 1 && isUpKeys.Count == 1;
+        blocked &= isUpPreserved;
+        TimelineController.Captured = true;
+        var capturedIsUpKeys = new System.Collections.Generic.List<AnyKeyCode> { new AnyKeyCode() };
+        GetStateKeys_Postfix(capturedIsUpKeys, ButtonState.IsUp);
+        var capturedOldIsUpKeys = new System.Collections.Generic.List<AnyKeyCode> { new AnyKeyCode() };
+        GetStateKeys_PostfixOld(ref capturedOldIsUpKeys, ButtonState.IsUp);
+        bool capturedIsUpCleared = capturedIsUpKeys.Count == 0 && capturedOldIsUpKeys.Count == 0;
         ManagedInput.Active = false; TimelineController.Captured = true;
         int inactive = 7; GetMain_Postfix(ref inactive, ButtonState.IsDown);
         blocked &= inactive == 7;
@@ -374,7 +391,7 @@ public class Fixture
         Loc.Language = "fr";
         overlay.Update();
         localized &= Matches("fr") && overlay._selStartField == editing && editing.isFocused && editing.text == "0012";
-        return new[] { result, focused, blocked, localized };
+        return new[] { result, focused, blocked, localized, isUpPreserved, capturedIsUpCleared };
     }
 }
 class Canvas { public bool enabled; }
@@ -400,7 +417,7 @@ static class Settings { public static bool TimelineOn; }
 static class SpectreState { public static bool PlayMode; }
 static class ReplayPlayer { public static bool TryGetSongPosition(out double value) { value = 1; return true; } }
 class AnyKeyCode { }
-enum ButtonState { IsDown }
+enum ButtonState { IsDown, IsUp }
 enum InputAction { Action1, Action2, Confirm, Left, Right, Up, Down, LeftAlt, RightAlt, FaceUp, FaceLeft, Cancel }
 static class ManagedInput
 {

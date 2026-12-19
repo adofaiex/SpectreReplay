@@ -101,7 +101,14 @@ internal sealed class ReplaySaveOperation
                 }
                 catch (Exception ex) { AudioFailed = true; Error = ex.ToString(); }
             }
-            if (!withSound) data.KeybdAudio = default;
+            if (!withSound)
+            {
+                data.KeybdAudio = default;
+                // without_sound 同时删除旁挂 WAV。清掉元数据，否则刚写出的回放
+                // 仍会声称自己带键音，下一次加载会去寻找已经删除的文件。
+                data.KeybdSoundFileName = null;
+                data.KeybdSoundHash = null;
+            }
             string originalName = data.FileName;
             if (!TryWriteUnique(originalName))
             {

@@ -974,6 +974,34 @@ namespace UiPreview
                 "㉕b Accuracy 必须由判定分布还原(老回放没存这个字段，另存会显示占位符)",
                 "Features\\Replay\\Data\\ReplayFileInfo.cs",
                 s => s.Contains("HitMarginCompat.Accuracy(info.JudgmentCounts)", StringComparison.Ordinal));
+            string timingState = SrcUtil.Source(projectRoot, "State/SpectreState.cs");
+            string timingMain = SrcUtil.Source(projectRoot, "Main.cs");
+            fail += Check(projectRoot,
+                "㉕c 命中误差分析按回放与判定上下文缓存，不能在每个 IMGUI 绘制趟重算",
+                "Pages\\Pages.cs",
+                s => MethodBody(s, "DrawTimingSummary") is string timing
+                    && timing.Contains("data == null || is_recording", StringComparison.Ordinal)
+                    && MethodBody(s, "InvalidateTimingAnalysisCache") is string clearCache
+                    && clearCache.Contains("timingAnalysisData = null;", StringComparison.Ordinal)
+                    && clearCache.Contains("timingAnalysisReport = null;", StringComparison.Ordinal)
+                    && MethodBody(s, "ApplyLoadedReplay").Contains("InvalidateTimingAnalysisCache();", StringComparison.Ordinal)
+                    && MethodBody(timingState, "UnloadReplay").Contains("Pages.InvalidateTimingAnalysisCache();", StringComparison.Ordinal)
+                    && MethodBody(timingState, "StartRecording").Contains("Pages.InvalidateTimingAnalysisCache();", StringComparison.Ordinal)
+                    && MethodBody(timingMain, "Teardown").Contains("Pages.InvalidateTimingAnalysisCache();", StringComparison.Ordinal)
+                    && timing.Contains("if (!cacheHit)", StringComparison.Ordinal)
+                    && timing.Contains("ReplayAnalyzer.Analyze(data, out _)", StringComparison.Ordinal)
+                    && timing.Contains("ReferenceEquals(timingAnalysisData, data)", StringComparison.Ordinal)
+                    && timing.Contains("ReferenceEquals(timingAnalysisFloors, floors)", StringComparison.Ordinal)
+                    && timing.Contains("ReferenceEquals(timingAnalysisConductor, conductor)", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisFloorFingerprint == floorFingerprint", StringComparison.Ordinal)
+                    && timing.Contains("floorFingerprint = floorFingerprint * 31 + (floor?.speed.GetHashCode() ?? 0)", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisDifficulty == difficulty", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisSpeedTrial.Equals(speedTrial)", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisBpm.Equals(bpm)", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisPitch.Equals(pitch)", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisRecordingGeneration == data.RecordingGeneration", StringComparison.Ordinal)
+                    && timing.Contains("timingAnalysisHitCount == data.HitSnapshots.Count", StringComparison.Ordinal)
+                    && CountOccurrences(timing, "ReplayAnalyzer.Analyze(") == 1);
             // ㉖ 渲染必须**自己**把回放记录的倍速装回编辑器（2026-10-18 用户报
             //    「等待回放开始超时」且画面没变慢）。
             //
