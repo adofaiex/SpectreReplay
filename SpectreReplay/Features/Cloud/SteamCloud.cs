@@ -357,17 +357,21 @@ namespace SpectreReplay.Features.Cloud
             }
         }
 
-        internal static bool Exists(string remoteName)
+        internal static bool Exists(string remoteName, bool throwOnError = false)
         {
             Ensure();
-            if (_iface == IntPtr.Zero) return false;
+            if (_iface == IntPtr.Zero)
+            {
+                if (throwOnError) throw new InvalidOperationException("not_available");
+                return false;
+            }
             IntPtr name = IntPtr.Zero;
             try
             {
                 name = ToUtf8(remoteName);
                 return SteamAPI_ISteamRemoteStorage_FileExists(_iface, name);
             }
-            catch (Exception) { return false; }
+            catch (Exception) when (!throwOnError) { return false; }
             finally
             {
                 if (name != IntPtr.Zero) Marshal.FreeHGlobal(name);
@@ -406,21 +410,30 @@ namespace SpectreReplay.Features.Cloud
         /// 注意：Auto-Cloud 跟随的 User/*.sav 不在这个 API 视图里，只能看到
         /// 通过本 API 写进去的文件——这正是我们要的隔离。
         /// </summary>
-        internal static List<Entry> List(string prefix)
+        internal static List<Entry> List(string prefix, bool throwOnError = false)
         {
             var result = new List<Entry>();
             Ensure();
-            if (_iface == IntPtr.Zero) return result;
+            if (_iface == IntPtr.Zero)
+            {
+                if (throwOnError) throw new InvalidOperationException("not_available");
+                return result;
+            }
 
             try
             {
                 int count = SteamAPI_ISteamRemoteStorage_GetFileCount(_iface);
+                if (throwOnError && count < 0) throw new InvalidOperationException("invalid_file_count");
                 for (int i = 0; i < count; i++)
                 {
                     int size;
                     IntPtr p = SteamAPI_ISteamRemoteStorage_GetFileNameAndSize(_iface, i, out size);
                     string full = FromUtf8(p);
-                    if (string.IsNullOrEmpty(full)) continue;
+                    if (string.IsNullOrEmpty(full))
+                    {
+                        if (throwOnError) throw new InvalidOperationException("missing_file_name");
+                        continue;
+                    }
                     if (!string.IsNullOrEmpty(prefix)
                         && !full.StartsWith(prefix, StringComparison.Ordinal))
                     {
@@ -440,6 +453,7 @@ namespace SpectreReplay.Features.Cloud
             catch (Exception ex)
             {
                 Debug.LogWarning("[SpectreReplay] 枚举 Steam 云端文件失败：" + ex.Message);
+                if (throwOnError) throw;
             }
             return result;
         }

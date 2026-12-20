@@ -99,7 +99,7 @@ internal static class ReplayPlayer
         // 抬起我们自己按下去的键不需要聚焦也不需要 is_playing：给没按过的
         // 键发 KEYUP 是无操作，按过而漏发才是真滞留。
         bool releaseMirrorKeys = _mirrorUsedThisPlayback;
-        List<ushort> stillHeld = ManagedInput.SnapshotHeld();
+        List<ushort> stillHeld = ManagedInput.SnapshotHeld(includePendingReleases: true);
         is_playing = false;
         for (int i = 0; i < stillHeld.Count; i++)
             ReleaseLeakedKey(stillHeld[i]);

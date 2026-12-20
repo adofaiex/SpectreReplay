@@ -295,6 +295,7 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
             + "\n" + string.Join("\n", managed.Members.OfType<StructDeclarationSyntax>().Where(s => s.Identifier.ValueText == "TickEvent"))
             + "\n" + managed.Members.OfType<PropertyDeclarationSyntax>().Single(m => m.Identifier.ValueText == "NativeTakeover")
             + "\n" + string.Join("\n", new[] { "Note", "TrackSource", "Clear", "Restore", "ClearNativeEvents", "SnapshotHeld", "IsHeldVk", "Count", "Append", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "TryGetNativeTickPresses", "MatchesNativeTick", "MarkNativeKeysForCleanup", "ClearFailedNativeKeys", "ToNativeVk" }.Select(n => Method(managed,n)))
+            + "\n" + Method(managed, "MarkNativeKeyForCleanup")
             + "\n" + string.Join("\n", managed.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == "Matches" || m.Identifier.ValueText == "Any"));
         var pump = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer").Members.OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText=="PumpInput" && m.ParameterList.Parameters.Count==2);
@@ -469,7 +470,7 @@ public static string[] Run(){
  AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
  ManagedInput.Note(81,false,65,out _,out _);ManagedInput.MarkNativeKeysForCleanup();
  ManagedInput.ClearFailedNativeKeys();
- bool retryRetained=ManagedInput.SnapshotHeld().Contains((ushort)81)
+ bool retryRetained=ManagedInput.SnapshotHeld(true).Contains((ushort)81)
   && AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
  AsyncInputInjector.PhysicalAvailable=true;
  AsyncInputInjector.PhysicalSnapshotHeld[81]=true;
@@ -479,6 +480,14 @@ public static string[] Run(){
  ManagedInput.ClearFailedNativeKeys();
  Check(retryRetained&&stillHeld&&!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
   "F14l 实体状态未知时保留清理标记，状态可观测后重试成功");
+ ManagedInput.Clear();ManagedInput.MarkNativeKeyForCleanup(81);
+ Check(!ManagedInput.IsHeldVk(81)&&!ManagedInput.SnapshotHeld().Contains((ushort)81),
+  "F14p 延迟清理不应被 API 和跳转播种视为按住");
+ ManagedInput.MarkNativeKeysForCleanup();
+ AsyncInputManager.keyMask.Add(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown));
+ ManagedInput.ClearFailedNativeKeys();
+ Check(!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
+  "F14q 再次停止仍能释放监听器异常时单独登记的按键");
  ManagedInput.Clear();AsyncInputInjector.Reset();AsyncInputManager.keyMask.Clear();AsyncInputInjector.PhysicalSnapshotHeld[81]=false;
  AsyncInputInjector.PhysicalSnapshotHeld[81]=true;
  ManagedInput.Note(81,true,65,out _,out _);heldTick=DateTime.Now.Ticks;

@@ -273,6 +273,8 @@ $followupExpected = @{
     'MUT-ASYNCQUEUE1' = 'ASYNC-FAIL-STICKY'
     'MUT-ASYNCRELEASE1' = 'F14h'; 'MUT-ASYNCREALINPUT1' = 'F14i'; 'MUT-ASYNCRELEASE2' = 'F14j'; 'MUT-ASYNCEDGE1' = 'F14k'; 'MUT-ASYNCINFLIGHT1' = 'F14n'
     'MUT-ASYNCINJECTEX1' = 'F14o'; 'MUT-KEYSAMPLEFAIL1' = 'F28'; 'MUT-UNITYEVENTLOCK1' = 'ASYNC-HOOK-CAPTURE'; 'MUT-ASYNCENABLED1' = 'ASYNC-HOOK-CAPTURE'
+    'MUT-HELDVIEW' = 'F14p'; 'MUT-HELDRETRY' = 'F14q'; 'MUT-CFGRESTART' = 'F01r'; 'MUT-CFGQUERY' = 'F01s'; 'MUT-LISTFAIL' = 'AC22'
+    'MUT-CFGROLLBACK' = 'F03r'; 'MUT-CFGMANUALQUERY' = 'F03q'
     'MUT-MAINTHREAD1' = 'MAINTHREAD-PREINSTALL'; 'MUT-MAINTHREAD2' = 'MAINTHREAD-PREINSTALL'
     'MUT-ISUP1' = 'UT13'; 'MUT-ISUP2' = 'UT14'; 'MUT-ISUP3' = 'UT14'; 'MUT-NOSOUND1' = 'SAVE-NO-SOUND'
     'MUT-LDR32' = 'LDR32'
@@ -6704,6 +6706,34 @@ switch ($Which) {
         # 当前真实键盘快照必须覆盖监听器注册期间漏掉的按下事件。
         Backup 'Features/Replay/Runtime/ManagedInput.cs'
         ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'if ((PhysicalKeySnapshot[vk] & 0x80) != 0) continue;' 'if (false) continue;'
+    }
+    'MUT-CFGROLLBACK' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'AtomicFile.WriteAllBytes(localPath, File.ReadAllBytes(localPath + ".bak"));' ''
+    }
+    'MUT-CFGMANUALQUERY' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'error = string.IsNullOrEmpty(err) ? "empty_config" : err;' 'error = "not_found";'
+    }
+    'MUT-HELDVIEW' {
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'includePendingReleases && FailedNativeReleases[vk]' 'FailedNativeReleases[vk]'
+    }
+    'MUT-HELDRETRY' {
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'FailedNativeReleases[vk] |= pending[vk];' 'FailedNativeReleases[vk] = pending[vk];'
+    }
+    'MUT-CFGRESTART' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '_configRestoreSettled = !File.Exists(marker);' '_configRestoreSettled = true;'
+    }
+    'MUT-CFGQUERY' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (!SteamCloud.Exists(RemoteConfigName, throwOnError: true))' 'if (!SteamCloud.Exists(RemoteConfigName))'
+    }
+    'MUT-LISTFAIL' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static IEnumerator RestoreMissingRoutine(' 'list = SteamCloud.List(SteamCloud.RemoteReplayDir + "/", throwOnError: true);' 'list = SteamCloud.List(SteamCloud.RemoteReplayDir + "/");'
     }
     'MUT-ASYNCINJECTEX1' {
         # UnityEvent 后续监听器抛异常时，游戏队列前置监听器可能已接受当前回放按键，必须单键登记清理。

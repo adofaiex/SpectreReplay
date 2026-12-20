@@ -35,7 +35,8 @@ internal static class AuditAsyncCloudCheck
             "AC18 完成旁挂WAV下载后释放回放快照文件句柄",
             "AC19 云端同名WAV哈希不符时拒绝落地",
             "AC20 发布期间出现哈希不符的本地WAV时保留该文件并报告冲突",
-            "AC21 云端同名且哈希匹配的WAV正常落地"
+            "AC21 云端同名且哈希匹配的WAV正常落地",
+            "AC22 云端枚举失败不能报告没有缺失回放"
         };
         try
         {
@@ -169,7 +170,8 @@ public static class SteamCloud {
     public struct Entry { public string Name; }
     public static readonly Dictionary<string,byte[]> Files=new Dictionary<string,byte[]>();
     public static List<Entry> Entries=new List<Entry>(); public static int Downloads; public static int Owner;
-    public static List<Entry> List(string prefix)=>Entries;
+    public static List<Entry> List(string prefix, bool throwOnError=false) =>
+        Entries ?? (throwOnError ? throw new IOException("list failed") : new List<Entry>());
     public static bool Download(string path,out byte[] bytes,out string error) {
         if(Thread.CurrentThread.ManagedThreadId!=Owner) throw new Exception("Steam called off owner thread");
         Downloads++; bool ok=Files.TryGetValue(path,out bytes); error=ok?null:"not_found"; return ok;
@@ -358,6 +360,9 @@ public static partial class Subject {
             bool validCloudWavDone=CompleteDownload(download,out error,out _);
             checks.Add(validCloudWavDone && File.Exists(Path.Combine(Settings.SavePath,"single.sprp"))
                 && File.ReadAllBytes(Path.Combine(Settings.SavePath,"single.wav")).SequenceEqual(new byte[]{7}));
+            SteamCloud.Entries=null; result=default;
+            Drain(RestoreMissingRoutine(r=>result=r));
+            checks.Add(result.Failed==1 && result.LastError=="IOException");
             return checks.ToArray();
         } finally { foreach(var source in ReplayReadOperation.SnapshotSources) source.Dispose(); ReplayReadOperation.SnapshotSources.Clear(); Directory.Delete(root,true); }
     }

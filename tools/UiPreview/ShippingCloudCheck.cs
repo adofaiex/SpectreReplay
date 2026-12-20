@@ -24,7 +24,7 @@ internal static class ShippingCloudCheck
             string[] names = { "OnReplaySaved", "OnConfigSaved", "RestoreConfigManual", "RestoreConfigIfMissing",
                 "ApplyRestoredConfig", "RestoreOnStartup", "ScheduleStartupRestore", "BeginConfigRestoreWindow",
                 "RestoreWhenReady", "DoRestoreOnce", "DoRestoreOnceAsync", "BytesEqual", "DownloadTo", "ConfigUploadAllowedNow",
-                "CaptureStartupConfigState", "CompleteStartupConfigInitialization", "CancelStartupRestore",
+                "CaptureStartupConfigState", "CompleteStartupConfigInitialization", "CancelStartupRestore", "TrackConfigRestore", "FinishConfigRestore",
                 "StartupRestoreAllowed", "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine",
                 "BeginDownloadOne", "CompleteDownloadOne", "SidecarWavFileName", "IsPureFileName",
                 "BeginDeleteOne", "CompleteDeleteOne" };
@@ -228,7 +228,8 @@ static class NativeDownload {
     const int MaxFileBytes = 100 * 1024 * 1024;
     static void Ensure() {}
     static IntPtr ToUtf8(string name) => Marshal.StringToHGlobalAnsi(name);
-    static bool SteamAPI_ISteamRemoteStorage_FileExists(IntPtr iface, IntPtr name) => SteamCloud.Data.ContainsKey(Marshal.PtrToStringAnsi(name));
+    static bool SteamAPI_ISteamRemoteStorage_FileExists(IntPtr iface, IntPtr name) => SteamCloud.FailExists
+        ? throw new IOException("query failed") : SteamCloud.Data.ContainsKey(Marshal.PtrToStringAnsi(name));
     static int SteamAPI_ISteamRemoteStorage_GetFileSize(IntPtr iface, IntPtr name) => SteamCloud.Data.TryGetValue(Marshal.PtrToStringAnsi(name), out var b) ? b.Length : 0;
     static int SteamAPI_ISteamRemoteStorage_FileRead(IntPtr iface, IntPtr name, byte[] bytes, int size) { var b = SteamCloud.Data[Marshal.PtrToStringAnsi(name)]; Array.Copy(b, bytes, b.Length); return b.Length; }
     __DOWNLOAD__
@@ -242,7 +243,11 @@ static class SteamCloud {
     internal static Dictionary<string, byte[]> Data = new Dictionary<string, byte[]>();
     internal static int Downloads;
     internal static List<string> UploadOrder = new List<string>();
-    internal static bool Exists(string name) => Data.ContainsKey(name);
+    internal static bool FailExists;
+    internal static bool Exists(string name, bool throwOnError = false) {
+        if (FailExists && throwOnError) throw new IOException("query failed");
+        return !FailExists && Data.ContainsKey(name);
+    }
     internal static bool UploadFile(string name, string path, out string error) { error = null; UploadOrder.Add(name); Data[name] = File.ReadAllBytes(path); return true; }
     internal static bool Upload(string name, byte[] bytes, out string error) { error = null; UploadOrder.Add(name); Data[name] = bytes.ToArray(); return true; }
     internal static bool Download(string name, out byte[] bytes, out string error) { Downloads++; return NativeDownload.Download(name, out bytes, out error); }
@@ -374,6 +379,14 @@ static class CloudReplay {
         Reset(); SteamCloud.Data[RemoteConfigName] = Config; Main.LoadInitial(new Main.Entry());
         File.WriteAllText(LocalConfigPath(), "local edit"); OnConfigSaved(LocalConfigPath()); RestoreOnStartup();
         Expect(!RestoreConfigIfMissing() && !ConfigUploadAllowedNow() && File.ReadAllText(LocalConfigPath()) == "local edit", "F01 late user save remains conflict locked after re-enable");
+        Main.LoadInitial(new Main.Entry()); RestoreOnStartup();
+        Expect(!RestoreConfigIfMissing() && !ConfigUploadAllowedNow() && File.ReadAllText(LocalConfigPath()) == "local edit",
+            "F01r restart preserves local edits and protects the unread remote backup");
+        Reset(); Main.LoadInitial(new Main.Entry()); SteamCloud.FailExists = true;
+        RestoreConfigIfMissing(); bool blocked = !ConfigUploadAllowedNow();
+        SteamCloud.FailExists = false; RestoreConfigIfMissing();
+        Expect(blocked && ConfigUploadAllowedNow() && !File.Exists(LocalConfigPath()+".restore-pending"),
+            "F01s query failure keeps upload locked until absence is confirmed");
         Reset(); File.WriteAllText(LocalConfigPath(), "existing"); Main.LoadInitial(new Main.Entry()); RestoreOnStartup(); SteamCloud.Data[RemoteConfigName] = Config;
         Expect(!RestoreConfigIfMissing() && File.ReadAllText(LocalConfigPath()) == "existing", "F01 existing configuration is never overwritten");
         Reset(); File.WriteAllBytes("body.sprp", new byte[] { 1, 2, 3 }); File.WriteAllBytes("body.wav", new byte[] { 5 });
@@ -406,6 +419,15 @@ static class CloudReplay {
         Expect(!RestoreConfigManual(out _) && File.ReadAllText(LocalConfigPath()) == "original", "F03 backup failure aborts before replacement");
         Reset(); File.WriteAllText(LocalConfigPath(), "original"); ConfigManager.LoadFails = true; SteamCloud.Data[RemoteConfigName] = Config;
         Expect(!RestoreConfigManual(out _) && !_configRestoreSettled, "F03 failed application is not reported as successful restore");
+        bool reverted = File.ReadAllText(LocalConfigPath()) == "original";
+        ConfigManager.LoadFails = false; Main.LoadInitial(new Main.Entry()); RestoreConfigIfMissing();
+        Expect(reverted && !ConfigUploadAllowedNow() && RestoreConfigManual(out _)
+            && File.ReadAllText(LocalConfigPath()+".bak") == "original" && ConfigUploadAllowedNow(),
+            "F03r failed apply restores local bytes and preserves the conflict lock through restart and retry");
+        Reset(); SteamCloud.Data[RemoteConfigName] = Config; SteamCloud.FailExists = true;
+        bool queryFailed = !RestoreConfigManual(out string queryError); SteamCloud.FailExists = false;
+        Expect(queryFailed && queryError != "not_found" && !File.Exists(LocalConfigPath()),
+            "F03q manual restore distinguishes failed query from absent backup");
         Reset(); SteamCloud.Download("absent", out var missing, out var missingError);
         Expect(missing == null && missingError == "not_found", "F04 native missing file differs from legitimate empty file");
         SteamCloud.Data["empty"] = Array.Empty<byte>();

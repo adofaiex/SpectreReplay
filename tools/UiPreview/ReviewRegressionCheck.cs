@@ -231,11 +231,12 @@ internal static class ReviewRegressionCheck
         string uploadGate = Body(cloudState, "ConfigUploadAllowedNow");
         string restoreConfig = Body(cloudState, "RestoreConfigIfMissing");
         string localAppeared = BlockAfter(restoreConfig, "if (File.Exists(localPath) &&");
-        string configConflict = BlockAfter(localAppeared, "if (SteamCloud.Exists(RemoteConfigName))");
+        string configConflict = BlockAfter(localAppeared, "if (SteamCloud.Exists(RemoteConfigName, throwOnError: true))");
         string restoreTimeout = BlockAfter(Body(cloudState, "RestoreWhenReady"), "if (!SteamCloud.Ready)");
         string restoreAsync = Body(cloudState, "DoRestoreOnceAsync");
         bool r40Startup = Body(cloudState, "RestoreOnStartup").Contains("BeginConfigRestoreWindow();", StringComparison.Ordinal)
-            && Body(cloudState, "BeginConfigRestoreWindow").Contains("_configLocalMissingAtStartup = string.IsNullOrEmpty(localPath) || !File.Exists(localPath);", StringComparison.Ordinal);
+            && Body(cloudState, "BeginConfigRestoreWindow").Contains("TrackConfigRestore(localPath);", StringComparison.Ordinal)
+            && Body(cloudState, "TrackConfigRestore").Contains("_configLocalMissingAtStartup = string.IsNullOrEmpty(localPath) || !File.Exists(localPath);", StringComparison.Ordinal);
         bool r40Conflict = Before(restoreConfig, "if (!_configLocalMissingAtStartup)", "_configRestoreSettled = true;")
             && configConflict.Contains("return false;", StringComparison.Ordinal)
             && !configConflict.Contains("_configRestoreSettled = true;", StringComparison.Ordinal);

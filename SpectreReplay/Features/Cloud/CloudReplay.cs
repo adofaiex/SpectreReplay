@@ -68,6 +68,7 @@ namespace SpectreReplay.Features.Cloud
         private static bool _configRestoreWindowActive;
         private static bool _configRestoreScheduled;
         private static bool _configLocalMissingAtStartup;
+        private static bool _configCanSnapshotDefaults;
         private static bool _configInitializing;
         private static bool _configApplyingRestore;
         private static byte[] _configStartupGenerated;
@@ -1197,17 +1198,18 @@ namespace SpectreReplay.Features.Cloud
             var r = new RestoreResult();
             try
             {
-                if (!SteamCloud.Ready) { r.LastError = "not_available"; return r; }
+                if (!SteamCloud.Ready) { r.Failed++; r.LastError = "not_available"; return r; }
 
                 string dir = Settings.SavePath;
                 if (string.IsNullOrEmpty(dir))
                 {
+                    r.Failed++;
                     r.LastError = "no_dir";
                     return r;
                 }
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
-                var list = SteamCloud.List(SteamCloud.RemoteReplayDir + "/");
+                var list = SteamCloud.List(SteamCloud.RemoteReplayDir + "/", throwOnError: true);
                 foreach (var e in list)
                 {
                     string name = Path.GetFileName(e.Name);
@@ -1247,6 +1249,7 @@ namespace SpectreReplay.Features.Cloud
             }
             catch (Exception ex)
             {
+                r.Failed++;
                 r.LastError = ex.GetType().Name;
                 Debug.LogWarning("[SpectreReplay] 云端恢复失败：" + ex.Message);
             }
@@ -1264,7 +1267,7 @@ namespace SpectreReplay.Features.Cloud
                 dir = Settings.SavePath;
                 if (string.IsNullOrEmpty(dir)) throw new InvalidOperationException("no_dir");
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                list = SteamCloud.List(SteamCloud.RemoteReplayDir + "/");
+                list = SteamCloud.List(SteamCloud.RemoteReplayDir + "/", throwOnError: true);
             }
             catch (Exception ex)
             {
@@ -1525,7 +1528,7 @@ namespace SpectreReplay.Features.Cloud
             _configUploaded = bytes;
             _configUploadTick = Environment.TickCount;
             // 玩家已经明确选择「以本机这份为准」，启动恢复的闸门没必要再挡自动备份。
-            _configRestoreSettled = true;
+            FinishConfigRestore(localPath);
             // 手动这份比任何挂起的自动补传都新，清掉待传避免它反把旧内容推上去。
             _configPending = false;
             Debug.Log("[SpectreReplay] 已手动上传配置到 Steam 云（" + bytes.Length + " 字节）");
@@ -1550,16 +1553,11 @@ namespace SpectreReplay.Features.Cloud
                 error = "no_config_path";
                 return false;
             }
-            if (!SteamCloud.Exists(RemoteConfigName))
-            {
-                error = "not_found";
-                return false;
-            }
-
+            // Download already checks existence and preserves errors from the Steam query.
             if (!SteamCloud.Download(RemoteConfigName, out byte[] data, out string err)
                 || data == null || data.Length == 0)
             {
-                error = err ?? "download_failed";
+                error = string.IsNullOrEmpty(err) ? "empty_config" : err;
                 Debug.LogWarning("[SpectreReplay] 手动取回配置失败（" + error + "）");
                 return false;
             }
@@ -1570,11 +1568,13 @@ namespace SpectreReplay.Features.Cloud
                 return false;
             }
 
+            bool backedUp = false;
             if (File.Exists(localPath))
             {
                 try
                 {
                     File.Copy(localPath, localPath + ".bak", true);
+                    backedUp = true;
                     Debug.Log("[SpectreReplay] 已备份本地配置到 " + localPath + ".bak");
                 }
                 catch (Exception ex)
@@ -1587,6 +1587,11 @@ namespace SpectreReplay.Features.Cloud
 
             try
             {
+                AtomicFile.WriteNewAllBytes(localPath + ".restore-pending", new byte[] { 1 });
+                _configRestoreSettled = false;
+                _configLocalMissingAtStartup = true;
+                _configStartupGenerated = null;
+                _configPending = false;
                 AtomicFile.WriteAllBytes(localPath, data);
             }
             catch (Exception ex)
@@ -1596,11 +1601,29 @@ namespace SpectreReplay.Features.Cloud
                 return false;
             }
 
-            // 未成功应用前仍锁住上传，归一化写盘也不能把这次恢复反向覆盖。
-            _configRestoreSettled = false;
-            if (!ApplyRestoredConfig(localPath)) { error = "apply_failed"; return false; }
+            if (!ApplyRestoredConfig(localPath))
+            {
+                error = "apply_failed";
+                try
+                {
+                    // Keep the pre-restore backup intact across retries. Never use a
+                    // stale .bak if this attempt started without a local file.
+                    if (backedUp)
+                    {
+                        AtomicFile.WriteAllBytes(localPath, File.ReadAllBytes(localPath + ".bak"));
+                        ApplyRestoredConfig(localPath);
+                    }
+                    else File.Delete(localPath);
+                }
+                catch (Exception ex)
+                {
+                    error = "write_failed";
+                    Debug.LogWarning("[SpectreReplay] Config rollback failed: " + ex.Message);
+                }
+                return false;
+            }
             _configUploaded = data;
-            _configRestoreSettled = true;
+            FinishConfigRestore(localPath);
             _configPending = false;
             _configStartupGenerated = null;
             Debug.Log("[SpectreReplay] 已从 Steam 云手动取回配置（" + data.Length + " 字节）");
@@ -1812,20 +1835,20 @@ namespace SpectreReplay.Features.Cloud
                     // 启动时没有本地文件、恢复窗口内却出现了文件：这是玩家先保存了
                     // 本地改动。若云端同名文件存在，不能把它当成「本地已有」直接放行，
                     // 否则下一次自动保存就会覆盖尚未读过的云端备份。
-                    if (SteamCloud.Exists(RemoteConfigName))
+                    if (SteamCloud.Exists(RemoteConfigName, throwOnError: true))
                     {
                         Debug.LogWarning("[SpectreReplay] 启动恢复期间本地配置先被写入，检测到云端备份；保留本地改动，等待手动上传确认本地为准");
                         return false;
                     }
 
-                    _configRestoreSettled = true;
+                    FinishConfigRestore(localPath);
                     return false;   // 云端没有同名备份，本地改动可安全成为新备份
                 }
 
-                if (!SteamCloud.Exists(RemoteConfigName))
+                if (!SteamCloud.Exists(RemoteConfigName, throwOnError: true))
                 {
                     Debug.Log("[SpectreReplay] 本地配置缺失，云端也没有 Configs.json（本次用默认设置）");
-                    _configRestoreSettled = true;
+                    FinishConfigRestore(localPath);
                     return false;
                 }
 
@@ -1865,7 +1888,7 @@ namespace SpectreReplay.Features.Cloud
                 // 原先不存在，或仍与初始化默认快照一致且未经玩家保存：不覆盖玩家改动。
                 if (!ApplyRestoredConfig(localPath)) return false;
                 _configUploaded = data;
-                _configRestoreSettled = true;
+                FinishConfigRestore(localPath);
                 _configStartupGenerated = null;
 
                 Debug.Log("[SpectreReplay] 已从 Steam 云取回配置文件（" + data.Length
@@ -1976,8 +1999,34 @@ namespace SpectreReplay.Features.Cloud
             _configPumpActive = false;
             _configUploadTick = int.MinValue;
             _configRestoreWindowActive = true;
+            TrackConfigRestore(localPath);
+        }
+
+        // 退出时可能写出默认配置。跨进程保留冲突锁，但绝不把上次写出的
+        // 文件当成本次可替换的默认快照（其中可能已有玩家编辑）。
+        private static void TrackConfigRestore(string localPath)
+        {
             _configLocalMissingAtStartup = string.IsNullOrEmpty(localPath) || !File.Exists(localPath);
-            _configRestoreSettled = !_configLocalMissingAtStartup;
+            _configCanSnapshotDefaults = _configLocalMissingAtStartup;
+            _configRestoreSettled = false;
+            if (string.IsNullOrEmpty(localPath)) return;
+            string marker = localPath + ".restore-pending";
+            if (!_configLocalMissingAtStartup)
+            {
+                _configRestoreSettled = !File.Exists(marker);
+                _configLocalMissingAtStartup = !_configRestoreSettled;
+                return;
+            }
+            try { AtomicFile.WriteNewAllBytes(marker, new byte[] { 1 }); }
+            catch (Exception ex) { Debug.LogWarning("[SpectreReplay] Cannot persist config restore lock: " + ex.Message); }
+        }
+
+        private static void FinishConfigRestore(string localPath)
+        {
+            try { File.Delete(localPath + ".restore-pending"); }
+            catch (Exception ex) { Debug.LogWarning("[SpectreReplay] Cannot remove config restore lock: " + ex.Message); }
+            _configRestoreSettled = true;
+            _configLocalMissingAtStartup = false;
         }
 
         internal static void CompleteStartupConfigInitialization()
@@ -1985,7 +2034,7 @@ namespace SpectreReplay.Features.Cloud
             try
             {
                 string path = LocalConfigPath();
-                if (_configLocalMissingAtStartup && !string.IsNullOrEmpty(path) && File.Exists(path))
+                if (_configCanSnapshotDefaults && !string.IsNullOrEmpty(path) && File.Exists(path))
                     _configStartupGenerated = File.ReadAllBytes(path);
             }
             catch (Exception ex)
@@ -2043,8 +2092,7 @@ namespace SpectreReplay.Features.Cloud
             try
             {
                 string localPath = LocalConfigPath();
-                _configLocalMissingAtStartup = string.IsNullOrEmpty(localPath) || !File.Exists(localPath);
-                _configRestoreSettled = !_configLocalMissingAtStartup;
+                TrackConfigRestore(localPath);
             }
             catch
             {

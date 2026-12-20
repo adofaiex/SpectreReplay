@@ -123,12 +123,16 @@ internal static class ManagedInput
 
     internal static void MarkNativeKeysForCleanup()
     {
-        Array.Copy(NativeHeld, FailedNativeReleases, NativeHeld.Length);
+        // Reconstruct the latest accepted state separately: a listener may have
+        // thrown after enqueueing a key that never reached InjectedEvents.
+        var pending = (bool[])NativeHeld.Clone();
         foreach (TickEvent edge in InjectedEvents)
         {
             if (edge.Vk >= FailedNativeReleases.Length || edge.Tick < NativeHeldTick[edge.Vk]) continue;
-            FailedNativeReleases[edge.Vk] = edge.HeldAfter;
+            pending[edge.Vk] = edge.HeldAfter;
         }
+        for (int vk = 0; vk < pending.Length; vk++)
+            FailedNativeReleases[vk] |= pending[vk];
     }
 
     internal static void MarkNativeKeyForCleanup(ushort vk)
@@ -405,12 +409,12 @@ internal static class ManagedInput
         return vk == _hotVkSave || vk == _hotVkCancel || vk == _hotVkStop;
     }
 
-    /// <summary>当前仍按住的回放键（用于停止时补发抬起，避免状态挂到下一局）。</summary>
-    internal static List<ushort> SnapshotHeld()
+    /// <summary>只有停止时补发抬起才包含待清理键，显示和 API 只读实际按住状态。</summary>
+    internal static List<ushort> SnapshotHeld(bool includePendingReleases = false)
     {
         var list = new List<ushort>();
         for (int vk = 0; vk < Held.Length; vk++)
-            if (Held[vk] || FailedNativeReleases[vk]) list.Add((ushort)vk);
+            if (Held[vk] || (includePendingReleases && FailedNativeReleases[vk])) list.Add((ushort)vk);
         return list;
     }
 
