@@ -744,6 +744,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
         VideoRender.CaptureInProgress = true;
         int frameIndex = 0;
         int capturedFrames = 0;
+        int outputFrameIndex = 0;
+        bool rangeCaptureStarted = !range.Enabled;
+        double rangeTrimSeconds = 0.0;
         // hardStop 是防死循环的保险丝。粗估总数 + 60s 起步，时间轴钉扎那一刻
         // 会按「锚点 → 回放终点」的硬事实收紧重算（见循环内 timelinePinned 段）。
         int hardStop = Mathf.CeilToInt(VideoRender.Current.FramesTotal / (float)outputFps * fps) + 60 * fps;
@@ -886,11 +889,15 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     anchorSongPosition = audioAnchor;
                     pinnedElapsed = elapsed;
                     timelinePinned = true;
-                    int timelineStop = replayEndSongPosition > audioAnchor
-                        ? Mathf.CeilToInt((float)((replayEndSongPosition - audioAnchor) / pitch * fps))
+                    double timelineStart = range.Enabled
+                        ? Math.Max(audioAnchor, range.StartSongPosition)
+                        : audioAnchor;
+                    int timelineStop = replayEndSongPosition > timelineStart
+                        ? Mathf.CeilToInt((float)((replayEndSongPosition - timelineStart) / pitch * fps))
                         : 0;
+                    int leadFrames = range.Enabled ? 0 : Mathf.CeilToInt((float)(pinnedElapsed * fps));
                     VideoRender.Current.FramesTotal = RenderFrameSchedule.OutputFrames(Mathf.Max(1,
-                        Mathf.CeilToInt((float)(pinnedElapsed * fps)) + timelineStop + tailFrames), fps, outputFps);
+                        leadFrames + timelineStop + tailFrames), fps, outputFps);
                     hardStop = Math.Max(hardStop, frameIndex + timelineStop + 60 * fps);
                     int countdownTickCount = Mathf.Max(1, conductor.countdownTicks);
                     float countdownSpeed = Mathf.Max(0.01f, conductor.countdownSpeedMultiplier);
@@ -959,13 +966,35 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
             bgaScope?.EndFrame();
             bgaScope?.RefreshAudio();
+
+            // A timeline range is a time interval, not merely a pair of floor
+            // numbers. The game must still advance from the selected floor to
+            // the exact start so its camera/planet state is correct, but those
+            // simulation frames must not enter the exported tracks. Audio is
+            // consumed during the warm-up to keep AudioRenderer's ring buffer
+            // aligned, then its matching prefix is removed after Seal().
+            if (!rangeCaptureStarted
+                && RangeStartReached(range.Enabled, frameSongPosition, range.StartSongPosition))
+            {
+                rangeCaptureStarted = true;
+                rangeTrimSeconds = mixdown.Seconds;
+                outputFrameIndex = 0;
+                Debug.Log("[SpectreReplay] render range capture begins at song="
+                    + VideoRender.PinnedSongPosition.ToString("0.000") + "s (requested "
+                    + range.StartSongPosition.ToString("0.000") + "s)");
+            }
+
             mixdown.CaptureFrame();
-            int repeats = RenderFrameSchedule.Repeats(frameIndex, fps, outputFps);
+            int repeats = rangeCaptureStarted
+                ? RenderFrameSchedule.Repeats(outputFrameIndex, fps, outputFps)
+                : 0;
             if (repeats > 0)
             {
                 captureRepeats.Enqueue(repeats);
                 frames.Grab(capturedFrames++, frameSongPosition);
             }
+            if (rangeCaptureStarted)
+                outputFrameIndex++;
             frameIndex++;
 
             // 星球平滑度记账（见字段注释）：采样本帧星球角度与上一帧求差。
@@ -1166,6 +1195,25 @@ internal sealed class VideoRenderJob : MonoBehaviour
             NotifyFailed(LocalizationManager.GetLocalizedText("rendervideo.audio_failed")
                 + " (" + mixdown.DeathReason + ")");
             yield break;
+        }
+        if (range.Enabled && !rangeCaptureStarted)
+        {
+            Debug.LogError("[SpectreReplay] Render range start was not reached before playback ended");
+            NotifyFailed(SpectreReplay.Ui.Loc.T("status.render_failed"));
+            yield break;
+        }
+        if (range.Enabled && rangeTrimSeconds > 0.0)
+        {
+            try
+            {
+                TrimWavPrefix(wavPath, rangeTrimSeconds, mixdown.SampleRate, mixdown.Channels);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError("[SpectreReplay] Render range audio trim failed: " + ex);
+                NotifyFailed(SpectreReplay.Ui.Loc.T("status.render_failed"));
+                yield break;
+            }
         }
 
         // 先停输入接管、保留回放与键音。排空仍可能失败，CPU 重试必须能复用原输入。
@@ -1747,6 +1795,11 @@ internal sealed class VideoRenderJob : MonoBehaviour
         return Mathf.Clamp(floor, Mathf.Max(0, minFloor), Mathf.Max(0, maxFloor));
     }
 
+    private static bool RangeStartReached(bool enabled, double? frameSongPosition,
+        double rangeStartSongPosition)
+        => !enabled || (frameSongPosition.HasValue
+            && frameSongPosition.Value + 1e-6 >= rangeStartSongPosition);
+
     /// <summary>
     /// 回放终点的歌曲时间（绝对秒）。取两者较大值：
     ///   ① 谱面终点砖的 <c>entryTime</c>（<c>data.EndTile</c>，缺省用最后一砖）；
@@ -1778,6 +1831,76 @@ internal sealed class VideoRenderJob : MonoBehaviour
             // 纯估算：取不到就沿用已有值
         }
         return songEnd;
+    }
+
+    /// <summary>删除选区开始前已经捕获的 float32 PCM 前缀。</summary>
+    private static void TrimWavPrefix(string path, double seconds, int sampleRate, int channels)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path) || seconds <= 0.0) return;
+        if (sampleRate <= 0 || channels <= 0) throw new InvalidDataException("invalid audio format");
+
+        string temporary = path + ".trim." + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] header = new byte[44];
+                int headerLength = 0;
+                while (headerLength < header.Length)
+                {
+                    int read = input.Read(header, headerLength, header.Length - headerLength);
+                    if (read <= 0) throw new InvalidDataException("audio WAV header is incomplete");
+                    headerLength += read;
+                }
+                if (header[0] != (byte)'R' || header[1] != (byte)'I'
+                    || header[2] != (byte)'F' || header[3] != (byte)'F'
+                    || header[8] != (byte)'W' || header[9] != (byte)'A'
+                    || header[10] != (byte)'V' || header[11] != (byte)'E')
+                    throw new InvalidDataException("audio WAV header is invalid");
+
+                long available = Math.Max(0L, input.Length - 44L);
+                long declared = BitConverter.ToUInt32(header, 40);
+                long dataBytes = Math.Min(available, declared);
+                long bytesPerFrame = checked((long)channels * 4L);
+                long trimFrames = (long)Math.Floor(seconds * sampleRate);
+                long trimBytes = Math.Min(dataBytes, checked(trimFrames * bytesPerFrame));
+                long remaining = dataBytes - trimBytes;
+
+                Array.Copy(BitConverter.GetBytes((uint)Math.Min(remaining + 36L, uint.MaxValue)), 0, header, 4, 4);
+                Array.Copy(BitConverter.GetBytes((uint)Math.Min(remaining, uint.MaxValue)), 0, header, 40, 4);
+                output.Write(header, 0, header.Length);
+                input.Position = 44L + trimBytes;
+                byte[] buffer = new byte[64 * 1024];
+                long left = remaining;
+                while (left > 0)
+                {
+                    int count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
+                    if (count <= 0) throw new EndOfStreamException("audio WAV data is truncated");
+                    output.Write(buffer, 0, count);
+                    left -= count;
+                }
+            }
+
+            try
+            {
+                File.Replace(temporary, path, null);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                File.Copy(temporary, path, true);
+                File.Delete(temporary);
+            }
+            catch (IOException)
+            {
+                File.Copy(temporary, path, true);
+                File.Delete(temporary);
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+        }
     }
 
     private string BuildOutputPath(VideoEncoder.OutContainer container)

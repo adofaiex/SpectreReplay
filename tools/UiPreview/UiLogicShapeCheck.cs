@@ -1322,7 +1322,7 @@ namespace UiPreview
                 "㊴g 首帧必须在 Quartz 丢弃初始化队列后重新补按住键，且先于 Grab",
                 "Features\\VideoRender\\Pipeline\\VideoRenderJob.cs",
                 s => IndexBefore(s,
-                    "if (frameIndex == 0)\n                ReplayPlayer.SyncQuartzHeld();",
+                    "ReplayPlayer.SyncQuartzHeld();",
                     "frames.Grab(capturedFrames++, frameSongPosition);"));
             fail += Check(projectRoot,
                 "㊴h 帧源构造失败必须回滚 Quartz/时钟、相机目标和预览纹理",

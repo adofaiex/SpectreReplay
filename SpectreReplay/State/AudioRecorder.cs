@@ -230,28 +230,69 @@ public class AudioRecorder : MonoBehaviour
             {
                 DateTime now = DateTime.Now;
                 int position = Microphone.GetPosition(microphoneDevice);
-                if (lastPosition == -1)
-                {
-                    lastPosition = position;
-                }
-                if (position < lastPosition)
-                {
-                    ProcessRange(lastPosition, recordingClip.samples, channels);
-                    ProcessRange(0, position, channels);
-                }
-                else if (position > lastPosition)
-                {
-                    ProcessRange(lastPosition, position, channels);
-                }
-                lastPosition = position;
+                ProcessAvailableSamples(ref lastPosition, position, recordingClip.samples, channels);
                 ProcessingLatency = (float)(DateTime.Now - now).TotalMilliseconds;
                 Thread.Sleep(10);
+            }
+
+            // StopRecording 先关循环，再由封头线程 Join 本线程。趁麦克风仍在录，
+            // 最后读一次环形缓冲位置，写入最近一次轮询之后到停止瞬间的样本。
+            // End_microphone 的请求由 Cleanup 延后到本线程退出后执行，避免此处
+            // 与主线程的 Microphone.End 竞争或在停止设备后读到无效位置。
+            AudioClip finalClip = recordingClip;
+            if (finalClip != null)
+            {
+                int finalPosition = Microphone.GetPosition(microphoneDevice);
+                ProcessAvailableSamples(ref lastPosition, finalPosition, finalClip.samples, channels);
             }
         }
         catch (Exception ex)
         {
             Debug.LogError("[AudioRecorder] 音频采集线程异常，采集提前结束: " + ex);
         }
+    }
+
+    private struct SampleRanges
+    {
+        internal int FirstStart;
+        internal int FirstEnd;
+        internal int SecondStart;
+        internal int SecondEnd;
+    }
+
+    // Microphone.GetPosition 返回环形 AudioClip 中的帧位置。回绕时拆成两段，
+    // 其它时刻至多处理一段；无效位置不推进基线，以便后续有效采样继续接上。
+    private static SampleRanges GetSampleRanges(int lastPosition, int position, int sampleCount)
+    {
+        if (lastPosition < 0 || position < 0 || sampleCount <= 0
+            || lastPosition >= sampleCount || position >= sampleCount)
+            return default;
+
+        if (position > lastPosition)
+            return new SampleRanges { FirstStart = lastPosition, FirstEnd = position };
+        if (position < lastPosition)
+            return new SampleRanges
+            {
+                FirstStart = lastPosition,
+                FirstEnd = sampleCount,
+                SecondStart = 0,
+                SecondEnd = position
+            };
+        return default;
+    }
+
+    private void ProcessAvailableSamples(ref int lastPosition, int position, int sampleCount, int channels)
+    {
+        if (position < 0 || position >= sampleCount) return;
+        if (lastPosition >= 0)
+        {
+            SampleRanges ranges = GetSampleRanges(lastPosition, position, sampleCount);
+            if (ranges.FirstEnd > ranges.FirstStart)
+                ProcessRange(ranges.FirstStart, ranges.FirstEnd, channels);
+            if (ranges.SecondEnd > ranges.SecondStart)
+                ProcessRange(ranges.SecondStart, ranges.SecondEnd, channels);
+        }
+        lastPosition = position;
     }
 
     private void ProcessRange(int startSample, int endSample, int channels)
@@ -737,12 +778,11 @@ public class AudioRecorder : MonoBehaviour
     private void Cleanup(bool End_microphone = false)
     {
         isRecording = false;
-        if (End_microphone && !string.IsNullOrEmpty(microphoneDevice))
-        {
-            Microphone.End(microphoneDevice);
-        }
         if (WorkersRunning)
         {
+            // OnDestroy 可能在初次 Cleanup 已安排延迟回收后才请求结束设备。
+            // 用静态请求位把这个后到的请求交给现有泵，避免再建第二个回收器。
+            if (End_microphone) PendingCleanup.RequestedEndMicrophone = true;
             if (!cleanupPending)
             {
                 cleanupPending = true;
@@ -750,10 +790,16 @@ public class AudioRecorder : MonoBehaviour
                 // 退出，再在 Unity 主线程销毁 clip。不能丢弃活线程或提前销毁其输入。
                 var go = new GameObject("SpectreReplay.AudioCleanup");
                 Object.DontDestroyOnLoad(go);
+                PendingCleanup.RequestedEndMicrophone = End_microphone;
                 go.AddComponent<PendingCleanup>().Owner = this;
+                PendingCleanup.RequestedEndMicrophone = false;
                 Debug.LogWarning("[AudioRecorder] 录音线程尚未退出，资源将在退出后回收");
             }
             return;
+        }
+        if (End_microphone && !string.IsNullOrEmpty(microphoneDevice))
+        {
+            Microphone.End(microphoneDevice);
         }
         // Join/IsAlive 确认后台线程已结束后，在主线程发布保存通知。期间保持
         // cleanupPending，防止通知尚未消费 tmp.wav 时下一局开始录音。
@@ -798,7 +844,9 @@ public class AudioRecorder : MonoBehaviour
 
     private sealed class PendingCleanup : MonoBehaviour
     {
+        internal static bool RequestedEndMicrophone;
         internal AudioRecorder Owner;
+        internal bool EndMicrophone = RequestedEndMicrophone;
 
         private void Update()
         {
@@ -807,7 +855,11 @@ public class AudioRecorder : MonoBehaviour
             if (!ReferenceEquals(owner, null))
             {
                 if (owner.WorkersRunning) return;
+                bool endMicrophone = EndMicrophone || RequestedEndMicrophone;
+                RequestedEndMicrophone = false;
                 owner.Cleanup();
+                if (endMicrophone && !string.IsNullOrEmpty(owner.microphoneDevice))
+                    Microphone.End(owner.microphoneDevice);
                 Owner = null;
             }
             Object.Destroy(gameObject);

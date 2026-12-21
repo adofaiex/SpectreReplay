@@ -126,6 +126,8 @@ using System.IO;
 using SpectreReplay.Features.VideoRender;
 public sealed partial class JobSubject
 {
+    private int outputFrameIndex;
+    private bool rangeCaptureStarted = true;
 """ + methods + "\nprivate IEnumerator CaptureSetup() { var setupSw = System.Diagnostics.Stopwatch.StartNew();\n"
             + setup + "\nyield break; }\n}";
     }
@@ -599,6 +601,11 @@ using UnityEngine;
 using SpectreReplay.Features.VideoRender;
 namespace SpectreReplay.Features.VideoRender
 {
+    public static class VideoRender
+    {
+        public static double PinnedSongPosition;
+        public struct RenderRange { public bool Enabled; public double StartSongPosition; }
+    }
     public static class UnscaledDeltaPin
     {
         {{string.Join("\n", fields)}}
@@ -617,6 +624,8 @@ namespace SpectreReplay.Features.VideoRender
     }
     public sealed class JobSubject
     {
+        private int outputFrameIndex;
+        private bool rangeCaptureStarted = true;
         private readonly RenderBackpressureTiming backpressureTiming = new();
         public long Now;
         {{waitMethod.Replace("System.Diagnostics.Stopwatch.GetTimestamp()", "Now")}}
@@ -636,6 +645,8 @@ namespace SpectreReplay.Features.VideoRender
         public readonly AudioBoundary mixdown = new();
         public bool cancelRequested, sceneExited, GpuReady;
         public bool QueueReady = true;
+        private bool timelinePinned = true;
+        private VideoRender.RenderRange range;
         private int frameIndex, hardStop = 2;
         private int fps = 50, outputFps = 50, capturedFrames;
         private double? frameSongPosition = null;

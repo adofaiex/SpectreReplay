@@ -134,6 +134,19 @@ internal static class RenderFeatureCheck
         failures += RenderRepairCheck.RunFixture("CpuNestedRestart", CpuRestartMethodsSource(), CpuRestartBoundary);
         failures += RenderRepairCheck.RunFixture("RangeBudget", RangeBudgetMethodsSource(), RangeBudgetBoundary,
             Real("RenderDiskBudget.cs").Replace("internal static class RenderDiskBudget", "internal static class ActualDiskBudget"));
+        string rangeJob = Real("VideoRenderJob.cs");
+        Check(rangeJob.Contains("bool rangeCaptureStarted = !range.Enabled;", StringComparison.Ordinal)
+            && rangeJob.Contains("RangeStartReached(range.Enabled, frameSongPosition, range.StartSongPosition)", StringComparison.Ordinal)
+            && rangeJob.Contains("rangeTrimSeconds = mixdown.Seconds;", StringComparison.Ordinal)
+            && rangeJob.Contains("TrimWavPrefix(wavPath, rangeTrimSeconds, mixdown.SampleRate, mixdown.Channels);", StringComparison.Ordinal)
+            && rangeJob.Contains("RenderFrameSchedule.Repeats(outputFrameIndex, fps, outputFps)", StringComparison.Ordinal)
+            && rangeJob.Contains("Math.Max(audioAnchor, range.StartSongPosition)", StringComparison.Ordinal)
+            && rangeJob.Contains("if (range.Enabled && !rangeCaptureStarted)", StringComparison.Ordinal),
+            "OF20 timeline ranges warm up to the exact song start, emit only post-start video frames, and trim the matching audio prefix");
+        failures += RenderRepairCheck.RunFixture("RangeStart", "using System; internal static class ActualRangeStart { "
+            + MethodSource(Path.Combine(Driver.ProjectDir,
+                "Features/VideoRender/Pipeline/VideoRenderJob.cs"), "RangeStartReached").Replace("private static bool", "public static bool") + " }",
+            RangeStartBoundary);
         string prune = CSharpSyntaxTree.ParseText(Real("VideoRenderJob.cs")).GetRoot().DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "PruneStaleRenderTemps").ToFullString();
         failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderOutputCommit.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
@@ -965,6 +978,25 @@ public static class RenderRepairFixture_RangeBudget {
    (warning ? "✓" : "✗") + " RB5 capacity read exception reaches real Job warning and user notification"
   };
  }
+}
+""";
+
+    private const string RangeStartBoundary = """
+using System;
+public static class RenderRepairFixture_RangeStart {
+    public static string[] Run() {
+        bool disabled = ActualRangeStart.RangeStartReached(false, null, 10.0);
+        bool unavailable = !ActualRangeStart.RangeStartReached(true, null, 10.0);
+        bool before = !ActualRangeStart.RangeStartReached(true, 9.999, 10.0);
+        bool threshold = ActualRangeStart.RangeStartReached(true, 10.0 - 0.5e-6, 10.0)
+            && ActualRangeStart.RangeStartReached(true, 10.0, 10.0)
+            && ActualRangeStart.RangeStartReached(true, 10.001, 10.0);
+        return new[] {
+            (disabled ? "✓" : "✗") + " OF21 full render starts without a timeline position",
+            (unavailable && before ? "✓" : "✗") + " OF21 range render waits while the captured frame is before the selected song time",
+            (threshold ? "✓" : "✗") + " OF21 range render starts on the first captured frame at its selected time"
+        };
+    }
 }
 """;
 

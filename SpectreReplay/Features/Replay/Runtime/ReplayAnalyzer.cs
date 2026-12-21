@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 using SpectreReplay.Features.Compat;
@@ -15,6 +16,52 @@ namespace SpectreReplay.Features.Replay;
 // 供散点图做"按判定窗口归一化"的动态着色。
 internal static class ReplayAnalyzer
 {
+    /// <summary>
+    /// 判断回放记录是否属于当前已载入的关卡。时间误差分析把每个命中的楼层
+    /// 编号映射到当前楼层表，因此身份证据不足时必须拒绝分析，不能把另一张谱
+    /// 面的速度和方向套到旧命中上。
+    /// </summary>
+    internal static bool LevelIdentityMatches(ReplayData data, bool currentIsOfficial,
+        string currentInternalLevelName, string currentLevelPath)
+    {
+        if (data == null || !data.IsOfficialLevel.HasValue
+            || data.IsOfficialLevel.Value != currentIsOfficial)
+            return false;
+
+        if (currentIsOfficial)
+        {
+            return !string.IsNullOrWhiteSpace(data.InternalLevelName)
+                && !string.IsNullOrWhiteSpace(currentInternalLevelName)
+                && string.Equals(data.InternalLevelName.Trim(),
+                    currentInternalLevelName.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        return PathsEqual(data.LevelPath, currentLevelPath);
+    }
+
+    private static bool PathsEqual(string recorded, string current)
+    {
+        if (string.IsNullOrWhiteSpace(recorded) || string.IsNullOrWhiteSpace(current))
+            return false;
+        try
+        {
+            string left = Path.GetFullPath(recorded.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string right = Path.GetFullPath(current.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            // Some old custom-level records contain a path that the current runtime
+            // cannot normalize. A raw, case-insensitive comparison is still safer
+            // than applying another level's hit geometry, while malformed values
+            // remain rejected when they do not match exactly.
+            return string.Equals(recorded.Trim(), current.Trim(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     internal sealed class Report
     {
         internal int TotalHits;      // 回放文件里的命中总数
@@ -43,6 +90,24 @@ internal static class ReplayAnalyzer
             return null;
         }
         if (floors == null || floors.Count == 0 || conductor == null)
+        {
+            reason = "need_level";
+            return null;
+        }
+
+        string currentLevelPath = null;
+        try
+        {
+            currentLevelPath = ADOBase.levelPath;
+        }
+        catch (Exception)
+        {
+            // Scene transitions can leave scnGame.instance unavailable. Treat the
+            // identity as unknown and skip analysis instead of reading a stale floor
+            // table through a half-unloaded scene.
+        }
+        if (!LevelIdentityMatches(data, ADOBase.isOfficialLevel, GCS.internalLevelName,
+            currentLevelPath))
         {
             reason = "need_level";
             return null;
