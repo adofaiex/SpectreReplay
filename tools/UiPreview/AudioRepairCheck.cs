@@ -496,12 +496,18 @@ public static class ADOBase { public static scrConductor conductor; }
                 + helpers + "private readonly List<(int start, int end)> ranges = new();"
                 + "private void ProcessRange(int start, int end, int channels) => ranges.Add((start, end));"
                 + "public static bool Run() { var f = new Fixture(); int p = -1;"
-                + "f.ProcessAvailableSamples(ref p, 5, 16, 1); if (p != 5 || f.ranges.Count != 0) return false;"
-                + "f.ProcessAvailableSamples(ref p, 8, 16, 1); if (p != 8 || f.ranges.Count != 1 || f.ranges[0] != (5, 8)) return false;"
-                + "p = 14; f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 3, 16, 1);"
+                + "f.ProcessAvailableSamples(ref p, 5, 16, 1, false); if (p != 5 || f.ranges.Count != 0) return false;"
+                + "f.ProcessAvailableSamples(ref p, 8, 16, 1, false); if (p != 8 || f.ranges.Count != 1 || f.ranges[0] != (5, 8)) return false;"
+                + "p = 14; f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 3, 16, 1, false);"
                 + "if (p != 3 || f.ranges.Count != 2 || f.ranges[0] != (14, 16) || f.ranges[1] != (0, 3)) return false;"
-                + "f.ranges.Clear(); f.ProcessAvailableSamples(ref p, -1, 16, 1);"
-                + "return p == 3 && f.ranges.Count == 0; } }";
+                + "p = 5; f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 5, 16, 1, false);"
+                + "if (p != 5 || f.ranges.Count != 0) return false;"
+                + "f.ProcessAvailableSamples(ref p, 5, 16, 1, true);"
+                + "if (f.ranges.Count != 2 || f.ranges[0] != (5, 16) || f.ranges[1] != (0, 5)) return false;"
+                + "f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 7, 16, 1, true);"
+                + "if (f.ranges.Count != 2 || f.ranges[0] != (7, 16) || f.ranges[1] != (0, 7)) return false;"
+                + "f.ranges.Clear(); f.ProcessAvailableSamples(ref p, -1, 16, 1, false);"
+                + "return p == 7 && f.ranges.Count == 0; } }";
             var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
                 .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
                 .Select(p => MetadataReference.CreateFromFile(p));
@@ -517,35 +523,40 @@ public static class ADOBase { public static scrConductor conductor; }
                 .GetMethod("Run").Invoke(null, null);
 
             var methods = recorder.Members.OfType<MethodDeclarationSyntax>()
-                .Where(m => new[] { "StreamProcessingLoop", "FinalizeRecording", "Cleanup" }
+                .Where(m => new[] { "StreamProcessingLoop", "CaptureMicrophonePosition", "Update",
+                    "StopRecording", "StopAllMicrophones", "FinalizeRecording", "Cleanup" }
                     .Contains(m.Identifier.ValueText))
                 .ToDictionary(m => m.Identifier.ValueText, StringComparer.Ordinal);
-            var stream = methods["StreamProcessingLoop"];
-            var streamTry = stream.Body.Statements.OfType<TryStatementSyntax>().Single();
-            var finalPosition = streamTry.Block.DescendantNodes().OfType<VariableDeclaratorSyntax>()
-                .Single(variable => variable.Identifier.ValueText == "finalPosition"
-                    && variable.Initializer?.Value.ToString().Contains("Microphone.GetPosition(microphoneDevice)", StringComparison.Ordinal) == true);
-            var finalDrain = streamTry.Block.DescendantNodes().OfType<InvocationExpressionSyntax>()
-                .SingleOrDefault(call => call.Expression.ToString() == "ProcessAvailableSamples"
-                    && call.ArgumentList.Arguments.Any(argument => argument.ToString() == "finalPosition"));
-            bool drainAfterStop = finalDrain != null && finalDrain.SpanStart > finalPosition.SpanStart;
+            Check(rangeBehavior, "AR36 正常增量、回绕、相等位置整环和无效位置都按环形缓冲正确排空",
+                rangeBehavior ? "" : "生产区间算法未保留整环");
 
-            string finalize = methods["FinalizeRecording"].Body.ToString();
-            bool sealAfterDrain = finalize.IndexOf("processingThread?.Join()", StringComparison.Ordinal) >= 0
-                && finalize.IndexOf("processingThread?.Join()", StringComparison.Ordinal)
-                    < finalize.IndexOf("FinalizeWavFile()", StringComparison.Ordinal);
-            string cleanup = methods["Cleanup"].Body.ToString();
-            int deferEnd = cleanup.IndexOf("if (WorkersRunning)", StringComparison.Ordinal);
-            bool endAfterWorkers = cleanup.IndexOf("PendingCleanup.RequestedEndMicrophone = End_microphone;", StringComparison.Ordinal) >= 0
-                && source.Contains("internal bool EndMicrophone = RequestedEndMicrophone;", StringComparison.Ordinal)
-                && cleanup.IndexOf("Microphone.End(microphoneDevice);", StringComparison.Ordinal) > deferEnd
-                && source.Contains("owner.Cleanup();", StringComparison.Ordinal)
-                && source.IndexOf("Microphone.End(owner.microphoneDevice);", StringComparison.Ordinal)
-                    > source.IndexOf("owner.Cleanup();", StringComparison.Ordinal);
+            string worker = methods["StreamProcessingLoop"].Body.ToString();
+            bool mainThreadPosition = methods["CaptureMicrophonePosition"].Body.ToString()
+                    .Contains("Microphone.GetPosition(microphoneDevice)", StringComparison.Ordinal)
+                && methods["Update"].Body.ToString().Contains("CaptureMicrophonePosition(force: false)", StringComparison.Ordinal)
+                && !worker.Contains("Microphone.GetPosition", StringComparison.Ordinal)
+                && source.Contains("Stopwatch.GetTimestamp()", StringComparison.Ordinal)
+                && source.Contains("pendingMicrophonePositions.TryPeek(out MicrophonePositionSample oldest)", StringComparison.Ordinal)
+                && source.Contains("pendingMicrophonePositions.TryDequeue(out _)", StringComparison.Ordinal);
+            string stop = methods["StopRecording"].Body.ToString();
+            bool stopSnapshotFirst = stop.IndexOf("CaptureMicrophonePosition(force: true)", StringComparison.Ordinal) >= 0
+                && stop.IndexOf("CaptureMicrophonePosition(force: true)", StringComparison.Ordinal)
+                    < stop.IndexOf("isRecording = false;", StringComparison.Ordinal)
+                && worker.Contains("while (isRecording || !pendingMicrophonePositions.IsEmpty)", StringComparison.Ordinal);
+            Check(mainThreadPosition && stopSnapshotFirst,
+                "AR37 主线程发布位置快照，StopRecording 先追加最终快照再关采集，worker 不调用麦克风位置 API",
+                $"mainThreadPosition={mainThreadPosition} stopSnapshotFirst={stopSnapshotFirst}");
 
-            Check(rangeBehavior && drainAfterStop && sealAfterDrain && endAfterWorkers,
-                "AR36 停录排空最终采样，正确处理环形回绕，并在采集线程退出后封头/结束设备",
-                $"ranges={rangeBehavior} drainAfterStop={drainAfterStop} sealAfterDrain={sealAfterDrain} endAfterWorkers={endAfterWorkers}");
+            string stopAll = methods["StopAllMicrophones"].Body.ToString();
+            int deferredContinue = stopAll.IndexOf("continue;", StringComparison.Ordinal);
+            int microphoneProbe = stopAll.IndexOf("Microphone.IsRecording(device)", StringComparison.Ordinal);
+            bool stopAllDefersDevice = stopAll.Contains("recorder.StopRecording(End_microphone: true)", StringComparison.Ordinal)
+                && stopAll.Contains("recorder.Cleanup(End_microphone: true)", StringComparison.Ordinal)
+                && stopAll.Contains("bool deferRecorderDevice = recorder != null && recorder.WorkersRunning;", StringComparison.Ordinal)
+                && deferredContinue >= 0 && microphoneProbe >= 0 && deferredContinue < microphoneProbe;
+            Check(stopAllDefersDevice,
+                "AR38 StopAllMicrophones 同步停录或排队清理，采集线程排空期间不结束归属设备",
+                $"stopAllDefersDevice={stopAllDefersDevice}");
         }
         catch (Exception ex)
         {

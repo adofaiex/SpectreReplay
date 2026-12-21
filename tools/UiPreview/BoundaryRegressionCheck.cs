@@ -28,8 +28,11 @@ internal static class BoundaryRegressionCheck
                 .Replace("__STOP_CALLER__", string.Join("\n", stopCaller), StringComparison.Ordinal)
                 .Replace("__AUDIO__", Members(audio, "hashAlgorithm", "hashLock", "isHashFinalized", "isRecording", "recordingClip",
                     "microphoneDevice", "processingThread", "initThread", "finalizeThread", "finalizedHash", "cleanupPending", "WorkersRunning",
-                    "bufferLock", "wavDataBuffer", "fileStream", "currentFilePath", "LastStop", "AudioHash", "IsRecording", "IsCleanupPending", "WavHeaderSize")
-                    + Methods(audio, "StopRecording", "FinalizeRecording", "FinalizeWavFile", "CloseFileStreamQuietly", "Cleanup", "CreateWAVHeader", "TryComputePcmHash", "VerifyAudioFile")
+                    "bufferLock", "wavDataBuffer", "fileStream", "currentFilePath", "LastStop", "AudioHash", "IsRecording", "IsCleanupPending", "WavHeaderSize",
+                    "pendingMicrophonePositions", "lastObservedMicrophonePosition", "lastPositionObservedAt", "overrunWarningShown")
+                    + audio.Members.OfType<StructDeclarationSyntax>()
+                        .Single(t => t.Identifier.ValueText == "MicrophonePositionSample").ToString() + "\n"
+                    + Methods(audio, "StopRecording", "CaptureMicrophonePosition", "FinalizeRecording", "FinalizeWavFile", "CloseFileStreamQuietly", "Cleanup", "CreateWAVHeader", "TryComputePcmHash", "VerifyAudioFile")
                     + audio.Members.OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == "PendingCleanup").ToString()
                         .Replace("private void Update()", "internal void UpdateForTest()", StringComparison.Ordinal), StringComparison.Ordinal)
                 .Replace("__SAVE__", Methods(state, "SaveFile", "CompleteSave") + "\n"
@@ -277,7 +280,7 @@ public static class BoundaryFixture
 }
 
 class MonoBehaviour { public object gameObject; }
-class AudioClip { }
+class AudioClip { public int samples = 44100, frequency = 44100, channels = 1; }
 static class Object
 {
     public static void Destroy(object value) { GameObject.Remove(value); }
@@ -301,7 +304,7 @@ class GameObject
         foreach (var c in copy) c.GetType().GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(c, null);
     }
 }
-static class Microphone { public static void End(string device) { } }
+static class Microphone { public static int GetPosition(string device) => 0; public static void End(string device) { } }
 static class Debug { public static void Log(object value) { } public static void LogWarning(object value) { } public static void LogError(object value) { } }
 class AudioRecorder : MonoBehaviour
 {

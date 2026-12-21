@@ -147,6 +147,12 @@ internal static class RenderFeatureCheck
             + MethodSource(Path.Combine(Driver.ProjectDir,
                 "Features/VideoRender/Pipeline/VideoRenderJob.cs"), "RangeStartReached").Replace("private static bool", "public static bool") + " }",
             RangeStartBoundary);
+        string trimMethod = MethodSource(Path.Combine(Driver.ProjectDir,
+            "Features/VideoRender/Pipeline/VideoRenderJob.cs"), "TrimWavPrefix")
+            .Replace("private static void", "public static void", StringComparison.Ordinal);
+        failures += RenderRepairCheck.RunFixture("RangeWavTrim",
+            "using System; using System.IO; internal static class ActualWavTrim { " + trimMethod + " }",
+            RangeWavTrimBoundary);
         string prune = CSharpSyntaxTree.ParseText(Real("VideoRenderJob.cs")).GetRoot().DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "PruneStaleRenderTemps").ToFullString();
         failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderOutputCommit.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
@@ -714,7 +720,7 @@ namespace SpectreReplay {
   private string tempDir = Path.Combine(Path.GetTempPath(), "SpectreBudgetFixture"); internal int WarningMessages;
   private void TriggerMessage(string message, NotifType type) { WarningMessages++; }
 """ + MethodSource(path, "ReplayEndSongPosition") + MethodSource(path, "ResolveRangeStartFloor")
-            + MethodSource(path, "CheckDiskBudget") + """
+            + MethodSource(path, "CheckDiskBudget") + MethodSource(path, "RenderRangeTrimTempBytes") + """
   internal void Set(VideoRender.RenderRange range, int floor, RenderEncodingSettings settings, ReplayData replay) { renderRange = range; requestedStartFloor = floor; options = settings; sourceReplay = replay; }
   internal int Resolve(VideoRender.RenderRange range) => ResolveRangeStartFloor(range);
   internal void RunBudget(double? pitch = null) => CheckDiskBudget(Path.Combine(tempDir,"output.mp4"), 1920, 1080, 48000, 2, pitch);
@@ -961,8 +967,9 @@ public static class RenderRepairFixture_RangeBudget {
   ADOBase.isLevelEditor = false;
 
   long audio = checked((long)Math.Ceiling(RenderDiskBudget.Seconds * 48000 * 2 * 4 + 44));
-  long expected = 512L*1024*1024 + 2*RenderDiskBudget.Video + audio + audio/4;
+  long expected = 512L*1024*1024 + 2*RenderDiskBudget.Video + 2*audio + audio/4;
   bool reserve = RenderDiskBudget.LastDemand.Count == 1 && RenderDiskBudget.LastDemand.Values.Single() == expected;
+  bool rangePeak = RenderDiskBudget.AudioAndVideo == RenderDiskBudget.Video + 2*audio;
   RenderDiskBudget.Capacity = _ => expected - 1;
   bool insufficient = false; try { job.RunBudget(); } catch (IOException) { insufficient = true; }
   RenderDiskBudget.Capacity = _ => expected; job.RunBudget(); reserve &= insufficient;
@@ -974,7 +981,8 @@ public static class RenderRepairFixture_RangeBudget {
    (shortBudget ? "✓" : "✗") + " RB1 unchanged Job CheckDiskBudget caps duration to selected renderRange",
    (start ? "✓" : "✗") + " RB2 real range StartFloor and late full-render start use the effective interval",
    (pitch ? "✓" : "✗") + " RB3 pre-start chart/replay pitch, editor policy and post-start conductor pitch are distinct",
-   (reserve ? "✓" : "✗") + " RB4 real Demand reserves 512MiB once per volume and Check rejects capacity one byte short",
+   (reserve ? "✓" : "✗") + " RB4 real range trim demand includes the original and peak temporary WAV copy before checking capacity",
+   (rangePeak ? "✓" : "✗") + " OF33 selected render range includes a full estimated WAV copy in temporary-volume peak demand",
    (warning ? "✓" : "✗") + " RB5 capacity read exception reaches real Job warning and user notification"
   };
  }
@@ -996,6 +1004,68 @@ public static class RenderRepairFixture_RangeStart {
             (unavailable && before ? "✓" : "✗") + " OF21 range render waits while the captured frame is before the selected song time",
             (threshold ? "✓" : "✗") + " OF21 range render starts on the first captured frame at its selected time"
         };
+    }
+}
+""";
+
+    private const string RangeWavTrimBoundary = """
+using System;
+using System.IO;
+public static class RenderRepairFixture_RangeWavTrim {
+    private static byte[] CreateWav(byte[] pcm, int sampleRate, int channels) {
+        var wav = new byte[44 + pcm.Length];
+        wav[0] = (byte)'R'; wav[1] = (byte)'I'; wav[2] = (byte)'F'; wav[3] = (byte)'F';
+        wav[8] = (byte)'W'; wav[9] = (byte)'A'; wav[10] = (byte)'V'; wav[11] = (byte)'E';
+        wav[12] = (byte)'f'; wav[13] = (byte)'m'; wav[14] = (byte)'t'; wav[15] = (byte)' ';
+        Array.Copy(BitConverter.GetBytes(16), 0, wav, 16, 4);
+        Array.Copy(BitConverter.GetBytes((short)3), 0, wav, 20, 2);
+        Array.Copy(BitConverter.GetBytes((short)channels), 0, wav, 22, 2);
+        Array.Copy(BitConverter.GetBytes(sampleRate), 0, wav, 24, 4);
+        Array.Copy(BitConverter.GetBytes(sampleRate * channels * 4), 0, wav, 28, 4);
+        Array.Copy(BitConverter.GetBytes((short)(channels * 4)), 0, wav, 32, 2);
+        Array.Copy(BitConverter.GetBytes((short)32), 0, wav, 34, 2);
+        wav[36] = (byte)'d'; wav[37] = (byte)'a'; wav[38] = (byte)'t'; wav[39] = (byte)'a';
+        Array.Copy(BitConverter.GetBytes(pcm.Length), 0, wav, 40, 4);
+        Array.Copy(pcm, 0, wav, 44, pcm.Length);
+        return wav;
+    }
+
+    public static string[] Run() {
+        string root = Path.Combine(Path.GetTempPath(), "SpectreRangeTrim_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try {
+            byte[] pcm = new byte[64];
+            for (int i = 0; i < pcm.Length; i++) pcm[i] = (byte)(i + 1);
+            string validPath = Path.Combine(root, "valid.wav");
+            File.WriteAllBytes(validPath, CreateWav(pcm, 1000, 2));
+            ActualWavTrim.TrimWavPrefix(validPath, 0.0025, 1000, 2);
+            byte[] trimmed = File.ReadAllBytes(validPath);
+            bool payload = trimmed.Length == 44 + 48
+                && BitConverter.ToUInt32(trimmed, 4) == 36 + 48
+                && BitConverter.ToUInt32(trimmed, 40) == 48;
+            for (int i = 0; payload && i < 48; i++) payload &= trimmed[44 + i] == pcm[16 + i];
+
+            string badPath = Path.Combine(root, "bad.wav");
+            byte[] bad = CreateWav(pcm, 1000, 2);
+            bad[8] = (byte)'X';
+            File.WriteAllBytes(badPath, bad);
+            bool rejected = false;
+            try { ActualWavTrim.TrimWavPrefix(badPath, 0.0025, 1000, 2); }
+            catch (InvalidDataException) { rejected = true; }
+            bool unchanged = rejected && File.ReadAllBytes(badPath).Length == bad.Length;
+            byte[] after = File.ReadAllBytes(badPath);
+            for (int i = 0; unchanged && i < bad.Length; i++) unchanged &= after[i] == bad[i];
+            bool formatRejected = false;
+            try { ActualWavTrim.TrimWavPrefix(badPath, 0.0025, 0, 2); }
+            catch (InvalidDataException) { formatRejected = true; }
+            bool stagingClean = Directory.GetFiles(root).Length == 2;
+
+            return new[] {
+                (payload ? "✓" : "✗") + " OF32 real TrimWavPrefix removes the exact stereo PCM prefix and rewrites RIFF/data lengths",
+                (unchanged && formatRejected && stagingClean ? "✓" : "✗") + " OF32 malformed WAV and invalid channel/rate inputs preserve source bytes and remove staging files"
+            };
+        }
+        finally { Directory.Delete(root, true); }
     }
 }
 """;

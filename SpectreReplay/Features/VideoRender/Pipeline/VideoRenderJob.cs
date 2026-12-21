@@ -1991,14 +1991,19 @@ internal sealed class VideoRenderJob : MonoBehaviour
         long videoBytes = options.Master ? RenderDiskBudget.MasterVideoBytes(seconds, width, height, options.Fps)
             : RenderDiskBudget.VideoBytes(seconds, width, height, options.Fps, options.Bitrate, options.RateControl, options.QualityTier);
         long audioBytes = checked((long)Math.Ceiling(seconds * sampleRate * (double)channels * 4 + 44));
+        long trimTempBytes = RenderRangeTrimTempBytes(renderRange.Enabled, audioBytes);
         long outputAudio = options.Master ? checked((long)Math.Ceiling(seconds * sampleRate * 2.0 * 3 + 65536)) : audioBytes / 4;
-        string warning = RenderDiskBudget.Check(RenderDiskBudget.Demand(tempDir, output, checked(videoBytes + audioBytes), checked(videoBytes + outputAudio)));
+        string warning = RenderDiskBudget.Check(RenderDiskBudget.Demand(tempDir, output,
+            checked(videoBytes + audioBytes + trimTempBytes), checked(videoBytes + outputAudio)));
         if (warning.Length > 0)
         {
             Debug.LogWarning("[SpectreReplay] disk estimate unavailable: " + warning);
             TriggerMessage(SpectreReplay.Ui.Loc.T("render.disk.unknown") + "\n" + warning, type: NotifType.Warning);
         }
     }
+
+    private static long RenderRangeTrimTempBytes(bool rangeEnabled, long estimatedAudioBytes)
+        => rangeEnabled ? Math.Max(0L, estimatedAudioBytes) : 0L;
 
     /// <summary>
     /// 清掉历史作业遗留的临时目录（崩溃、强杀、断电留下的几百 MB）。

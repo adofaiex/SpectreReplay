@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -32,16 +33,12 @@ public class AudioRecorder : MonoBehaviour
 
     private bool isHashFinalized = false;
 
-    // 跨线程标志：主线程在 StopRecording 与 Cleanup 里置 false，
-    // 处理线程在 StreamProcessingLoop 的 while 条件里读。**必须 volatile**——
-    // 非 volatile 的字段读可以被 JIT 缓存/重排，处理线程可能迟迟看不到停止标志，
-    // 于是 Join(1000) 超时后主线程还得干等它。
-    //
-    // volatile 不代替互斥：后台封头线程先等采集/初始化退出，再持 bufferLock
-    // 收尾。磁盘 Write/Flush 没有耗时上界，主线程只能限时 Join，不能再等锁。
+    // 录音停止由主线程发布最终麦克风位置后置 false；采集线程读取该标志，
+    // 排空位置队列后退出，封头线程再等待它完成。
     private volatile bool isRecording = false;
 
-    // 同理：主线程赋值，处理线程在循环里判空后调用 GetData
+    // Microphone.GetPosition 只在 Unity 主线程调用。采集线程仍从 clip 读取 PCM，
+    // 所以销毁 AudioClip 必须等它退出。
     internal volatile AudioClip recordingClip;
     private static MethodInfo _getDataMethod;
 
@@ -68,8 +65,12 @@ public class AudioRecorder : MonoBehaviour
     private readonly object bufferLock = new object();
 
     private List<byte> wavDataBuffer = new List<byte>();
+    private readonly ConcurrentQueue<MicrophonePositionSample> pendingMicrophonePositions = new ConcurrentQueue<MicrophonePositionSample>();
+    private int lastObservedMicrophonePosition = -1;
+    private long lastPositionObservedAt;
+    private bool overrunWarningShown;
 
-    // 复用缓冲区，避免后台音频线程每 chunk 分配（反射 Invoke 调用方式保持不变）
+    // 复用 Unity 主线程采样缓冲区；写盘线程只接触独立的 PCM 字节块。
     private float[] _sampleBuffer;
     private byte[] _byteBuffer;
     private readonly object[] _getDataArgs = new object[2];
@@ -186,6 +187,10 @@ public class AudioRecorder : MonoBehaviour
             }
             if (recordingClip != null && recordingClip.frequency > 0)
                 recordingFrequency = recordingClip.frequency;
+            while (pendingMicrophonePositions.TryDequeue(out _)) { }
+            lastObservedMicrophonePosition = -1;
+            lastPositionObservedAt = 0;
+            overrunWarningShown = false;
             if (!string.IsNullOrEmpty(filePath))
             {
                 initThread = new Thread(InitializeWavFile)
@@ -215,40 +220,79 @@ public class AudioRecorder : MonoBehaviour
         }
     }
 
+    private struct MicrophonePositionSample
+    {
+        internal int Position;
+        internal bool FullCycle;
+        internal long CapturedAtTicks;
+    }
+
+    // Microphone.GetPosition 只在 Unity 主线程调用。把位置与回绕信息排队给采集
+    // worker，避免它在后台查询麦克风位置，同时保留原有 GetData 与写盘路径。
+    private void CaptureMicrophonePosition(bool force)
+    {
+        AudioClip clip = recordingClip;
+        if (clip == null) return;
+
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        int position = Microphone.GetPosition(microphoneDevice);
+        if (position < 0 || position >= clip.samples) return;
+        int previousPosition = lastObservedMicrophonePosition;
+        double bufferDurationSeconds = clip.frequency > 0 ? clip.samples / (double)clip.frequency
+            : double.PositiveInfinity;
+        double sinceLastPosition = lastPositionObservedAt == 0 ? 0
+            : (now - lastPositionObservedAt) / (double)System.Diagnostics.Stopwatch.Frequency;
+        bool queueOverrun = pendingMicrophonePositions.TryPeek(out MicrophonePositionSample oldest)
+            && (now - oldest.CapturedAtTicks) / (double)System.Diagnostics.Stopwatch.Frequency >= bufferDurationSeconds;
+        bool fullCycle = previousPosition >= 0
+            && (sinceLastPosition >= bufferDurationSeconds || queueOverrun);
+        double oldestAge = queueOverrun && pendingMicrophonePositions.TryPeek(out oldest)
+            ? (now - oldest.CapturedAtTicks) / (double)System.Diagnostics.Stopwatch.Frequency
+            : 0;
+        if (fullCycle && Math.Max(sinceLastPosition, oldestAge) >= bufferDurationSeconds * 2
+            && !overrunWarningShown)
+        {
+            overrunWarningShown = true;
+            Debug.LogWarning("[AudioRecorder] 音频环缓冲区可能已覆盖多圈；本次只能保留最新一圈，较早样本无法恢复");
+        }
+        if (previousPosition < 0 || position != previousPosition || fullCycle || force)
+        {
+            if (queueOverrun)
+                while (pendingMicrophonePositions.TryDequeue(out _)) { }
+            pendingMicrophonePositions.Enqueue(new MicrophonePositionSample
+            {
+                Position = position,
+                FullCycle = fullCycle,
+                CapturedAtTicks = now
+            });
+            lastPositionObservedAt = now;
+            lastObservedMicrophonePosition = position;
+        }
+    }
+
     private void StreamProcessingLoop()
     {
-        // tempBuffer removed: reuse _sampleBuffer in ProcessRange
         AudioClip clip = recordingClip;
-        int channels = ((clip == null) ? 1 : clip.channels);
+        int channels = clip == null ? 1 : clip.channels;
         int lastPosition = -1;
-        // 本线程是**后台线程**且没有外层兜底：未捕获的异常会一路逃出线程入口，
-        // 按 CLR 语义直接终止进程 —— 一次采集期的偶发异常就会让游戏崩溃。
-        // 这里兜住并退出循环（录音本来就该在 isRecording 变 false 时结束）。
         try
         {
-            while (isRecording && recordingClip != null)
+            initThread?.Join();
+            while (isRecording || !pendingMicrophonePositions.IsEmpty)
             {
-                DateTime now = DateTime.Now;
-                int position = Microphone.GetPosition(microphoneDevice);
-                ProcessAvailableSamples(ref lastPosition, position, recordingClip.samples, channels);
-                ProcessingLatency = (float)(DateTime.Now - now).TotalMilliseconds;
-                Thread.Sleep(10);
-            }
-
-            // StopRecording 先关循环，再由封头线程 Join 本线程。趁麦克风仍在录，
-            // 最后读一次环形缓冲位置，写入最近一次轮询之后到停止瞬间的样本。
-            // End_microphone 的请求由 Cleanup 延后到本线程退出后执行，避免此处
-            // 与主线程的 Microphone.End 竞争或在停止设备后读到无效位置。
-            AudioClip finalClip = recordingClip;
-            if (finalClip != null)
-            {
-                int finalPosition = Microphone.GetPosition(microphoneDevice);
-                ProcessAvailableSamples(ref lastPosition, finalPosition, finalClip.samples, channels);
+                if (!pendingMicrophonePositions.TryDequeue(out MicrophonePositionSample sample))
+                {
+                    Thread.Sleep(10);
+                    continue;
+                }
+                ProcessAvailableSamples(ref lastPosition, sample.Position, clip == null ? 0 : clip.samples,
+                    channels, sample.FullCycle);
             }
         }
         catch (Exception ex)
         {
-            Debug.LogError("[AudioRecorder] 音频采集线程异常，采集提前结束: " + ex);
+            string message = ex.ToString();
+            MainThread.Run(() => Debug.LogError("[AudioRecorder] 音频采集线程异常，采集提前结束: " + message));
         }
     }
 
@@ -260,14 +304,23 @@ public class AudioRecorder : MonoBehaviour
         internal int SecondEnd;
     }
 
-    // Microphone.GetPosition 返回环形 AudioClip 中的帧位置。回绕时拆成两段，
-    // 其它时刻至多处理一段；无效位置不推进基线，以便后续有效采样继续接上。
-    private static SampleRanges GetSampleRanges(int lastPosition, int position, int sampleCount)
+    // Microphone.GetPosition 返回环形 AudioClip 中的帧位置。位置相等通常表示没有
+    // 新数据，但如果一个缓冲区时长已过，读指针可能恰好绕回同一点；这时取当前
+    // 保留的完整一环。超时后若位置不同，也只能恢复最新一环，因为更旧样本已覆盖。
+    private static SampleRanges GetSampleRanges(int lastPosition, int position, int sampleCount, bool fullCycle)
     {
-        if (lastPosition < 0 || position < 0 || sampleCount <= 0
-            || lastPosition >= sampleCount || position >= sampleCount)
+        if (position < 0 || sampleCount <= 0 || position >= sampleCount
+            || (lastPosition < 0 && !fullCycle) || lastPosition >= sampleCount)
             return default;
 
+        if (fullCycle)
+            return new SampleRanges
+            {
+                FirstStart = position,
+                FirstEnd = sampleCount,
+                SecondStart = 0,
+                SecondEnd = position
+            };
         if (position > lastPosition)
             return new SampleRanges { FirstStart = lastPosition, FirstEnd = position };
         if (position < lastPosition)
@@ -281,12 +334,12 @@ public class AudioRecorder : MonoBehaviour
         return default;
     }
 
-    private void ProcessAvailableSamples(ref int lastPosition, int position, int sampleCount, int channels)
+    private void ProcessAvailableSamples(ref int lastPosition, int position, int sampleCount, int channels, bool fullCycle)
     {
         if (position < 0 || position >= sampleCount) return;
-        if (lastPosition >= 0)
+        if (lastPosition >= 0 || fullCycle)
         {
-            SampleRanges ranges = GetSampleRanges(lastPosition, position, sampleCount);
+            SampleRanges ranges = GetSampleRanges(lastPosition, position, sampleCount, fullCycle);
             if (ranges.FirstEnd > ranges.FirstStart)
                 ProcessRange(ranges.FirstStart, ranges.FirstEnd, channels);
             if (ranges.SecondEnd > ranges.SecondStart)
@@ -365,9 +418,7 @@ public class AudioRecorder : MonoBehaviour
                     lock (hashLock)
                     {
                         if (hashAlgorithm != null && !isHashFinalized)
-                        {
                             hashAlgorithm.TransformBlock(buffered, 0, buffered.Length, null, 0);
-                        }
                     }
                     wavDataBuffer.Clear();
                 }
@@ -375,15 +426,11 @@ public class AudioRecorder : MonoBehaviour
                 lock (hashLock)
                 {
                     if (hashAlgorithm != null && !isHashFinalized)
-                    {
                         hashAlgorithm.TransformBlock(bytes, 0, byteCount, null, 0);
-                    }
                 }
             }
             else
             {
-                // 文件未就绪的暂存路径同样只收有效字节
-                //（此路径仅持续到 init 线程发布 fileStream，通常一两个块，按字节 Add 可接受）
                 for (int i = 0; i < byteCount; i++) wavDataBuffer.Add(bytes[i]);
             }
         }
@@ -490,6 +537,13 @@ public class AudioRecorder : MonoBehaviour
         if (!isRecording)
         {
             return null;
+        }
+        // Capture the final Unity microphone position before closing the producer. The
+        // worker drains this immutable snapshot and never calls Microphone.GetPosition.
+        try { CaptureMicrophonePosition(force: true); }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[AudioRecorder] 获取停录末尾麦克风位置失败，保留已采样部分: " + ex.Message);
         }
         isRecording = false;
         var stopped = new RecordingStop();
@@ -866,6 +920,11 @@ public class AudioRecorder : MonoBehaviour
         }
     }
 
+    private void Update()
+    {
+        if (isRecording) CaptureMicrophonePosition(force: false);
+    }
+
     private byte[] CreateWAVHeader(int channels, int sampleRate, int bitDepth, int dataLength)
     {
         byte[] header = new byte[44];
@@ -917,6 +976,18 @@ public class AudioRecorder : MonoBehaviour
 
     internal static void StopAllMicrophones()
     {
+        AudioRecorder recorder = _instance;
+        if (recorder != null)
+        {
+            // Never end an active recording behind the worker's final GetData drain.
+            // StopRecording snapshots the final position first. If stop already began,
+            // Cleanup(true) transfers the end request to the existing deferred cleanup.
+            if (recorder.IsRecording)
+                recorder.StopRecording(End_microphone: true);
+            else
+                recorder.Cleanup(End_microphone: true);
+        }
+        bool deferRecorderDevice = recorder != null && recorder.WorkersRunning;
         if (Microphone.devices.Length == 0)
         {
             return;
@@ -924,6 +995,8 @@ public class AudioRecorder : MonoBehaviour
         string[] devices = Microphone.devices;
         foreach (string device in devices)
         {
+            if (deferRecorderDevice && string.Equals(device, recorder.microphoneDevice, StringComparison.Ordinal))
+                continue;
             if (Microphone.IsRecording(device))
             {
                 Microphone.End(device);

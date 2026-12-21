@@ -257,7 +257,8 @@ if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
 $followupExpected = @{
     'MUT-CF1' = 'AC09'; 'MUT-CF2' = 'AC10'; 'MUT-CF3' = 'AC11'; 'MUT-CF4' = 'F35'
     'MUT-CF5' = 'F33|F34'; 'MUT-CF6' = 'F38'; 'MUT-CF7' = 'AC12|AC13'
-    'MUT-CF8' = 'F36|F37'; 'MUT-CF9' = 'F30|R44'; 'MUT-LC31' = 'LC31'; 'MUT-ANALYZER-ID' = 'AN01'
+    'MUT-CF8' = 'F36|F37'; 'MUT-CF9' = 'F30|R44'; 'MUT-LC31' = 'LC31'
+    'MUT-ANALYZER-ID' = 'AN01'; 'MUT-ANALYZER-HASH' = 'AN02'; 'MUT-ANALYZER-CASE' = 'AN03'
     'MUT-CF10' = 'AC14'; 'MUT-CF11' = 'F39'; 'MUT-CF12' = 'F40'
     'MUT-CF13' = 'F41'; 'MUT-CF14' = 'F42'; 'MUT-CF15' = 'SU31'
     'MUT-AC2' = 'AC02|AC06'; 'MUT-AC4' = 'AC04'; 'MUT-AC6' = 'AC07'
@@ -278,7 +279,7 @@ $followupExpected = @{
     'MUT-MAINTHREAD1' = 'MAINTHREAD-PREINSTALL'; 'MUT-MAINTHREAD2' = 'MAINTHREAD-PREINSTALL'
     'MUT-ISUP1' = 'UT13'; 'MUT-ISUP2' = 'UT14'; 'MUT-ISUP3' = 'UT14'; 'MUT-NOSOUND1' = 'SAVE-NO-SOUND'
     'MUT-LDR32' = 'LDR32'
-    'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'
+    'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
     'MUT-FLC07' = 'LC15'; 'MUT-FLC08' = 'LC17|LC18'; 'MUT-FLC09' = 'LC17'
@@ -288,6 +289,7 @@ $followupExpected = @{
     'MUT-FBG04' = 'OF23'; 'MUT-FBG05' = 'OF24'; 'MUT-FBG06' = 'OF25'; 'MUT-FBG07' = 'OF22'
     'MUT-FBG08' = 'OF26|OF27'; 'MUT-FBG09' = 'OF28'; 'MUT-FBG10' = 'OF29'
     'MUT-FBG11' = 'OF30'; 'MUT-FBG12' = 'OF30'; 'MUT-FBG13' = 'OF31'; 'MUT-RANGE1' = 'OF21'
+    'MUT-RANGE2' = 'OF32'; 'MUT-RANGE3' = 'OF33'
     'MUT-FPR01' = 'RP15'; 'MUT-FPR02' = 'RP13'; 'MUT-FPR03' = 'RP13'; 'MUT-FPR04' = 'RP14'
     'MUT-FPR05' = 'RP12'; 'MUT-FPR06' = 'RP17'; 'MUT-FPR07' = 'RP13'; 'MUT-FPR08' = 'RP13'
     'MUT-FRO01' = 'RO13'; 'MUT-FRO02' = 'RO13'; 'MUT-FRO03' = 'RO12'; 'MUT-FRO04' = 'RO12'
@@ -372,7 +374,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-UI-RF-' { 'all'; break }
         '^MUT-QUEUE-' { 'all'; break }
         '^MUT-RB' { 'all'; break }
-        '^MUT-RANGE1$' { 'all'; break }
+        '^MUT-RANGE[123]$' { 'all'; break }
         '^MUT-(TIMING1|TIMING2|TIMING3|CLOUD1|CLOUD2|CLOUD3|CLOUD4|WAVRATE1|ATOMIC1|CURSOR1|RIBRIDGE1|ASYNCFIELD1|INJECTTAKEOVER1|ASYNCFALLBACK1|ASYNCQUEUE1|ASYNCRELEASE1|ASYNCRELEASE2|ASYNCREALINPUT1|ASYNCEDGE1|ASYNCINFLIGHT1|ASYNCINJECTEX1|KEYSAMPLEFAIL1|UNITYEVENTLOCK1|ASYNCENABLED1|ISUP1|ISUP2|ISUP3|NOSOUND1|LDR32|MAINTHREAD1|MAINTHREAD2|AUDIOTRACK1)$' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
@@ -4226,6 +4228,16 @@ switch ($Which) {
         Backup 'Features/Replay/Runtime/ReplayAnalyzer.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplayAnalyzer.cs' '|| data.IsOfficialLevel.Value != currentIsOfficial)' '|| false)'
     }
+    'MUT-ANALYZER-HASH' {
+        # AN02：忽略当前速度方向哈希，同路径改谱必须使误差分析失效。
+        Backup 'Features/Replay/Runtime/ReplayAnalyzer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayAnalyzer.cs' '&& data.SpeedHashS.Value == ComputeSpeedHashS(currentFloors)' '&& true'
+    }
+    'MUT-ANALYZER-CASE' {
+        # AN03：把大小写敏感平台降成不敏感路径比较，case-only 不同关卡必须被拒绝。
+        Backup 'Features/Replay/Runtime/ReplayAnalyzer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayAnalyzer.cs' ': StringComparison.Ordinal;' ': StringComparison.OrdinalIgnoreCase;'
+    }
     'MUT-LC2' {
         # LC02：旧线程仍在清理时就删除tmp.wav并尝试起录。
         Backup 'Features/Replay/Patches/Patch_Playback.cs'
@@ -6592,9 +6604,20 @@ switch ($Which) {
 ' ''
     }
     'MUT-AR36' {
-        # AR36：停止时若不读取最终麦克风位置，最后一个轮询间隔的 PCM 永远丢失。
+        # AR36：相等位置跨过完整环缓冲时也必须排空一圈。
         Backup 'State/AudioRecorder.cs'
-        ReplaceExact 'State/AudioRecorder.cs' '                ProcessAvailableSamples(ref lastPosition, finalPosition, finalClip.samples, channels);' '                _ = finalPosition;'
+        ReplaceExact 'State/AudioRecorder.cs' '        if (fullCycle)' '        if (false)'
+    }
+    'MUT-AR37' {
+        # AR37：Microphone.GetPosition 必须在 Unity 主线程采样并通过位置队列交给 worker。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' '        int lastPosition = -1;' '        int lastPosition = Microphone.GetPosition(microphoneDevice);'
+    }
+    'MUT-AR38' {
+        # AR38：StopAllMicrophones 不得在采集 worker 排空位置队列前结束归属设备。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' '            if (deferRecorderDevice && string.Equals(device, recorder.microphoneDevice, StringComparison.Ordinal))
+                continue;' ''
     }
     'MUT-CLOUD1' {
         # 云恢复等待 Steam 超时后必须释放 scheduled 状态，否则本会话无法再安排恢复。
@@ -6825,6 +6848,16 @@ switch ($Which) {
         # OF21 必须以当前帧歌曲时间和选区起点决定第一帧。延后 100 秒会吞掉选区内容。
         Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
         ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' 'frameSongPosition.Value + 1e-6 >= rangeStartSongPosition' 'frameSongPosition.Value + 1e-6 >= rangeStartSongPosition + 100.0'
+    }
+    'MUT-RANGE2' {
+        # OF32 回放成片的音频起点必须裁掉采集预热前缀；退回零裁剪会让音频比视频多出该前缀。
+        Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' 'long trimFrames = (long)Math.Floor(seconds * sampleRate);' 'long trimFrames = 0L;'
+    }
+    'MUT-RANGE3' {
+        # OF33 选区裁剪时 staging WAV 与原始 WAV 同时存在，必须预留额外完整估算音频空间。
+        Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' '=> rangeEnabled ? Math.Max(0L, estimatedAudioBytes) : 0L;' '=> 0L;'
     }
     default {
         throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-MUX3 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-AV1-10 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14 / MUT-LDR11-MELON-UNREGISTER / MUT-LDR12-SAVE-GUARD-FAILURE / MUT-LDR13-FORCED-HANDOFF / MUT-LDR14-UNCONFIRMED-GUARD）"
