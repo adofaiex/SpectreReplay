@@ -40,6 +40,7 @@ namespace UiPreview
             int replayFail = ReplayCheck.Run();
             int encMatrixFail = EncoderMatrixCheck.Run().Failed;
             int timelineFail = ReplayTimelineCheck.Run();
+            int analyzerIdentityFail = AnalyzerIdentityCheck.Run();
             int wavFail = WavRoundTripCheck.Run();
             int runtimeFail = LocRuntimeCheck.Run();
             int portedFail = PortedCompletenessCheck.Run(
@@ -156,7 +157,7 @@ namespace UiPreview
             int boundaryRegressionFail = BoundaryRegressionCheck.Run();
             int orphanFail = PortedCompletenessCheck.NoOrphanChecks(
                 ProjectDir);
-            int total = locFail + hardFail + replayFail + encMatrixFail + timelineFail + wavFail + runtimeFail + portedFail + shapeFail + effectSnapshotFail + cpuRetryFail + hdrProbeFail + tenBitFail + hdr10Fail + overlayFilterFail + writeSafetyFail + missingKeyFail + keybdFail + cfgFail + patchFail + reflectFail + levelFail + xthreadFail + cryptoFail + enumFail + loadMarkerFail + loaderAdapterFail + locFallbackFail + locLangFail + pinStateFail + injectFail + logPrefixFail + scatterFail + cursorFail + cursorTrackFail + keybdAudioFail + keybdPrefsFail + crossInputFail + saveToastFail + cloudFail + debugFail + muxOffsetFail + apiSurfaceFail + rkBridgeFail + ledgerFail + verBaseFail + advanceGuardFail + timingContextFail + orphanFail;
+            int total = locFail + hardFail + replayFail + encMatrixFail + timelineFail + analyzerIdentityFail + wavFail + runtimeFail + portedFail + shapeFail + effectSnapshotFail + cpuRetryFail + hdrProbeFail + tenBitFail + hdr10Fail + overlayFilterFail + writeSafetyFail + missingKeyFail + keybdFail + cfgFail + patchFail + reflectFail + levelFail + xthreadFail + cryptoFail + enumFail + loadMarkerFail + loaderAdapterFail + locFallbackFail + locLangFail + pinStateFail + injectFail + logPrefixFail + scatterFail + cursorFail + cursorTrackFail + keybdAudioFail + keybdPrefsFail + crossInputFail + saveToastFail + cloudFail + debugFail + muxOffsetFail + apiSurfaceFail + rkBridgeFail + ledgerFail + verBaseFail + advanceGuardFail + timingContextFail + orphanFail;
             total += reviewRegressionFail;
             total += lifecycleRegressionFail;
             total += boundaryRegressionFail;
@@ -205,6 +206,7 @@ namespace UiPreview
             if (group == "all" || group == "presets") fail += RenderPresetCheck.Run();
             if (group == "all" || group == "compat")
             {
+                fail += AnalyzerIdentityCheck.Run();
                 fail += AuditHardeningCheck.Run();
                 fail += AuditLifecycleCheck.Run();
                 fail += AuditAsyncCloudCheck.Run();

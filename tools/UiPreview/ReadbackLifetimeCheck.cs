@@ -160,6 +160,7 @@ namespace SpectreReplay.Features.VideoRender
         public static VideoSurface? CurrentSurface;
         public static bool Pinned;
         public static double PinnedSongPosition;
+        public struct RenderRange { public bool Enabled; public double StartSongPosition; }
         public static VideoRenderJob Current = new();
         public static void PinTimeline(double song) { Pinned = true; PinnedSongPosition = song; }
         public static bool TryReadPinnedPosition(out double song) { song = PinnedSongPosition; return Pinned; }

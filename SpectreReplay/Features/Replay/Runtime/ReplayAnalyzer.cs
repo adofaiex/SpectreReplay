@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
 using UnityEngine;
 using SpectreReplay.Features.Compat;
 
@@ -15,6 +18,142 @@ namespace SpectreReplay.Features.Replay;
 // 供散点图做"按判定窗口归一化"的动态着色。
 internal static class ReplayAnalyzer
 {
+    /// <summary>
+    /// 判断回放记录是否属于当前已载入的关卡。时间误差分析把每个命中的楼层
+    /// 编号映射到当前楼层表，因此身份证据不足时必须拒绝分析，不能把另一张谱
+    /// 面的速度和方向套到旧命中上。
+    /// </summary>
+    internal static bool LevelIdentityMatches(ReplayData data, bool currentIsOfficial,
+        string currentInternalLevelName, string currentLevelPath,
+        bool currentHasStableFloorHash, IEnumerable<float> currentAngles,
+        IEnumerable<scrFloor> currentFloors)
+    {
+        if (data == null || !data.IsOfficialLevel.HasValue
+            || data.IsOfficialLevel.Value != currentIsOfficial)
+            return false;
+
+        if (currentIsOfficial)
+        {
+            if (string.IsNullOrWhiteSpace(data.InternalLevelName)
+                || string.IsNullOrWhiteSpace(currentInternalLevelName)
+                || !string.Equals(data.InternalLevelName.Trim(),
+                    currentInternalLevelName.Trim(), StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        else if (!PathsEqual(data.LevelPath, currentLevelPath))
+        {
+            return false;
+        }
+
+        return HasMatchingContentHashes(data, currentIsOfficial,
+            currentHasStableFloorHash, currentAngles, currentFloors);
+    }
+
+    private static bool PathsEqual(string recorded, string current)
+    {
+        if (string.IsNullOrWhiteSpace(recorded) || string.IsNullOrWhiteSpace(current))
+            return false;
+        try
+        {
+            string left = Path.GetFullPath(recorded.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string right = Path.GetFullPath(current.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(left, right, PathComparison());
+        }
+        catch (Exception)
+        {
+            // A path that cannot be normalized is compared with the same platform rule.
+            return string.Equals(recorded.Trim(), current.Trim(),
+                PathComparison());
+        }
+    }
+
+    private static StringComparison PathComparison()
+    {
+        return Application.platform == RuntimePlatform.WindowsPlayer
+            || Application.platform == RuntimePlatform.WindowsEditor
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+    }
+
+    private static bool HasMatchingContentHashes(ReplayData data, bool currentIsOfficial,
+        bool currentHasStableFloorHash, IEnumerable<float> currentAngles,
+        IEnumerable<scrFloor> currentFloors)
+    {
+        // Old recordings lack the complete stable hash tuple. A path or official
+        // chart name alone cannot prove the floor data stayed unchanged.
+        if (!data.FloorHashS.HasValue || !data.SpeedHashS.HasValue
+            || !data.TimeHashS.HasValue || !data.StructureHashS.HasValue
+            || currentFloors == null)
+            return false;
+
+        foreach (scrFloor floor in currentFloors)
+            if (floor == null)
+                return false;
+
+        if (!currentIsOfficial && (!currentHasStableFloorHash || currentAngles == null))
+            return false;
+
+        int floorHash = currentIsOfficial ? 0 : ComputeAngleHashS(currentAngles);
+        return data.FloorHashS.Value == floorHash
+            && data.SpeedHashS.Value == ComputeSpeedHashS(currentFloors)
+            && data.TimeHashS.Value == ComputeTimeHashS(currentFloors)
+            && data.StructureHashS.Value == ComputeStructureHashS(currentFloors);
+    }
+
+    private static int ComputeAngleHashS(IEnumerable<float> angles)
+    {
+        var text = new StringBuilder(4096);
+        foreach (float angle in angles)
+        {
+            float normalized = angle >= 0f ? angle % 360f : 360f - -angle % 360f;
+            text.Append(normalized.ToString(CultureInfo.InvariantCulture));
+        }
+        return StableHash.Of(text.ToString());
+    }
+
+    private static int ComputeSpeedHashS(IEnumerable<scrFloor> floors)
+    {
+        var text = new StringBuilder(4096);
+        foreach (scrFloor floor in floors)
+        {
+            float speed = floor.speed * (floor.isCCW ? -1f : 1f);
+            text.Append(((double)speed).ToString(CultureInfo.InvariantCulture));
+        }
+        return StableHash.Of(text.ToString());
+    }
+
+    private static int ComputeTimeHashS(IEnumerable<scrFloor> floors)
+    {
+        var text = new StringBuilder(4096);
+        scrFloor previous = null;
+        foreach (scrFloor floor in floors)
+        {
+            if (previous != null)
+                text.Append((floor.entryTime - previous.entryTime)
+                    .ToString("F4", CultureInfo.InvariantCulture));
+            previous = floor;
+        }
+        return StableHash.Of(text.ToString());
+    }
+
+    private static int ComputeStructureHashS(IEnumerable<scrFloor> floors)
+    {
+        var text = new StringBuilder(4096);
+        foreach (scrFloor floor in floors)
+        {
+            text.Append(floor.holdLength).Append('|')
+                .Append(floor.tapsNeeded).Append('|')
+                .Append(floor.numPlanets).Append('|')
+                .Append(floor.freeroam ? 1 : 0).Append('|')
+                .Append(floor.freeroamRegion).Append('|')
+                .Append(floor.freeroamEndEarlyBeats).Append('|')
+                .Append(floor.countdownTicks).Append('\n');
+        }
+        return StableHash.Of(text.ToString());
+    }
+
     internal sealed class Report
     {
         internal int TotalHits;      // 回放文件里的命中总数
@@ -43,6 +182,36 @@ internal static class ReplayAnalyzer
             return null;
         }
         if (floors == null || floors.Count == 0 || conductor == null)
+        {
+            reason = "need_level";
+            return null;
+        }
+
+        string currentLevelPath = null;
+        bool currentHasStableFloorHash = ADOBase.isOfficialLevel;
+        IEnumerable<float> currentAngles = null;
+        try
+        {
+            currentLevelPath = ADOBase.levelPath;
+            if (!ADOBase.isOfficialLevel)
+            {
+                var levelData = ADOBase.editor != null
+                    ? ADOBase.editor.levelData
+                    : ADOBase.customLevel?.levelData;
+                currentHasStableFloorHash = levelData != null
+                    && !levelData.isOldLevel && levelData.angleData != null;
+                if (currentHasStableFloorHash)
+                    currentAngles = levelData.angleData;
+            }
+        }
+        catch (Exception)
+        {
+            // Scene transitions can leave scnGame.instance unavailable. Treat the
+            // identity as unknown and skip analysis instead of reading a stale floor
+            // table through a half-unloaded scene.
+        }
+        if (!LevelIdentityMatches(data, ADOBase.isOfficialLevel, GCS.internalLevelName,
+            currentLevelPath, currentHasStableFloorHash, currentAngles, floors))
         {
             reason = "need_level";
             return null;

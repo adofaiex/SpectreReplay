@@ -78,9 +78,12 @@ using SpectreReplay.Features.VideoRender;
 internal sealed class CaptureSubject
 {
     public VideoFrameSource frames;
+    public VideoRender.RenderRange range;
     public scrConductor conductor = new();
     public int fps, outputFps, frameIndex, capturedFrames, reAnchors = 4, endFrame = -1, tailFrames, hardStop;
     public bool timelinePinned = true;
+    public int outputFrameIndex;
+    public bool rangeCaptureStarted = true;
     public double anchorSongPosition, pinnedElapsed, replayEndSongPosition = 10;
     public RenderClock clock;
     public Queue<int> captureRepeats = new();
@@ -123,6 +126,7 @@ namespace SpectreReplay.Features.VideoRender
     {
         internal static bool Active, TimePinned;
         internal static double PinnedSongPosition;
+        internal struct RenderRange { internal bool Enabled; internal double StartSongPosition; }
         internal static bool TryReadPinnedPosition(out double position)
         { position = PinnedSongPosition; return TimePinned && Active; }
     }

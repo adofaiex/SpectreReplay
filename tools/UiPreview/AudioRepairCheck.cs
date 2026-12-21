@@ -30,6 +30,7 @@ internal static class AudioRepairCheck
         ExportBoundaryBehavior();
         MemoryBackedExportBehavior();
         MicrophoneFallback();
+        FinalMicrophoneDrainBehavior();
         LifecycleAndLoadShape();
         if (_fail == 0) Console.WriteLine("    ✓ 音频修复全部通过");
         return _fail;
@@ -477,6 +478,90 @@ public static class ADOBase { public static scrConductor conductor; }
         Check(d == "mic-C" && fallback, "⑭ 热启动设备变化重新回退", d ?? "null");
         string e = MicrophoneDevicePolicy.Resolve("mic-A", Array.Empty<string>(), out fallback);
         Check(e == null, "⑮ 无设备明确失败，不假成功", "resolved=" + (e ?? "null"));
+    }
+
+    private static void FinalMicrophoneDrainBehavior()
+    {
+        try
+        {
+            string source = Read(Driver.ProjectDir, @"State\AudioRecorder.cs");
+            var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+            var recorder = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+                .Single(t => t.Identifier.ValueText == "AudioRecorder");
+            string[] helperNames = { "GetSampleRanges", "ProcessAvailableSamples" };
+            string helpers = string.Join("\n", recorder.Members.Where(m =>
+                m is StructDeclarationSyntax structure && structure.Identifier.ValueText == "SampleRanges"
+                || m is MethodDeclarationSyntax method && helperNames.Contains(method.Identifier.ValueText)));
+            string fixtureSource = "using System; using System.Collections.Generic; public sealed class Fixture { "
+                + helpers + "private readonly List<(int start, int end)> ranges = new();"
+                + "private void ProcessRange(int start, int end, int channels) => ranges.Add((start, end));"
+                + "public static bool Run() { var f = new Fixture(); int p = -1;"
+                + "f.ProcessAvailableSamples(ref p, 5, 16, 1, false); if (p != 5 || f.ranges.Count != 0) return false;"
+                + "f.ProcessAvailableSamples(ref p, 8, 16, 1, false); if (p != 8 || f.ranges.Count != 1 || f.ranges[0] != (5, 8)) return false;"
+                + "p = 14; f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 3, 16, 1, false);"
+                + "if (p != 3 || f.ranges.Count != 2 || f.ranges[0] != (14, 16) || f.ranges[1] != (0, 3)) return false;"
+                + "p = 5; f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 5, 16, 1, false);"
+                + "if (p != 5 || f.ranges.Count != 0) return false;"
+                + "f.ProcessAvailableSamples(ref p, 5, 16, 1, true);"
+                + "if (f.ranges.Count != 2 || f.ranges[0] != (5, 16) || f.ranges[1] != (0, 5)) return false;"
+                + "f.ranges.Clear(); f.ProcessAvailableSamples(ref p, 7, 16, 1, true);"
+                + "if (f.ranges.Count != 2 || f.ranges[0] != (7, 16) || f.ranges[1] != (0, 7)) return false;"
+                + "f.ranges.Clear(); f.ProcessAvailableSamples(ref p, -1, 16, 1, false);"
+                + "return p == 7 && f.ranges.Count == 0; } }";
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
+                .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
+                .Select(p => MetadataReference.CreateFromFile(p));
+            var compilation = CSharpCompilation.Create("AudioDrainRepair_" + Guid.NewGuid().ToString("N"),
+                new[] { CSharpSyntaxTree.ParseText(fixtureSource) }, references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var image = new MemoryStream();
+            var emitted = compilation.Emit(image);
+            if (!emitted.Success)
+                throw new InvalidOperationException(string.Join("; ", emitted.Diagnostics
+                    .Where(d => d.Severity == DiagnosticSeverity.Error).Take(5)));
+            bool rangeBehavior = (bool)Assembly.Load(image.ToArray()).GetType("Fixture")
+                .GetMethod("Run").Invoke(null, null);
+
+            var methods = recorder.Members.OfType<MethodDeclarationSyntax>()
+                .Where(m => new[] { "StreamProcessingLoop", "CaptureMicrophonePosition", "Update",
+                    "StopRecording", "StopAllMicrophones", "FinalizeRecording", "Cleanup" }
+                    .Contains(m.Identifier.ValueText))
+                .ToDictionary(m => m.Identifier.ValueText, StringComparer.Ordinal);
+            Check(rangeBehavior, "AR36 正常增量、回绕、相等位置整环和无效位置都按环形缓冲正确排空",
+                rangeBehavior ? "" : "生产区间算法未保留整环");
+
+            string worker = methods["StreamProcessingLoop"].Body.ToString();
+            bool mainThreadPosition = methods["CaptureMicrophonePosition"].Body.ToString()
+                    .Contains("Microphone.GetPosition(microphoneDevice)", StringComparison.Ordinal)
+                && methods["Update"].Body.ToString().Contains("CaptureMicrophonePosition(force: false)", StringComparison.Ordinal)
+                && !worker.Contains("Microphone.GetPosition", StringComparison.Ordinal)
+                && source.Contains("Stopwatch.GetTimestamp()", StringComparison.Ordinal)
+                && source.Contains("pendingMicrophonePositions.TryPeek(out MicrophonePositionSample oldest)", StringComparison.Ordinal)
+                && source.Contains("pendingMicrophonePositions.TryDequeue(out _)", StringComparison.Ordinal);
+            string stop = methods["StopRecording"].Body.ToString();
+            bool stopSnapshotFirst = stop.IndexOf("CaptureMicrophonePosition(force: true)", StringComparison.Ordinal) >= 0
+                && stop.IndexOf("CaptureMicrophonePosition(force: true)", StringComparison.Ordinal)
+                    < stop.IndexOf("isRecording = false;", StringComparison.Ordinal)
+                && worker.Contains("while (isRecording || !pendingMicrophonePositions.IsEmpty)", StringComparison.Ordinal);
+            Check(mainThreadPosition && stopSnapshotFirst,
+                "AR37 主线程发布位置快照，StopRecording 先追加最终快照再关采集，worker 不调用麦克风位置 API",
+                $"mainThreadPosition={mainThreadPosition} stopSnapshotFirst={stopSnapshotFirst}");
+
+            string stopAll = methods["StopAllMicrophones"].Body.ToString();
+            int deferredContinue = stopAll.IndexOf("continue;", StringComparison.Ordinal);
+            int microphoneProbe = stopAll.IndexOf("Microphone.IsRecording(device)", StringComparison.Ordinal);
+            bool stopAllDefersDevice = stopAll.Contains("recorder.StopRecording(End_microphone: true)", StringComparison.Ordinal)
+                && stopAll.Contains("recorder.Cleanup(End_microphone: true)", StringComparison.Ordinal)
+                && stopAll.Contains("bool deferRecorderDevice = recorder != null && recorder.WorkersRunning;", StringComparison.Ordinal)
+                && deferredContinue >= 0 && microphoneProbe >= 0 && deferredContinue < microphoneProbe;
+            Check(stopAllDefersDevice,
+                "AR38 StopAllMicrophones 同步停录或排队清理，采集线程排空期间不结束归属设备",
+                $"stopAllDefersDevice={stopAllDefersDevice}");
+        }
+        catch (Exception ex)
+        {
+            Check(false, "AR36 停录最终采样排空", (ex.InnerException ?? ex).Message);
+        }
     }
 
     private static void LifecycleAndLoadShape()
