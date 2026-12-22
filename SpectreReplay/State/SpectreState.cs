@@ -551,6 +551,14 @@ public static class SpectreState
         {
             if (queued) return;
             queued = true;
+            if (operation.IsCanceled)
+            {
+                if (ReferenceEquals(owner.SaveOperation, operation)) owner.SaveOperation = null;
+                operation.IsCompleted = true;
+                try { CompleteSave(operation, notify, audioMissing: false); }
+                finally { operation.Release(); }
+                return;
+            }
             bool audioMissing = !without_sound && audioStop != null && string.IsNullOrEmpty(hash);
             if (audioStop != null)
             {
@@ -609,7 +617,6 @@ public static class SpectreState
                 // 接受请求不等于写盘成功；旧作业也不能清掉新一局的待保存状态。
                 if (operation.Success && ReferenceEquals(data, Owner)) PendingSave = false;
             }
-            operation.AllowRetry();
             try { CompleteSave(operation, Notify, AudioMissing); }
             finally
             {
@@ -622,6 +629,14 @@ public static class SpectreState
 
     private static void CompleteSave(ReplaySaveOperation operation, bool notify, bool audioMissing)
     {
+        operation.AllowRetry();
+        if (operation.IsCanceled)
+        {
+            // 后台编码可能持有文件句柄，等它退出再清理本次快照。
+            try { operation.SavedReplay.KeybdSoundStop?.DiscardUnclaimedAudio(); }
+            catch (Exception ex) { Debug.LogWarning("[SpectreReplay] WAV cleanup: " + ex.Message); }
+            return;
+        }
         if (operation.Error != null) Debug.LogWarning("[SpectreReplay] 保存收尾: " + operation.Error);
         string message = (operation.Success
             ? LocalizationManager.GetLocalizedText("note.save_success")
@@ -767,8 +782,22 @@ public static class SpectreState
     internal static void CancelSave()
     {
         if (!PendingSave) return;
+        var owner = data;
+        var operation = owner?.SaveOperation;
+        if (operation != null && !operation.TryCancel())
+        {
+            TriggerMessage(Ui.Loc.T("record.cancel.committing"), type: NotifType.Warning);
+            return;
+        }
         PendingSave = false;
         LateSaveMode = false;
+        if (operation == null)
+        {
+            // 结算等待延迟保存时仍在采集。先取消延迟保存，再让 Stop 交出本局录音。
+            if (is_recording) PlayActions.StopRecording();
+            try { owner?.KeybdSoundStop?.DiscardUnclaimedAudio(); }
+            catch (Exception ex) { Debug.LogWarning("[SpectreReplay] WAV cleanup: " + ex.Message); }
+        }
         TriggerMessage(LocalizationManager.GetLocalizedText("note.cancel_save"));
     }
 

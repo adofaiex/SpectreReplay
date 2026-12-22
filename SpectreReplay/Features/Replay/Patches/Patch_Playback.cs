@@ -313,7 +313,11 @@ internal class Patch_PlayerControlUpdate
             return;
         }
 
-        // Keyboard sound playback sync
+        SyncKeyboardSound();
+    }
+
+    private static void SyncKeyboardSound()
+    {
         if (!HasKeybdSound)
             return;
 
@@ -377,7 +381,6 @@ internal class Patch_PlayerControlUpdate
         // 偏移是**替换**不是叠加：覆盖值就是这一份该用的偏移，再叠一次全局偏移
         // 会让调好的人反复对不上。音量单位 0..10（10 = 满），与全局设置同量纲。
         KeybdPrefs prefs = data.KeybdPrefs;
-        int offsetMs = prefs.HasOffset ? prefs.OffsetMs : Settings.MicrophoneOffset;
         int volumeStep = Mathf.Clamp(
             prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume, 0, 10);
 
@@ -391,8 +394,7 @@ internal class Patch_PlayerControlUpdate
             return;
         }
 
-        long totalOffset = (long)offsetMs + scrConductor.currentPreset.inputOffset;
-        int effectiveOffsetMs = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, totalOffset));
+        int effectiveOffsetMs = prefs.CursorOffsetMs(Settings.MicrophoneOffset, scrConductor.currentPreset.inputOffset);
         float rate = Mathf.Max(0.05f, Mathf.Abs(conductor.song.pitch));
         float num = ((float)(conductor.songposition_minusi
             - keybdStartTick) / rate
@@ -402,10 +404,12 @@ internal class Patch_PlayerControlUpdate
         // volume 是实时设置：播放已经开始时也必须更新，不能只在 Play 时写一次。
         if (Math.Abs(WavLoader.musicSource.volume - effectiveVolume) > 0.0001f)
             WavLoader.musicSource.volume = effectiveVolume;
-        if (num >= 0f && (double)num < WavLoader.loaded_clip.length - 0.1)
+        if (num >= 0f && num < WavLoader.loaded_clip.length)
         {
-            bool offsetChanged = !keybdAppliedOffsetMs.HasValue
+            bool offsetChanged = !WavLoader.musicSource.isPlaying || !keybdAppliedOffsetMs.HasValue
                 || keybdAppliedOffsetMs.Value != effectiveOffsetMs;
+            if (WavLoader.musicSource.clip != WavLoader.loaded_clip)
+                WavLoader.musicSource.clip = WavLoader.loaded_clip;
             if (offsetChanged || Math.Abs(WavLoader.musicSource.time - num) > 0.02f)
                 WavLoader.musicSource.time = num;
             keybdAppliedOffsetMs = effectiveOffsetMs;

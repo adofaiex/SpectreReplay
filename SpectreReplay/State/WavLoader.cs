@@ -327,7 +327,7 @@ public static class WavLoader
     internal static void Play_keybdsound(AudioClip snd, float volume)
     {
         if (musicSource == null || snd == null) return;
-        musicSource.clip = snd;
+        if (musicSource.clip != snd) musicSource.clip = snd;
         musicSource.volume = Mathf.Clamp01(volume);
         musicSource.Play();
         Debug.Log("开始播放！");

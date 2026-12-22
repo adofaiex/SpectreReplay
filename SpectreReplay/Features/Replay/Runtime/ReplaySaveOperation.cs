@@ -17,6 +17,11 @@ internal sealed class ReplaySaveOperation
     private readonly ReplayData data;
     private readonly string directory, safeName, backupDirectory;
     private readonly bool noEncryption, withSound, compact;
+    // 取消和首次提交竞争同一处状态转换。编码中仍可放弃，提交后不能再承诺取消。
+    private const int Preparing = 0, Canceled = 1, Committing = 2;
+    private int phase;
+    internal bool IsCanceled => Volatile.Read(ref phase) == Canceled;
+    internal bool TryCancel() => Interlocked.CompareExchange(ref phase, Canceled, Preparing) == Preparing;
     internal volatile bool IsCompleted;
     internal bool Success { get; private set; }
     internal string SavedPath { get; private set; }
@@ -77,6 +82,7 @@ internal sealed class ReplaySaveOperation
         WorkerThreadId = Thread.CurrentThread.ManagedThreadId;
         try
         {
+            if (IsCanceled) return;
             byte[] wav = null;
             if (withSound && !data.KeybdAudio.HasData && !string.IsNullOrEmpty(data.KeybdSoundFileName))
             {
@@ -109,10 +115,11 @@ internal sealed class ReplaySaveOperation
                 data.KeybdSoundFileName = null;
                 data.KeybdSoundHash = null;
             }
+            if (IsCanceled) return;
             string originalName = data.FileName;
             if (!TryWriteUnique(originalName))
             {
-                if (!TryWriteUnique(safeName)) return;
+                if (IsCanceled || !TryWriteUnique(safeName)) return;
             }
             Success = true;
             if (withSound && !data.KeybdAudio.HasData && wav != null)
@@ -134,9 +141,9 @@ internal sealed class ReplaySaveOperation
                 try
                 {
                     Directory.CreateDirectory(backupDirectory);
-                    File.Copy(SavedPath, Path.Combine(backupDirectory, Path.GetFileName(SavedPath)), true);
                     if (WavPath != null)
-                        File.Copy(WavPath, Path.Combine(backupDirectory, Path.GetFileName(WavPath)), true);
+                        File.Copy(WavPath, Path.Combine(backupDirectory, Path.GetFileName(WavPath)), overwrite: false);
+                    File.Copy(SavedPath, Path.Combine(backupDirectory, Path.GetFileName(SavedPath)), overwrite: false);
                 }
                 catch (Exception ex) { BackupFailed = true; Error = ex.ToString(); }
             }
@@ -164,8 +171,13 @@ internal sealed class ReplaySaveOperation
             if (data.KeybdSoundFileName != null)
                 data.KeybdSoundFileName = name + ".wav";
 
-            if (withSound && !data.KeybdAudio.HasData && data.KeybdSoundFileName != null
-                && File.Exists(Path.Combine(directory, data.KeybdSoundFileName)))
+            // 同一后缀用于主文件、备份及其旁挂，确保副本内的 WAV 引用也指向正确的文件。
+            bool sidecar = withSound && !data.KeybdAudio.HasData && data.KeybdSoundFileName != null;
+            string extension = noEncryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension;
+            if (sidecar && File.Exists(Path.Combine(directory, data.KeybdSoundFileName)))
+                continue;
+            if (backupDirectory != null && (File.Exists(Path.Combine(backupDirectory, name + extension))
+                || (sidecar && File.Exists(Path.Combine(backupDirectory, data.KeybdSoundFileName)))))
                 continue;
 
             if (TryWrite(name, out bool collision)) return true;
@@ -186,6 +198,7 @@ internal sealed class ReplaySaveOperation
             if (!noEncryption) bytes = ReplayCrypto.EncryptCore(bytes);
             string path = Path.GetFullPath(Path.Combine(directory, name)
                 + (noEncryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension));
+            if (Interlocked.CompareExchange(ref phase, Committing, Preparing) == Canceled) return false;
             if (!AtomicFile.WriteNewAllBytes(path, bytes))
             {
                 collision = true;

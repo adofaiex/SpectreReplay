@@ -1070,7 +1070,7 @@ namespace SpectreReplay.Pages
 
             KeybdPrefs off = data.KeybdPrefs;
             OnGui.RowSlider("playback.keybd.offset",
-                off.HasOffset ? Mathf.Clamp(off.OffsetMs, -500, 500) : Mathf.Clamp(MicrophoneOffset, -500, 500),
+                off.HasOffset ? Mathf.Clamp(off.OffsetMs, -500, 500) : -Mathf.Clamp(MicrophoneOffset, -500, 500),
                 -500f, 500f,
                 // 正负号必须显式写出来：只显示 "120" 时玩家分不清是提前还是
                 // 推后，而偏移的方向感正是这个控件唯一的信息。
@@ -1154,6 +1154,8 @@ namespace SpectreReplay.Pages
                     return Loc.T("playback.keybd.savenolocal");
                 case "not_found":
                     return Loc.T("playback.keybd.savenofile");
+                case "changed":
+                    return Loc.T("playback.keybd.filechanged");
                 default:
                     // 含 no_replay（未装载）与 write_failed：两者对玩家而言都是
                     // 「这次没写进去」，归到同一句里，别让界面出现 5 种说法。

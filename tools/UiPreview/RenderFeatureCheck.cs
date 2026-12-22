@@ -137,7 +137,7 @@ internal static class RenderFeatureCheck
         string rangeJob = Real("VideoRenderJob.cs");
         Check(rangeJob.Contains("bool rangeCaptureStarted = !range.Enabled;", StringComparison.Ordinal)
             && rangeJob.Contains("RangeStartReached(range.Enabled, frameSongPosition, range.StartSongPosition)", StringComparison.Ordinal)
-            && rangeJob.Contains("rangeTrimSeconds = mixdown.Seconds;", StringComparison.Ordinal)
+            && rangeJob.Contains("rangeTrimSeconds = RenderMuxPolicy.RangeAudioTrim(mixdown.Seconds, ref muxAudioOffsetSec);", StringComparison.Ordinal)
             && rangeJob.Contains("TrimWavPrefix(wavPath, rangeTrimSeconds, mixdown.SampleRate, mixdown.Channels);", StringComparison.Ordinal)
             && rangeJob.Contains("RenderFrameSchedule.Repeats(outputFrameIndex, fps, outputFps)", StringComparison.Ordinal)
             && rangeJob.Contains("Math.Max(audioAnchor, range.StartSongPosition)", StringComparison.Ordinal)
@@ -150,7 +150,7 @@ internal static class RenderFeatureCheck
         string trimMethod = MethodSource(Path.Combine(Driver.ProjectDir,
             "Features/VideoRender/Pipeline/VideoRenderJob.cs"), "TrimWavPrefix")
             .Replace("private static void", "public static void", StringComparison.Ordinal);
-        failures += RenderRepairCheck.RunFixture("RangeWavTrim",
+        failures += RenderRepairCheck.RunFixture("RangeWavTrim", Real("RenderMuxPolicy.cs"),
             "using System; using System.IO; internal static class ActualWavTrim { " + trimMethod + " }",
             RangeWavTrimBoundary);
         string prune = CSharpSyntaxTree.ParseText(Real("VideoRenderJob.cs")).GetRoot().DescendantNodes()
@@ -1011,6 +1011,7 @@ public static class RenderRepairFixture_RangeStart {
     private const string RangeWavTrimBoundary = """
 using System;
 using System.IO;
+using SpectreReplay.Features.VideoRender;
 public static class RenderRepairFixture_RangeWavTrim {
     private static byte[] CreateWav(byte[] pcm, int sampleRate, int channels) {
         var wav = new byte[44 + pcm.Length];
@@ -1060,7 +1061,25 @@ public static class RenderRepairFixture_RangeWavTrim {
             catch (InvalidDataException) { formatRejected = true; }
             bool stagingClean = Directory.GetFiles(root).Length == 2;
 
+            // 两个脉冲分别在选区前 50 ms 和选区内 300 ms。整段输出延后 100 ms。
+            var markers = new byte[800 * 4];
+            BitConverter.GetBytes(0.5f).CopyTo(markers, 250 * 4);
+            BitConverter.GetBytes(0.75f).CopyTo(markers, 600 * 4);
+            File.WriteAllBytes(validPath, CreateWav(markers, 1000, 1));
+            double delay = 0.100;
+            // 0.3 - 0.1 在 double 下略小于 0.2，仍必须精确裁掉 200 帧。
+            double trim = RenderMuxPolicy.RangeAudioTrim(0.3, ref delay);
+            ActualWavTrim.TrimWavPrefix(validPath, trim, 1000, 1);
+            byte[] selection = File.ReadAllBytes(validPath);
+            bool aligned = delay == 0 && selection.Length == 44 + 600 * 4
+                && BitConverter.ToSingle(selection, 44 + 50 * 4) == 0.5f
+                && BitConverter.ToSingle(selection, 44 + 400 * 4) == 0.75f;
+            double early = -0.1, zero = 0, partial = 0.1;
+            bool offsets = RenderMuxPolicy.RangeAudioTrim(2.0, ref early) == 2.0 && early == -0.1
+                && RenderMuxPolicy.RangeAudioTrim(2.0, ref zero) == 2.0 && zero == 0
+                && RenderMuxPolicy.RangeAudioTrim(0.04, ref partial) == 0 && Math.Abs(partial - 0.06) < 1e-9;
             return new[] {
+                (aligned && offsets ? "✓" : "✗") + " RFIX07 选区保留校准后移入的开头脉冲，仅将剩余偏移传给合成",
                 (payload ? "✓" : "✗") + " OF32 real TrimWavPrefix removes the exact stereo PCM prefix and rewrites RIFF/data lengths",
                 (unchanged && formatRejected && stagingClean ? "✓" : "✗") + " OF32 malformed WAV and invalid channel/rate inputs preserve source bytes and remove staging files"
             };

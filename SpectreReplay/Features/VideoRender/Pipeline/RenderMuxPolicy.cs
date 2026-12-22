@@ -6,6 +6,16 @@ namespace SpectreReplay.Features.VideoRender;
 
 internal static class RenderMuxPolicy
 {
+    // 整段输出中，源音频 t 在视频 t + offset 处发声。选区开始之前已采到的
+    // 音频可以抵掉这段延迟，预热不足时只把剩余延迟留给合成和恢复任务。
+    internal static double RangeAudioTrim(double warmupSeconds, ref double offset)
+    {
+        offset = Math.Round(offset, 3);
+        double retained = Math.Min(warmupSeconds, Math.Max(0.0, offset));
+        offset -= retained;
+        return warmupSeconds - retained;
+    }
+
     internal static string Arguments(string video, string audio, string output, double offset,
         bool master = false, int gainDb = 0, bool overwrite = true)
     {

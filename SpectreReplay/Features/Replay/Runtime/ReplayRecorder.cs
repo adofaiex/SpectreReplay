@@ -88,6 +88,12 @@ internal static class ReplayRecorder
         int cur = ADOBase.controller?.maximumUsedKeys ?? 0;
         data.MaximumUsedKeys = Math.Max(peak, cur);
         data.FileName = CreateFileName();
+        // 设置可能在本帧的录音器 Update 之后变更。结算也要遵守关闭请求。
+        if (!Settings.KeybdSoundRecordActive)
+        {
+            data.KeybdSoundStartTick = null;
+            AudioRecorder.DisableKeyboardRecording();
+        }
         // 清理等待期间下一局可能只录到按键；未起录不能认领上一局的 tmp.wav。
         if (Settings.KeybdSoundRecordActive && data.KeybdSoundStartTick.HasValue)
         {

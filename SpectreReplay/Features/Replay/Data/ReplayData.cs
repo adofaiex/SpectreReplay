@@ -234,9 +234,12 @@ public sealed class ReplayData
     internal string SourceFingerprint { get; private set; }
 
     internal void IdentifySource(byte[] payload)
+        => SourceFingerprint = Fingerprint(payload);
+
+    internal static string Fingerprint(byte[] payload)
     {
         using var sha = System.Security.Cryptography.SHA256.Create();
-        SourceFingerprint = System.Convert.ToBase64String(sha.ComputeHash(payload));
+        return System.Convert.ToBase64String(sha.ComputeHash(payload));
     }
 
     /// <summary>清空为"一张空回放"的状态。旧名 reset()。</summary>

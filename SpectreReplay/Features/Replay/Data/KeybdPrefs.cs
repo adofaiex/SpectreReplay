@@ -28,6 +28,14 @@ public struct KeybdPrefs
     /// <summary>偏移毫秒；**替换**全局 Settings.MicrophoneOffset（不是相加）。</summary>
     public int OffsetMs;
 
+    // 全局设置是校准量，单份回放设置是声音延迟。播放和 WAV 导出都需要源音频游标。
+    internal readonly int CursorOffsetMs(int globalCorrection, int inputCalibration)
+    {
+        long correction = HasOffset ? -(long)OffsetMs : globalCorrection;
+        long cursor = correction + inputCalibration;
+        return (int)System.Math.Max(int.MinValue, System.Math.Min(int.MaxValue, cursor));
+    }
+
     /// <summary>这一份回放是否静音。与 <see cref="Volume"/> 独立：静音时不看音量值。</summary>
     public bool IsMuted;
 

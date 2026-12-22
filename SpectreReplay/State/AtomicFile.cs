@@ -26,6 +26,40 @@ namespace SpectreReplay
         internal static void WriteAllBytes(string path, byte[] data)
             => Write(path, tmp => File.WriteAllBytes(tmp, data));
 
+        // 只在已载入的文件仍在原处时提交。重编码期间文件可能被同步软件替换。
+        internal static bool TryReplaceUnchanged(string path, byte[] original, byte[] replacement)
+        {
+            string temporary = path + ".edit." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllBytes(temporary, replacement);
+                lock (WriteLock)
+                {
+                    // 核对大文件期间也要阻止其他进程改名或替换，直到提交前再关句柄。
+                    using (var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        if (current.Length != original.Length) return false;
+                        byte[] buffer = new byte[65536];
+                        int offset = 0;
+                        while (offset < original.Length)
+                        {
+                            int count = current.Read(buffer, 0, Math.Min(buffer.Length, original.Length - offset));
+                            if (count == 0 || !buffer.AsSpan(0, count).SequenceEqual(original.AsSpan(offset, count)))
+                                return false;
+                            offset += count;
+                        }
+                    }
+                    // 条件写回只允许原子替换，失败时保留用户文件。
+                    File.Replace(temporary, path, path + ".rolling.bak");
+                    return true;
+                }
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+
         internal static bool WriteNewAllBytes(string path, byte[] data)
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));

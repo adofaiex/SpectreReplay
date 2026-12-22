@@ -977,7 +977,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 && RangeStartReached(range.Enabled, frameSongPosition, range.StartSongPosition))
             {
                 rangeCaptureStarted = true;
-                rangeTrimSeconds = mixdown.Seconds;
+                rangeTrimSeconds = RenderMuxPolicy.RangeAudioTrim(mixdown.Seconds, ref muxAudioOffsetSec);
                 outputFrameIndex = 0;
                 Debug.Log("[SpectreReplay] render range capture begins at song="
                     + VideoRender.PinnedSongPosition.ToString("0.000") + "s (requested "
@@ -1863,7 +1863,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
                 long declared = BitConverter.ToUInt32(header, 40);
                 long dataBytes = Math.Min(available, declared);
                 long bytesPerFrame = checked((long)channels * 4L);
-                long trimFrames = (long)Math.Floor(seconds * sampleRate);
+                // 预热帧数先换算为秒再扣除延迟，浮点尾差可能使整数帧少裁一帧。
+                long trimFrames = (long)Math.Floor(seconds * sampleRate + 1e-7);
                 long trimBytes = Math.Min(dataBytes, checked(trimFrames * bytesPerFrame));
                 long remaining = dataBytes - trimBytes;
 

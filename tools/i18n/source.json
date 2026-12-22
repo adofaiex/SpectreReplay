@@ -577,6 +577,11 @@
   "en": "The replay file is no longer where it was"
  },
  {
+  "key": "playback.keybd.filechanged",
+  "zh": "回放文件已变更，请重新载入后再保存。",
+  "en": "The replay file has changed. Reload it before saving."
+ },
+ {
   "key": "playback.keybd.writefail",
   "zh": "写入文件失败",
   "en": "Couldn't write the file."
@@ -2243,8 +2248,8 @@
  },
  {
   "key": "record.keybd.record.tip",
-  "zh": "把按键的“嗒嗒”声一起录成独立音轨，回放时能听到。",
-  "en": "Record the tap sound as a separate track so playback has keysounds."
+  "zh": "使用麦克风录制键盘音。中途关闭会丢弃当前录音，再开启时会重新起录。",
+  "en": "Use the microphone to record key sounds. Turning this off discards the current recording. Turning it back on starts a new one."
  },
  {
   "key": "record.keybd.volume.tip",
@@ -2268,8 +2273,13 @@
  },
  {
   "key": "record.cancelsavekey.tip",
-  "zh": "放弃保存本局的快捷键。按下后这一局就不会再写文件。",
-  "en": "Hotkey that discards the pending save for this run."
+  "zh": "在开始写入文件前，用此快捷键取消保存本局回放。",
+  "en": "Cancel this run’s pending save before the file starts writing."
+ },
+ {
+  "key": "record.cancel.committing",
+  "zh": "回放已开始写入，无法取消。",
+  "en": "The replay is already being written and can no longer be canceled."
  },
  {
   "key": "render.on.tip",

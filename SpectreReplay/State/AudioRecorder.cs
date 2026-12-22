@@ -164,7 +164,7 @@ public class AudioRecorder : MonoBehaviour
                     fileStream = null;
                 }
             }
-            bool prewarmed = Microphone.IsRecording(microphoneDevice);
+            bool prewarmed = recordingClip != null && Microphone.IsRecording(microphoneDevice);
             currentFilePath = filePath;
             if (!prewarmed)
             {
@@ -176,7 +176,7 @@ public class AudioRecorder : MonoBehaviour
                 Debug.Log("未能预先开始录制，可能存在卡顿");
                 startMicrophone(microphoneDevice);
             }
-            if (!Microphone.IsRecording(microphoneDevice))
+            if (recordingClip == null || !Microphone.IsRecording(microphoneDevice))
             {
                 Debug.Log("开始录制失败！");
                 // 麦克风启动失败时仍需先完成已创建资源的收尾，避免残留句柄让下次
@@ -191,6 +191,14 @@ public class AudioRecorder : MonoBehaviour
             lastObservedMicrophonePosition = -1;
             lastPositionObservedAt = 0;
             overrunWarningShown = false;
+            // 与起录帧的歌曲时间同时取样，不能用下一次 Update 的位置作基准。
+            CaptureMicrophonePosition(force: true);
+            if (lastObservedMicrophonePosition < 0)
+            {
+                Debug.LogWarning("[AudioRecorder] Microphone start position unavailable");
+                Cleanup(End_microphone: true);
+                return false;
+            }
             if (!string.IsNullOrEmpty(filePath))
             {
                 initThread = new Thread(InitializeWavFile)
@@ -215,7 +223,7 @@ public class AudioRecorder : MonoBehaviour
         {
             Debug.LogException(ex);
             StopAllCoroutines();
-            Cleanup();
+            Cleanup(End_microphone: true);
             return false;
         }
     }
@@ -532,7 +540,7 @@ public class AudioRecorder : MonoBehaviour
         }
     }
 
-    internal string StopRecording(bool End_microphone = false)
+    internal string StopRecording(bool End_microphone = true)
     {
         if (!isRecording)
         {
@@ -922,7 +930,35 @@ public class AudioRecorder : MonoBehaviour
 
     private void Update()
     {
+        if (!Settings.KeybdSoundRecordActive && (isRecording || (recordingClip != null && !cleanupPending)))
+        {
+            DisableKeyboardRecording();
+            return;
+        }
         if (isRecording) CaptureMicrophonePosition(force: false);
+    }
+
+    // 回放只包含一段连续录音。关闭时舍弃这段，重新开启由播放补丁另取起点。
+    internal static void DisableKeyboardRecording()
+    {
+        var recorder = _instance;
+        if (recorder == null) return;
+        if (!recorder.IsRecording)
+        {
+            if (recorder.recordingClip != null) recorder.Cleanup(End_microphone: true);
+            return;
+        }
+
+        if (SpectreState.is_recording && SpectreState.data != null)
+            SpectreState.data.KeybdSoundStartTick = null;
+        recorder.StopRecording(End_microphone: true);
+        recorder.DiscardUnclaimedRecording();
+    }
+
+    private void DiscardUnclaimedRecording()
+    {
+        try { LastStop?.DiscardUnclaimedAudio(); }
+        catch (Exception ex) { Debug.LogWarning("[AudioRecorder] WAV cleanup: " + ex.Message); }
     }
 
     private byte[] CreateWAVHeader(int channels, int sampleRate, int bitDepth, int dataLength)
@@ -986,6 +1022,7 @@ public class AudioRecorder : MonoBehaviour
                 recorder.StopRecording(End_microphone: true);
             else
                 recorder.Cleanup(End_microphone: true);
+            recorder.DiscardUnclaimedRecording();
         }
         bool deferRecorderDevice = recorder != null && recorder.WorkersRunning;
         if (Microphone.devices.Length == 0)
@@ -1015,5 +1052,6 @@ public class AudioRecorder : MonoBehaviour
         {
             Cleanup(End_microphone: true);
         }
+        DiscardUnclaimedRecording();
     }
 }

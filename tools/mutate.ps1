@@ -279,6 +279,10 @@ $followupExpected = @{
     'MUT-MAINTHREAD1' = 'MAINTHREAD-PREINSTALL'; 'MUT-MAINTHREAD2' = 'MAINTHREAD-PREINSTALL'
     'MUT-ISUP1' = 'UT13'; 'MUT-ISUP2' = 'UT14'; 'MUT-ISUP3' = 'UT14'; 'MUT-NOSOUND1' = 'SAVE-NO-SOUND'
     'MUT-LDR32' = 'LDR32'
+    'MUT-RFIX01' = 'RFIX01'; 'MUT-RFIX02' = 'RFIX02'; 'MUT-RFIX03' = 'RFIX03'
+    'MUT-RFIX03-REPEAT' = 'RFIX03'; 'MUT-RFIX04' = 'RFIX04'; 'MUT-RFIX05' = 'RFIX05'
+    'MUT-RFIX05-EXIT' = 'RFIX05'; 'MUT-RFIX06' = 'RFIX06'; 'MUT-RFIX06-INVALID' = 'RFIX06'
+    'MUT-RFIX07' = 'RFIX07'; 'MUT-RFIX08' = 'RFIX08'; 'MUT-RFIX09' = 'RFIX09'; 'MUT-RFIX10' = 'RFIX10'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -3803,8 +3807,9 @@ switch ($Which) {
         # P1-1 回归（2026-11-18）：回放保存退回「FileStream + FileMode.Create 直写」。
         # 旧形态：写到一半崩溃/断电/磁盘满就留下截断的 .sprp，而 File.Exists 仍为真，
         # 调用方据此告诉用户「保存成功」。WriteSafetyCheck 的两条 ⑤ 判据必须变红。
-        Backup 'Features\Replay\Runtime\ReplayManager.cs'
-        ReplaceExact 'Features\Replay\Runtime\ReplayManager.cs' '            AtomicFile.WriteAllBytes(filePath, data);' '            using (FileStream fs2 = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None)) { fs2.Write(data, 0, data.Length); }'
+        Backup 'Features/Replay/Runtime/ReplayManager.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' '            if (!AtomicFile.TryReplaceUnchanged(target, original, bytes))' '            using (var direct = new FileStream(target, FileMode.Create)) direct.Write(bytes, 0, bytes.Length);
+            if (!File.Exists(target))'
     }
     'MUT-PL1' {
         # P1-2 回归（2026-11-18）：Initialize 不再复位失败账本。
@@ -5473,7 +5478,7 @@ switch ($Which) {
     'MUT-SHR9' {
         # F21R 失败时盲目恢复待保存会撤销玩家已经取消的意图。
         Backup 'State/SpectreState.cs'
-        ReplaceExact 'State/SpectreState.cs' '            operation.AllowRetry();' '            operation.AllowRetry(); if (!operation.Success) PendingSave = true;'
+        ReplaceExact 'State/SpectreState.cs' '        operation.AllowRetry();' '        operation.AllowRetry(); if (!operation.Success) PendingSave = true;'
     }
     'MUT-SHR10' {
         # AS11 丢弃失焦事件时不记断档，恢复仍把真实按下误判为重复。
@@ -6852,12 +6857,77 @@ switch ($Which) {
     'MUT-RANGE2' {
         # OF32 回放成片的音频起点必须裁掉采集预热前缀；退回零裁剪会让音频比视频多出该前缀。
         Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
-        ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' 'long trimFrames = (long)Math.Floor(seconds * sampleRate);' 'long trimFrames = 0L;'
+        ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' 'long trimFrames = (long)Math.Floor(seconds * sampleRate + 1e-7);' 'long trimFrames = 0L;'
     }
     'MUT-RANGE3' {
         # OF33 选区裁剪时 staging WAV 与原始 WAV 同时存在，必须预留额外完整估算音频空间。
         Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
         ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' '=> rangeEnabled ? Math.Max(0L, estimatedAudioBytes) : 0L;' '=> 0L;'
+    }
+    'MUT-RFIX01' {
+        # RFIX01 录音器忽略关闭请求，重新开启会混入关闭期间的样本。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' '            DisableKeyboardRecording();' ''
+    }
+    'MUT-RFIX02' {
+        # RFIX02 恢复只清 PendingSave 的旧路径，排队作业仍落盘和同步。
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'operation != null && !operation.TryCancel()' 'operation != null && operation.IsCanceled'
+    }
+    'MUT-RFIX03' {
+        # RFIX03 忽略载入时的来源标识会把偏好写入另一份文件。
+        Backup 'Features/Replay/Runtime/ReplayManager.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' 'payload == null || ReplayData.Fingerprint(payload) != replayData.SourceFingerprint' 'payload == null'
+    }
+    'MUT-RFIX03-REPEAT' {
+        # RFIX03 成功后未更新来源会把第二次正常修改也判为冲突。
+        Backup 'Features/Replay/Runtime/ReplayManager.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' 'replayData.IdentifySource(encoded);' ''
+    }
+    'MUT-RFIX04' {
+        # RFIX04 只检查主目录会与备份目录中的同名文件冲突。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (backupDirectory != null && (File.Exists(' 'if (backupDirectory == directory && (File.Exists('
+    }
+    'MUT-RFIX05' {
+        # RFIX05 取消时只停止录制，封头前后都可能留下独占 WAV。
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'owner?.KeybdSoundStop?.DiscardUnclaimedAudio();' ''
+    }
+    'MUT-RFIX05-EXIT' {
+        # RFIX05 退出时跳过未被保存作业认领的文件。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceAfter 'State/AudioRecorder.cs' 'internal static void StopAllMicrophones()' 'recorder.DiscardUnclaimedRecording();' ''
+    }
+    'MUT-RFIX06' {
+        # RFIX06 只读起点但不入队，worker 从下一帧开始采样。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceAfter 'State/AudioRecorder.cs' 'lastPositionObservedAt = 0;' 'CaptureMicrophonePosition(force: true);' 'lastObservedMicrophonePosition = Microphone.GetPosition(microphoneDevice);'
+    }
+    'MUT-RFIX06-INVALID' {
+        # RFIX06 错误接受设备未就绪时的 -1 游标。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' 'if (lastObservedMicrophonePosition < 0)' 'if (lastObservedMicrophonePosition < -1)'
+    }
+    'MUT-RFIX07' {
+        # RFIX07 丢弃全部预热音频导致正校准时开头的脉冲消失。
+        Backup 'Features/VideoRender/Pipeline/RenderMuxPolicy.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderMuxPolicy.cs' 'double retained = Math.Min(warmupSeconds, Math.Max(0.0, offset));' 'double retained = 0.0;'
+    }
+    'MUT-RFIX08' {
+        # RFIX08 重新使用编辑器当前音高会改变同一回放的毫秒误差。
+        Backup 'Features/Replay/Runtime/ReplayAnalyzer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayAnalyzer.cs' 'float pitch = (float)(chartPitch * speed);' 'float pitch = conductor.song.pitch;'
+    }
+    'MUT-RFIX09' {
+        # RFIX09 恢复提前 100 ms 停播，短录音和尾音消失。
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'num < WavLoader.loaded_clip.length)' 'num < WavLoader.loaded_clip.length - 0.1f)'
+    }
+    'MUT-RFIX10' {
+        # RFIX10 把声音延迟直接当作源游标偏移会反转播放和导出方向。
+        Backup 'Features/Replay/Data/KeybdPrefs.cs'
+        ReplaceExact 'Features/Replay/Data/KeybdPrefs.cs' 'HasOffset ? -(long)OffsetMs : globalCorrection' 'HasOffset ? (long)OffsetMs : globalCorrection'
     }
     default {
         throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-MUX3 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-AV1-10 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14 / MUT-LDR11-MELON-UNREGISTER / MUT-LDR12-SAVE-GUARD-FAILURE / MUT-LDR13-FORCED-HANDOFF / MUT-LDR14-UNCONFIRMED-GUARD）"
@@ -6883,6 +6953,7 @@ if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
 }
 $runArgs = @('--no-build', '-c', 'Release')
 if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
+elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
 elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
 elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }
 elseif ($Which -match '^MUT-UI-RF-') { $runArgs += @('--', '--shipping-ui') }
