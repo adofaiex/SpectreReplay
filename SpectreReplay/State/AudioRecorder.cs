@@ -182,7 +182,7 @@ public class AudioRecorder : MonoBehaviour
                 // 麦克风启动失败时仍需先完成已创建资源的收尾，避免残留句柄让下次
                 // StartRecording 撞上无法删除的 tmp.wav。
                 WaitForInitThread();
-                Cleanup();
+                Cleanup(End_microphone: true);
                 return false;
             }
             if (recordingClip != null && recordingClip.frequency > 0)
@@ -943,15 +943,25 @@ public class AudioRecorder : MonoBehaviour
     {
         var recorder = _instance;
         if (recorder == null) return;
-        if (!recorder.IsRecording)
+        var owner = SpectreState.data;
+        if (recorder.IsRecording)
         {
-            if (recorder.recordingClip != null) recorder.Cleanup(End_microphone: true);
-            return;
+            if (SpectreState.is_recording && owner != null) owner.KeybdSoundStartTick = null;
+            recorder.StopRecording(End_microphone: true);
         }
+        else if (recorder.recordingClip != null) recorder.Cleanup(End_microphone: true);
 
-        if (SpectreState.is_recording && SpectreState.data != null)
-            SpectreState.data.KeybdSoundStartTick = null;
-        recorder.StopRecording(End_microphone: true);
+        // 停录到手动保存之间也可以关闭录音。只解除与本次录音匹配的引用，
+        // 切换到另一份回放后不能误清它的音轨，已排队的录音仍由保存作业持有。
+        var stopped = recorder.LastStop;
+        if (stopped == null || stopped.SaveQueued) return;
+        if (owner != null && ReferenceEquals(owner.KeybdSoundStop, stopped))
+        {
+            owner.KeybdSoundStop = null;
+            owner.KeybdSoundStartTick = null;
+            owner.KeybdSoundFileName = null;
+            owner.KeybdSoundHash = null;
+        }
         recorder.DiscardUnclaimedRecording();
     }
 

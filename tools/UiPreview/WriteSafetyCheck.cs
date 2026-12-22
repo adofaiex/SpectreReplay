@@ -15,6 +15,8 @@ internal static class WriteSafetyCheck
     {
         int total = 0, failed = 0;
         string atomic = Read("State/AtomicFile.cs");
+        int writeStart = atomic.IndexOf("private static void Write(string path, Action<string> write)", StringComparison.Ordinal);
+        int writeEnd = atomic.IndexOf("private static void WriteCore(", StringComparison.Ordinal);
         string cfg = Read("State/ConfigManager.cs");
         string cloud = Read("Features/Cloud/CloudReplay.cs");
         string main = Read("Main.cs");
@@ -30,7 +32,8 @@ internal static class WriteSafetyCheck
             "① 原子写入使用 File.Replace");
         Check(atomic.Contains("string tmp = path + \".tmp\";", StringComparison.Ordinal)
             && atomic.Contains("string bak = path + \".rolling.bak\";", StringComparison.Ordinal)
-            && atomic.Contains("lock (WriteLock)", StringComparison.Ordinal),
+            && writeStart >= 0 && writeEnd > writeStart
+            && atomic[writeStart..writeEnd].Contains("lock (WriteLock)", StringComparison.Ordinal),
             "ATOMIC-CONCURRENCY 有临时文件、独立滚动备份与并发写入串行化");
         Check(atomic.Contains("File.Delete(path);", StringComparison.Ordinal)
             && atomic.Contains("File.Move(tmp, path);", StringComparison.Ordinal),

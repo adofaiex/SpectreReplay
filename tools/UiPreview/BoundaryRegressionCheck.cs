@@ -427,7 +427,11 @@ static class SaveProbe
         Last = ReplayDecoder.Decode(path.EndsWith(ReplayConstants.Extension, StringComparison.Ordinal) ? ReplayCrypto.Decrypt(bytes) : bytes);
     }
 }
-namespace SpectreReplay { static class AtomicFile { public static void WriteAllBytes(string path, byte[] bytes) => SaveProbe.Write(path, bytes); public static bool WriteNewAllBytes(string path, byte[] bytes) { if (File.Exists(path)) return false; SaveProbe.Write(path, bytes); return true; } } }
+namespace SpectreReplay { static class AtomicFile {
+    public static void WriteAllBytes(string path, byte[] bytes) => SaveProbe.Write(path, bytes);
+    public static bool WriteNewAllBytes(string path, byte[] bytes) { if (File.Exists(path)) return false; SaveProbe.Write(path, bytes); return true; }
+    public static void DiscardIfUnchanged(string path, byte[] bytes) { throw new InvalidOperationException("Unexpected sidecar rollback"); }
+} }
 namespace UnityEngine
 {
     static class Time { public static int frameCount; }

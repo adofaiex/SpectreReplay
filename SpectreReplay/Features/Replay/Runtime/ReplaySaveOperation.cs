@@ -116,26 +116,19 @@ internal sealed class ReplaySaveOperation
                 data.KeybdSoundHash = null;
             }
             if (IsCanceled) return;
-            string originalName = data.FileName;
-            if (!TryWriteUnique(originalName))
+            byte[] sidecar = withSound && !data.KeybdAudio.HasData ? wav : null;
+            if (withSound && !data.KeybdAudio.HasData && sidecar == null)
             {
-                if (IsCanceled || !TryWriteUnique(safeName)) return;
+                // 校验或读取失败时不能让回放指向目录中碰巧同名的录音。
+                data.KeybdSoundFileName = null;
+                data.KeybdSoundHash = null;
+            }
+            string originalName = data.FileName;
+            if (!TryWriteUnique(originalName, sidecar))
+            {
+                if (IsCanceled || !TryWriteUnique(safeName, sidecar)) return;
             }
             Success = true;
-            if (withSound && !data.KeybdAudio.HasData && wav != null)
-            {
-                try
-                {
-                    WavPath = Path.Combine(directory, data.KeybdSoundFileName);
-                    if (!AtomicFile.WriteNewAllBytes(WavPath, wav))
-                    {
-                        WavPath = null;
-                        AudioFailed = true;
-                        Error = "Keyboard audio target already exists: " + data.KeybdSoundFileName;
-                    }
-                }
-                catch (Exception ex) { WavPath = null; AudioFailed = true; Error = ex.ToString(); }
-            }
             if (backupDirectory != null)
             {
                 try
@@ -159,7 +152,7 @@ internal sealed class ReplaySaveOperation
         finally { IsCompleted = true; }
     }
 
-    private bool TryWriteUnique(string baseName)
+    private bool TryWriteUnique(string baseName, byte[] wav)
     {
         const int maxNameAttempts = 10000;
         for (int suffix = 0; suffix < maxNameAttempts; suffix++)
@@ -172,7 +165,7 @@ internal sealed class ReplaySaveOperation
                 data.KeybdSoundFileName = name + ".wav";
 
             // 同一后缀用于主文件、备份及其旁挂，确保副本内的 WAV 引用也指向正确的文件。
-            bool sidecar = withSound && !data.KeybdAudio.HasData && data.KeybdSoundFileName != null;
+            bool sidecar = wav != null;
             string extension = noEncryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension;
             if (sidecar && File.Exists(Path.Combine(directory, data.KeybdSoundFileName)))
                 continue;
@@ -180,16 +173,17 @@ internal sealed class ReplaySaveOperation
                 || (sidecar && File.Exists(Path.Combine(backupDirectory, data.KeybdSoundFileName)))))
                 continue;
 
-            if (TryWrite(name, out bool collision)) return true;
+            if (TryWrite(name, wav, out bool collision)) return true;
             if (!collision) return false;
         }
         Error = "No unused replay filename is available for " + baseName;
         return false;
     }
 
-    private bool TryWrite(string name, out bool collision)
+    private bool TryWrite(string name, byte[] wav, out bool collision)
     {
         collision = false;
+        string createdWav = null;
         try
         {
             var replay = ReplayDecoder.FromReplayData(data);
@@ -199,15 +193,36 @@ internal sealed class ReplaySaveOperation
             string path = Path.GetFullPath(Path.Combine(directory, name)
                 + (noEncryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension));
             if (Interlocked.CompareExchange(ref phase, Committing, Preparing) == Canceled) return false;
+            // 先原子创建旁挂。预检之后若有人占名，就整组换后缀，绝不发布一份错指录音的回放。
+            if (wav != null)
+            {
+                string candidate = Path.Combine(directory, data.KeybdSoundFileName);
+                if (!AtomicFile.WriteNewAllBytes(candidate, wav))
+                {
+                    collision = true;
+                    return false;
+                }
+                createdWav = candidate;
+            }
             if (!AtomicFile.WriteNewAllBytes(path, bytes))
             {
                 collision = true;
                 return false;
             }
             SavedPath = path;
+            WavPath = createdWav;
             return true;
         }
         catch (Exception ex) { Error = ex.ToString(); return false; }
+        finally
+        {
+            if (createdWav != null && SavedPath == null)
+            {
+                // 主文件竞争失败时只回收本次写入的旁挂，保留外部替换的内容。
+                try { AtomicFile.DiscardIfUnchanged(createdWav, wav); }
+                catch (Exception ex) { Error = ex.ToString(); }
+            }
+        }
     }
 
     private static bool VerifyWav(byte[] wav, string expectedHash)

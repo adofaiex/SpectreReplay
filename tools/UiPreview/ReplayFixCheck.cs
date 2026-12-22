@@ -110,6 +110,34 @@ public static class RenderRepairFixture_ReplayFix
             Microphone.position = -1;
             Check(!mic.StartRecording(temp, "demo") && !Microphone.active && !File.Exists(temp),
                 "RFIX06 无效起点不启动录音、不占用设备");
+
+            // 设备已在录制，录音器却没有可读的 clip。失败时必须释放设备，下一次才能重新打开。
+            Microphone.position = 0;
+            Microphone.active = true;
+            bool released = !mic.StartRecording(temp, "demo") && !Microphone.active;
+            bool retry = mic.StartRecording(temp, "demo");
+            Check(released && retry && mic.IsRecording, "RFIX06R 缺少录音 clip 时释放麦克风并允许再次起录");
+            if (retry)
+            {
+                Microphone.position = 2048;
+                is_recording = false;
+                data.KeybdSoundStartTick = 0.75;
+                data.KeybdSoundFileName = "pending.wav";
+                data.KeybdSoundHash = mic.StopRecording();
+                var stopped = data.KeybdSoundStop = mic.LastStop;
+                string pending = stopped.AudioPath;
+                stopped.SaveQueued = true;
+                Settings.KeybdSoundRecordActive = false;
+                AudioRecorder.DisableKeyboardRecording();
+                bool claimed = File.Exists(pending) && data.KeybdSoundStop == stopped
+                    && data.KeybdSoundHash == stopped.Hash && data.KeybdSoundStartTick == 0.75;
+                stopped.SaveQueued = false;
+                AudioRecorder.DisableKeyboardRecording();
+                Check(claimed && !File.Exists(pending) && stopped.AudioPath == null
+                    && data.KeybdSoundStop == null && data.KeybdSoundHash == null
+                    && data.KeybdSoundFileName == null && data.KeybdSoundStartTick == null,
+                    "RFIX01R 停录后关闭开关保留已排队录音，清除待保存 WAV 与回放引用");
+            }
         }
         finally
         {

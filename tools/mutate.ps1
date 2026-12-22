@@ -283,6 +283,8 @@ $followupExpected = @{
     'MUT-RFIX03-REPEAT' = 'RFIX03'; 'MUT-RFIX04' = 'RFIX04'; 'MUT-RFIX05' = 'RFIX05'
     'MUT-RFIX05-EXIT' = 'RFIX05'; 'MUT-RFIX06' = 'RFIX06'; 'MUT-RFIX06-INVALID' = 'RFIX06'
     'MUT-RFIX07' = 'RFIX07'; 'MUT-RFIX08' = 'RFIX08'; 'MUT-RFIX09' = 'RFIX09'; 'MUT-RFIX10' = 'RFIX10'
+    'MUT-RFIX01-STOPPED' = 'RFIX01R'; 'MUT-RFIX06-CLIP' = 'RFIX06R'; 'MUT-RFIX10-LEGACY' = 'RFIX10R'
+    'MUT-RFIX03-RACE' = 'RFIX03R'; 'MUT-RFIX04-RACE' = 'RFIX04R'; 'MUT-RFIX04-ROLLBACK' = 'RFIX04R'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -6684,7 +6686,7 @@ switch ($Which) {
     'MUT-ATOMIC1' {
         # 固定 .tmp 与 rolling backup 的写事务必须串行，公开 SaveSettings 可被并发调用。
         Backup 'State/AtomicFile.cs'
-        ReplaceExact 'State/AtomicFile.cs' 'lock (WriteLock)' 'if (true)'
+        ReplaceAfter 'State/AtomicFile.cs' 'private static void Write(string path, Action<string> write)' 'lock (WriteLock)' 'if (true)'
     }
     'MUT-CURSOR1' {
         # 光标采样以升序时间二分定位，解码器必须拒绝逆序轨迹。
@@ -6863,6 +6865,36 @@ switch ($Which) {
         # OF33 选区裁剪时 staging WAV 与原始 WAV 同时存在，必须预留额外完整估算音频空间。
         Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
         ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' '=> rangeEnabled ? Math.Max(0L, estimatedAudioBytes) : 0L;' '=> 0L;'
+    }
+    'MUT-RFIX01-STOPPED' {
+        # RFIX01R 停录后关闭开关若直接返回，待保存的 WAV 和文件名仍被保留。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceAfter 'State/AudioRecorder.cs' 'internal static void DisableKeyboardRecording()' 'if (recorder == null) return;' 'if (recorder == null || !recorder.IsRecording) return;'
+    }
+    'MUT-RFIX06-CLIP' {
+        # RFIX06R 缺少 clip 时只回收托管资源会阻止下一次启动设备。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceAfter 'State/AudioRecorder.cs' 'if (recordingClip == null || !Microphone.IsRecording(microphoneDevice))' 'Cleanup(End_microphone: true);' 'Cleanup();'
+    }
+    'MUT-RFIX10-LEGACY' {
+        # RFIX10R 编解码都直接传值可通过普通往返，但会反转旧版已经调好的时间。
+        Backup 'Features/Replay/Data/KeybdPrefs.cs'
+        ReplaceExact 'Features/Replay/Data/KeybdPrefs.cs' 'value == int.MinValue ? int.MaxValue : -value;' 'value;'
+    }
+    'MUT-RFIX03-RACE' {
+        # RFIX03R 只核对替换前的原件，提交间隙的外部写入会被错误接纳为历史备份。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(displaced, original)) return false;' ''
+    }
+    'MUT-RFIX04-RACE' {
+        # RFIX04R 旁挂占名时错误报告成功会跳过整组换名，留下缺失的回放。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceAfter 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!AtomicFile.WriteNewAllBytes(candidate, wav))' 'collision = true;' 'collision = false;'
+    }
+    'MUT-RFIX04-ROLLBACK' {
+        # RFIX04R 主文件抢写失败后跳过旁挂回收，会留下无人认领的 WAV。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'AtomicFile.DiscardIfUnchanged(createdWav, wav);' ''
     }
     'MUT-RFIX01' {
         # RFIX01 录音器忽略关闭请求，重新开启会混入关闭期间的样本。

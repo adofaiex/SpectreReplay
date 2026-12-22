@@ -25,8 +25,11 @@ public struct KeybdPrefs
     /// <summary>是否覆盖偏移。false 时 <see cref="OffsetMs"/> 无意义（段里仍占 4 字节，恒写 0）。</summary>
     public bool HasOffset;
 
-    /// <summary>偏移毫秒；**替换**全局 Settings.MicrophoneOffset（不是相加）。</summary>
+    /// <summary>声音延迟毫秒，正值更晚，替换全局 Settings.MicrophoneOffset。</summary>
     public int OffsetMs;
+
+    // KbdPrefs v1 在磁盘上存的是源游标修正值。读写都换向，旧版和新版播放同一文件时听感一致。
+    internal static int ReverseOffset(int value) => value == int.MinValue ? int.MaxValue : -value;
 
     // 全局设置是校准量，单份回放设置是声音延迟。播放和 WAV 导出都需要源音频游标。
     internal readonly int CursorOffsetMs(int globalCorrection, int inputCalibration)

@@ -91,7 +91,11 @@ public static class Fixture {
    (failed?"✓ ":"✗ ")+"F21C2 真实后台保存遇到空编码载荷时失败且不写盘、不调用Unity日志"};
  }
 }
-namespace SpectreReplay { static class AtomicFile { public static void WriteAllBytes(string p,byte[] b){Fixture.Writes++;} public static bool WriteNewAllBytes(string p,byte[] b){Fixture.Writes++;return true;} } }
+namespace SpectreReplay { static class AtomicFile {
+    public static void WriteAllBytes(string p,byte[] b){Fixture.Writes++;}
+    public static bool WriteNewAllBytes(string p,byte[] b){Fixture.Writes++;return true;}
+    public static void DiscardIfUnchanged(string p,byte[] b){Fixture.Writes++;}
+} }
 namespace SpectreReplay.Features.Replay {
  class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
  class Stop { public bool SaveQueued;public string AudioPath; } struct Blob {public byte[] Payload;public bool HasData=>Payload!=null;}
@@ -652,7 +656,11 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
             "Features/Replay/Codec/ReplayDecoder.cs","Features/Replay/Codec/ReplayCrypto.cs",
             "Features/Replay/Codec/KeybdAudioCodec.cs","Features/Replay/Codec/BoundedFile.cs","State/AtomicFile.cs",
             "Features/Replay/Runtime/ReplaySaveOperation.cs", "State/ReplaySaveShutdown.cs"};
-        string[] sources = pure.Select(Read).Concat(new[]{data,stop}).ToArray();
+        // 只在夹具中插入同步写入，精确控制预检到发布之间的外部竞争。
+        string[] sources = pure.Select(path => path == "State/AtomicFile.cs"
+            ? Read(path).Replace("File.Replace(temporary, path,", "Fixture.BeforeEdit?.Invoke(path); File.Replace(temporary, path,")
+                .Replace("File.Move(temporary, fullPath);", "Fixture.BeforeNew?.Invoke(fullPath); File.Move(temporary, fullPath);")
+            : Read(path)).Concat(new[]{data,stop}).ToArray();
         Test("F12/F14/F21/F28",code,sources);
         TestSaveExitProcess(code, sources);
 
@@ -717,6 +725,7 @@ __CHECKS__
 public static int MainId=Thread.CurrentThread.ManagedThreadId;
 public static List<string> Saved=new(); public static List<int> EventThreads=new(); public static bool Reenter;
 static string Root, RootOverride;
+public static Action<string> BeforeEdit, BeforeNew;
 static ReplayData NewData(string name)=>new(){FileName=name,SongName="song",SceneName="scene",InternalLevelName="level",JudgeMode="Pure",
  HitSnapshots=new(){new HitSnapshot{CurrentFloorID=1}},KeyEvents=new(){new KeyEvent{KeyCode=65,IsPressed=true}},CursorTrack=new(){new CursorSample{X=0.5f}}};
 static bool Wait(Func<bool> done){var end=DateTime.UtcNow.AddSeconds(15);while(DateTime.UtcNow<end){GameObject.TickAll();if(done())return true;Thread.Sleep(1);}return false;}
@@ -805,6 +814,80 @@ static void CheckPreferences(bool plain){
         && File.ReadAllBytes(path).SequenceEqual(replacement) && Directory.GetFiles(Root, "*.edit.*").Length == 0,
         "RFIX03 同路径换成其他回放后拒绝连续写回，保留替换文件 " + Path.GetExtension(path));
 }
+static void CheckConcurrentEdit(bool plain){
+    byte[] Wrap(byte[] payload) => plain ? payload : ReplayCrypto.EncryptCore(payload);
+    string path = Path.Combine(Root, plain ? "race.psprp" : "race.sprp");
+    var loaded = NewData("race");
+    byte[] payload = ReplayEncoder.Encode(ReplayDecoder.FromReplayData(loaded));
+    loaded.IdentifySource(payload);
+    File.WriteAllBytes(path, Wrap(payload));
+    byte[] external = Wrap(ReplayEncoder.Encode(ReplayDecoder.FromReplayData(NewData("external"))));
+    byte[] backup = File.ReadAllBytes(Path.Combine(Root, plain ? "prefs.psprp" : "prefs.sprp"));
+    File.WriteAllBytes(path + ".rolling.bak", backup);
+    loaded.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 3 };
+    bool raced = false;
+    BeforeEdit = target => {
+        BeforeEdit = null;
+        File.WriteAllBytes(target, external);
+        raced = true;
+    };
+    try {
+        bool accepted = ReplayManager.TrySaveKeybdPrefs(loaded, path, out string error);
+        Check(raced && !accepted && error == "changed" && File.ReadAllBytes(path).SequenceEqual(external)
+            && File.ReadAllBytes(path + ".rolling.bak").SequenceEqual(backup)
+            && loaded.SourceFingerprint == ReplayData.Fingerprint(payload),
+            "RFIX03R 提交前外部改写时保留新原件、历史备份和载入指纹 " + Path.GetExtension(path));
+    }
+    finally { BeforeEdit = null; }
+}
+static void CheckConcurrentSidecar(){
+    string folder = Directory.CreateDirectory(Path.Combine(Root, "pair")).FullName;
+    var pair = NewData("track");
+    byte[] audio = Wav(8), externalAudio = Wav(9);
+    audio[20] = 6; // 不支持嵌入，需要单独保存 WAV。
+    pair.KeybdSoundFileName = "track.wav";
+    pair.KeybdSoundHash = Hash(audio);
+    pair.KeybdSoundMemory = audio;
+    byte[] externalReplay = ReplayEncoder.Encode(ReplayDecoder.FromReplayData(NewData("external")));
+    bool wavRace = false, replayRace = false;
+    BeforeNew = path => {
+        if (Path.GetFileName(path) == "track.wav") {
+            File.WriteAllBytes(path, externalAudio);
+            wavRace = true;
+        }
+        if (Path.GetFileName(path) == "track_1.psprp") {
+            File.WriteAllBytes(path, externalReplay);
+            replayRace = true;
+        }
+    };
+    try {
+        var op = new ReplaySaveOperation(pair, folder, "safe", true, true, false, null);
+        op.Start();
+        Check(Wait(() => op.IsCompleted) && op.Success && wavRace && replayRace && !op.AudioFailed
+            && !File.Exists(Path.Combine(folder, "track.psprp")) && !File.Exists(Path.Combine(folder, "track_1.wav"))
+            && File.ReadAllBytes(Path.Combine(folder, "track.wav")).SequenceEqual(externalAudio)
+            && File.ReadAllBytes(Path.Combine(folder, "track_1.psprp")).SequenceEqual(externalReplay)
+            && Path.GetFileName(op.SavedPath) == "track_2.psprp" && Path.GetFileName(op.WavPath) == "track_2.wav"
+            && DecodeSaved(op.SavedPath).Metadata.KeybdSoundFileName == "track_2.wav"
+            && File.ReadAllBytes(op.WavPath).SequenceEqual(audio) && Directory.GetFiles(folder).Length == 4,
+            "RFIX04R 旁挂和回放相继遭遇抢写时保留外部文件、回滚孤立音轨并成对改名");
+    }
+    finally { BeforeNew = null; }
+}
+static void CheckLegacyOffset(){
+    var replay = ReplayDecoder.FromReplayData(NewData("legacy"));
+    replay.KeybdPrefs = new KeybdPrefs { HasOffset = true, OffsetMs = 200 };
+    byte[] raw = ReplayCompression.Decompress(ReplayEncoder.Encode(replay));
+    int at = Array.FindIndex(Enumerable.Range(0, raw.Length - 20).ToArray(),
+        i => BitConverter.ToUInt64(raw, i) == ReplayConstants.MagicKeybdPrefs);
+    bool oldReader = at >= 0 && BitConverter.ToInt32(raw, at + 8) == 1 && BitConverter.ToInt32(raw, at + 17) == -200;
+    // 手工写入旧版的正游标修正值，避免编码器和解码器同向写错却仍能往返。
+    BitConverter.GetBytes(200).CopyTo(raw, at + 17);
+    var loaded = ReplayDecoder.Decode(ReplayCompression.Compress(raw));
+    byte[] saved = ReplayCompression.Decompress(ReplayEncoder.Encode(loaded));
+    Check(oldReader && loaded.KeybdPrefs.OffsetMs == -200 && loaded.KeybdPrefs.CursorOffsetMs(0, 0) == 200
+        && BitConverter.ToInt32(saved, at + 17) == 200, "RFIX10R 旧版正游标保持提前，新版正延迟也能被旧版正确读取");
+}
 static void CheckBackupCollision(){
     string backup = Path.Combine(Root, "backup");
     Directory.CreateDirectory(backup);
@@ -860,6 +943,10 @@ public static string[] Run(){
  CheckCancellation();
  CheckPreferences(true);
  CheckPreferences(false);
+ CheckConcurrentEdit(true);
+ CheckConcurrentEdit(false);
+ CheckConcurrentSidecar();
+ CheckLegacyOffset();
  CheckBackupCollision();
  CheckAbandonedAudio();
  var normal=NewData("normal");Saved.Clear();SpectreState.SaveFile(savedData:normal);var op=normal.SaveOperation;
