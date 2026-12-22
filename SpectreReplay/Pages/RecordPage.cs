@@ -103,7 +103,12 @@ namespace SpectreReplay.Pages
             Gui.Section("record.keybd", Gui.Accent, () =>
             {
                 OnGui.Row("record.keybd.record", KeybdSoundRecordActive,
-                    v => { KeybdSoundRecordActive = v; Commit(); });
+                    v =>
+                    {
+                        KeybdSoundRecordActive = v;
+                        if (!v) AudioRecorder.DisableKeyboardRecording();
+                        Commit();
+                    });
                 // 音量与偏移**只在录音开着时才有意义**：消费点全在
                 // `if (Settings.KeybdSoundRecordActive …)` 里面
                 // （Patch_Playback.cs:65/93、Patch_Lifecycle.cs:52）。

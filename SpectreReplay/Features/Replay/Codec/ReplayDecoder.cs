@@ -413,7 +413,7 @@ internal static class ReplayDecoder
             HasVolume = hasVolume,
             Volume = hasVolume ? volume : 0,
             HasOffset = hasOffset,
-            OffsetMs = hasOffset ? offsetMs : 0,
+            OffsetMs = hasOffset ? KeybdPrefs.ReverseOffset(offsetMs) : 0,
             IsMuted = (flags & ReplayConstants.KeybdPrefsFlagIsMuted) != 0,
         };
     }

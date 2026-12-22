@@ -26,6 +26,78 @@ namespace SpectreReplay
         internal static void WriteAllBytes(string path, byte[] data)
             => Write(path, tmp => File.WriteAllBytes(tmp, data));
 
+        private static bool MatchesFile(string path, byte[] expected)
+        {
+            using var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (current.Length != expected.Length) return false;
+            byte[] buffer = new byte[65536];
+            int offset = 0;
+            while (offset < expected.Length)
+            {
+                int count = current.Read(buffer, 0, Math.Min(buffer.Length, expected.Length - offset));
+                if (count == 0 || !buffer.AsSpan(0, count).SequenceEqual(expected.AsSpan(offset, count)))
+                    return false;
+                offset += count;
+            }
+            return true;
+        }
+
+        // 先移到本次操作独占的名字再核对。回滚期间另一个写入者若已占用原名，
+        // File.Move 会保留双方文件，避免按旧路径删除刚被替换的内容。
+        internal static void DiscardIfUnchanged(string path, byte[] expected)
+        {
+            string held = path + ".rollback." + Guid.NewGuid().ToString("N");
+            try { File.Move(path, held); }
+            catch (FileNotFoundException) { return; }
+            try
+            {
+                if (MatchesFile(held, expected)) File.Delete(held);
+            }
+            finally
+            {
+                if (File.Exists(held)) File.Move(held, path);
+            }
+        }
+
+        // 只在已载入的文件仍在原处时提交。重编码期间文件可能被同步软件替换。
+        internal static bool TryReplaceUnchanged(string path, byte[] original, byte[] replacement)
+        {
+            string temporary = path + ".edit." + Guid.NewGuid().ToString("N");
+            string displaced = temporary + ".previous";
+            try
+            {
+                File.WriteAllBytes(temporary, replacement);
+                lock (WriteLock)
+                {
+                    if (!File.Exists(path) || !MatchesFile(path, original)) return false;
+                    // File.Replace 只按路径提交。核对实际换下的版本，确认后才轮换历史备份。
+                    File.Replace(temporary, path, displaced);
+                    bool confirmed = false;
+                    try
+                    {
+                        if (!MatchesFile(displaced, original)) return false;
+                        string backup = path + ".rolling.bak";
+                        if (File.Exists(backup)) File.Replace(displaced, backup, null);
+                        else File.Move(displaced, backup);
+                        confirmed = true;
+                        return true;
+                    }
+                    finally
+                    {
+                        if (!confirmed && File.Exists(displaced))
+                        {
+                            DiscardIfUnchanged(path, replacement);
+                            if (!File.Exists(path)) File.Move(displaced, path);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+
         internal static bool WriteNewAllBytes(string path, byte[] data)
         {
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));

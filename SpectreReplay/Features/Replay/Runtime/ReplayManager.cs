@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEngine;
@@ -33,135 +32,11 @@ internal static class ReplayManager
         return sb.ToString().Trim();
     }
 
-    private static void EnsureDirectory(string filePath)
-    {
-        string dir = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            Directory.CreateDirectory(dir);
-    }
-
     internal static readonly string[] ReadableExtensions =
     {
         ReplayConstants.Extension,           // .sprp  加密（默认）
         ReplayConstants.ExtensionNoEncrypt,  // .psprp 不解密
     };
-
-    /// <summary>
-    /// 嵌入键盘音的负载上限（4 MB）。
-    ///
-    /// <para>超限就**不嵌入**，退回「回放 + 同名 .wav」的老形态。理由不是省磁盘，
-    /// 而是云同步：回放本体一旦带上几十 MB 音频，单文件超限会让整份回放都传不上去，
-    /// 现在至少画面还能备份。4 MB 按 8 kHz ADPCM（约 4 KB/s）算是约 17 分钟，
-    /// 覆盖正常整曲；真超了就说明录音长得离谱，退回旁挂文件更稳妥。</para>
-    /// </summary>
-    private const int MaxEmbedPayloadBytes = 4 * 1024 * 1024;
-
-    /// <summary>
-    /// 把同目录下的键盘音 wav 压进回放数据（已经有了就跳过）。
-    ///
-    /// <para><b>为什么在保存时做、而不是在录制结束时做。</b>录制结束到保存之间隔着
-    /// 结算画面与可能的失败重试，那段时间里 wav 还在 <c>tmp.wav</c> 上、随时可能
-    /// 被下一次录制覆盖。放在保存这一刻读，拿到的一定是这一局最终的那个文件。</para>
-    ///
-    /// <para><b>失败一律只记日志。</b>嵌入是「顺带把体积做到最小」的优化，
-    /// 不该让一次正常保存变成失败：压不出来就继续用旁挂 wav。</para>
-    /// </summary>
-    private static void TryEmbedKeybdSound(ReplayData replayData, string filePath)
-    {
-        if (replayData == null || replayData.KeybdAudio.HasData)
-            return;
-        string name = replayData.KeybdSoundFileName;
-        if (string.IsNullOrEmpty(name))
-            return;
-
-        string dir = Path.GetDirectoryName(filePath);
-        if (string.IsNullOrEmpty(dir))
-            dir = Settings.SavePath;
-        if (string.IsNullOrEmpty(dir))
-            return;
-
-        // 保存时序：SpectreState.SaveFile 先调本方法写回放，成功之后才把
-        // tmp.wav 改名成正式 wav。所以这一刻正式文件通常还不存在，
-        // 真正就绪的是 tmp.wav；两个都试，谁在就用谁。
-        string[] candidates =
-        {
-            Path.Combine(dir, name),
-            Path.Combine(dir, "tmp.wav"),
-        };
-
-        foreach (string wavPath in candidates)
-        {
-            if (!File.Exists(wavPath))
-                continue;
-            byte[] wav;
-            try
-            {
-                wav = BoundedFile.Read(wavPath, BoundedFile.MaxWaveBytes);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[SpectreReplay] 读取键盘音失败，本次不嵌入: " + wavPath + " —— " + ex.Message);
-                continue;
-            }
-
-            // 防「嵌错文件」：tmp.wav 是固定文件名，上一次保存中断时可能残留着
-            // 上一局的录音；候选路径里又优先正式名，容易把别人的声音嵌进来。
-            // 用本局录制时算好的 PCM 哈希先验一次，对不上就当这个候选不存在。
-            string expectedHash = replayData.KeybdSoundHash;
-            if (!string.IsNullOrEmpty(expectedHash)
-                && (!SpectreState.DebugMode || !SpectreState.debug_skip_Verification)
-                && !AudioRecorder.VerifyAudioData(wav, expectedHash))
-            {
-                Debug.LogWarning("[SpectreReplay] 键盘音与本次录制不符（疑似残留的 tmp.wav），本次不嵌入: " + wavPath);
-                continue;
-            }
-
-            // 档位：默认「均衡」（16 kHz）；玩家勾了「极限压缩」就用 8 kHz。
-            // 设置只在保存这一刻读一次——已存好的回放不会被重压。
-            int quality = Settings.KeybdSoundCompact
-                ? KeybdAudioCodec.QualityExtreme
-                : KeybdAudioCodec.QualityBalanced;
-            KeybdAudioBlob blob;
-            string err;
-            try
-            {
-                blob = KeybdAudioCodec.Encode(wav, quality, out err);
-                // 超限先降一档再试：8 kHz 的负载是一半，多半能塞进去。
-                // 玩家本来就选了极限档时没有更低的一档，直接走下面的超限放弃。
-                if (quality != KeybdAudioCodec.QualityExtreme
-                    && blob.Payload != null && blob.Payload.Length > MaxEmbedPayloadBytes)
-                {
-                    Debug.Log("[SpectreReplay] 键盘音压缩后仍偏大（" + blob.Payload.Length
-                        + " 字节），改用极限档重压");
-                    blob = KeybdAudioCodec.Encode(wav, KeybdAudioCodec.QualityExtreme, out err);
-                }
-            }
-            catch (Exception ex)
-            {
-                // 编解码器按约定不抛；真抛了也只放弃嵌入，绝不让一次正常保存变成失败。
-                Debug.LogWarning("[SpectreReplay] 压缩键盘音时出错，保留旁挂 wav: " + ex);
-                return;
-            }
-
-            if (!blob.HasData)
-            {
-                Debug.LogWarning("[SpectreReplay] 键盘音压缩失败，保留旁挂 wav: " + err);
-                return;
-            }
-            if (blob.Payload.Length > MaxEmbedPayloadBytes)
-            {
-                Debug.Log("[SpectreReplay] 键盘音压缩后仍超限（" + blob.Payload.Length
-                    + " 字节），本次不嵌入，保留旁挂 wav");
-                return;
-            }
-
-            replayData.KeybdAudio = blob;
-            Debug.Log("[SpectreReplay] 键盘音已嵌入回放：" + blob.SampleRate + "Hz / "
-                + blob.SampleCount + " 样本 / " + blob.Payload.Length + " 字节（原始 wav "
-                + wav.Length + " 字节）");
-            return;
-        }
-    }
 
     /// <summary>
     /// 把「这一份回放」的键盘音覆盖值写回它的文件（音量 / 静音 / 偏移）。
@@ -170,12 +45,7 @@ internal static class ReplayManager
     /// 上传 Steam 云、换一台机器、发给别人，调好的偏移都还在。代价是改一次
     /// 就要重新编码整份回放，所以界面上的保存是**显式按钮**，不是每拖一下就写。</para>
     ///
-    /// <para><b>重写时绝不重新嵌入键盘音。</b>走 <c>embedKeybdSound: false</c>：
-    /// 否则从磁盘重存一份「本来没有音频的旧回放」时，会把当前残留的 tmp.wav
-    /// 顺手压进去，等于凭空长出一段别人的录音。</para>
-    ///
-    /// <para>已知副作用：重写会把 <c>EndTime</c> 刷新成现在（<see cref="SaveReplayNew"/> 的
-    /// 既有行为）。目前没有任何界面或逻辑读它，所以先不为此多解一次码。</para>
+    /// <para>以载入时的内容指纹验证磁盘原件，只改它的覆盖值，保留原始轨迹和结束时间。</para>
     /// </summary>
     /// <param name="filePath">回放本体的完整路径；带不带扩展名都接受。</param>
     internal static bool TrySaveKeybdPrefs(ReplayData replayData, string filePath, out string error)
@@ -193,72 +63,51 @@ internal static class ReplayManager
             return false;
         }
 
-        // SaveReplayNew 自己会拼扩展名，所以先把路径归一化成「不带扩展名的基名」，
-        // 同时记住它是加密那份还是免加密那份——决定写回时用哪个后缀。
         string ext = Path.GetExtension(filePath) ?? "";
         bool noEncryption = string.Equals(ext, ReplayConstants.ExtensionNoEncrypt,
             StringComparison.OrdinalIgnoreCase);
         bool encrypted = string.Equals(ext, ReplayConstants.Extension,
             StringComparison.OrdinalIgnoreCase);
-        string basePath = (encrypted || noEncryption)
-            ? filePath.Substring(0, filePath.Length - ext.Length)
-            : filePath;
-
-        string target = basePath
-            + (noEncryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension);
+        string target = encrypted || noEncryption ? filePath : filePath + ReplayConstants.Extension;
         if (!File.Exists(target))
         {
             error = "not_found";
             return false;
         }
 
-        if (!SaveReplayNew(replayData, basePath, noEncryption, embedKeybdSound: false))
+        try
         {
+            byte[] original = BoundedFile.Read(target, BoundedFile.MaxReplayBytes);
+            byte[] payload = noEncryption ? original : ReplayCrypto.Decrypt(original);
+            if (payload == null || ReplayData.Fingerprint(payload) != replayData.SourceFingerprint)
+            {
+                error = "changed";
+                return false;
+            }
+            Replay replay = ReplayDecoder.Decode(payload);
+            replay.KeybdPrefs = replayData.KeybdPrefs;
+            byte[] encoded = ReplayEncoder.Encode(replay);
+            byte[] bytes = noEncryption ? encoded : ReplayCrypto.Encrypt(encoded);
+            if (bytes == null)
+            {
+                error = "write_failed";
+                return false;
+            }
+            if (!AtomicFile.TryReplaceUnchanged(target, original, bytes))
+            {
+                error = "changed";
+                return false;
+            }
+            replayData.IdentifySource(encoded);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[SpectreReplay] Keyboard settings write failed: " + ex.Message);
             error = "write_failed";
             return false;
         }
         Debug.Log("[SpectreReplay] 键盘音覆盖值已写回回放：" + target);
         return true;
-    }
-
-    internal static bool SaveReplayNew(ReplayData replayData, string filePath, bool no_encryption = false,
-        bool embedKeybdSound = true)
-    {
-        // 原子写入（先落同目录 .tmp，再 File.Replace）：直接以 FileStream 的 Create 模式打开
-        // 会先把目标截断，写到一半崩溃/断电/磁盘满就留下残缺回放，而末尾的
-        // File.Exists 仍返回真——调用方会告诉用户「保存成功」，玩家直到回放时才发现
-        // 文件坏了（2026-11-18 审计 P1-1；配置与云端回填都走 AtomicFile，唯独这里没有）。
-        try
-        {
-            // 先尝试把键盘音压进本体（失败不影响保存）。必须在 FromReplayData
-            // 之前做：那一步会把 KeybdAudio 一起搬进 Replay 模型。
-            // embedKeybdSound 为 false 对应「这次保存不要键盘音」（API 的
-            // without_sound），那种情况下连旁挂 wav 都不留，更不该嵌进去。
-            if (embedKeybdSound) TryEmbedKeybdSound(replayData, filePath);
-
-            var replay = ReplayDecoder.FromReplayData(replayData);
-            if (replay == null) return false;
-            replay.EndTime = DateTimeOffset.UtcNow;
-
-            byte[] data = ReplayEncoder.Encode(replay);
-            string ext = no_encryption ? ReplayConstants.ExtensionNoEncrypt : ReplayConstants.Extension;
-            filePath += ext;
-
-            if (!no_encryption)
-                data = ReplayCrypto.Encrypt(data);
-
-            EnsureDirectory(filePath);
-            AtomicFile.WriteAllBytes(filePath, data);
-            Debug.Log("replay saved! (" + ext + ")");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            // 原子写入失败时旧目标没有被截断（tmp 里是这次完整的新内容），玩家数据
-            // 仍然可用——所以不再删文件。旧实现删的是被 Create 截断后的残缺目标。
-            Debug.Log("SaveReplay error: " + ex);
-            return false;
-        }
     }
 
     internal static void UnLoadReplay(out ReplayData replayData)
@@ -649,15 +498,12 @@ internal static class ReplayManager
         }
 
         // 导出与实时播放共用同一组有效设置：覆盖值有 Has 标志才替换全局值；
-        // 正偏移对应播放端 num=t+offset，因此在 WAV 时间轴裁头，负偏移则前补静音。
+        // 源游标为正时裁头，为负时补静音。
         KeybdPrefs prefs = source.KeybdPrefs;
         int volumeStep = Math.Max(0, Math.Min(10,
             prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume));
-        int offsetMs = prefs.HasOffset ? prefs.OffsetMs : Settings.MicrophoneOffset;
-        scrConductor activeConductor = ADOBase.conductor;
-        if (activeConductor != null)
-            offsetMs = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue,
-                (long)offsetMs + scrConductor.currentPreset.inputOffset));
+        int offsetMs = prefs.CursorOffsetMs(Settings.MicrophoneOffset,
+            ADOBase.conductor != null ? scrConductor.currentPreset.inputOffset : 0);
         if (!WavAudioTransform.TryApply(wav, volumeStep, offsetMs, prefs.IsMuted,
             out byte[] adjustedWav, out string transformError))
         {

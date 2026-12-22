@@ -172,6 +172,7 @@ namespace UiPreview
             total += EffectEditorLifetimeCheck.Run();
             total += DecorationPlaceholderCheck.Run();
             total += AudioRepairCheck.Run();
+            total += ReplayFixCheck.Run();
             total += ShippingCoreCheck.Run();
             total += ShippingCloudCheck.Run();
             total += ShippingReplayCheck.Run();
@@ -230,6 +231,8 @@ namespace UiPreview
                 return RenderWindowCheck.Run();
             if (args.Length == 1 && args[0] == "--shipping-ui")
                 return ShippingUiCheck.Run();
+            if (args.Length == 1 && args[0] == "--replay-fixes")
+                return ReplayFixCheck.Run() + ShippingReplayCheck.Run() + RenderFeatureCheck.Run() + AudioRepairCheck.Run();
             if (args.Length == 1 && args[0] == "--render-pipeline")
                 return RenderPipelineCheck.Run() + ReadbackLifetimeCheck.Run() + RenderPipelineSetupCheck.Run();
             if (args.Length == 1 && args[0] == "--decoration-placeholders")

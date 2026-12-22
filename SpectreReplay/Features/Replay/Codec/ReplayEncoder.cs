@@ -220,6 +220,6 @@ internal static class ReplayEncoder
         if (prefs.IsMuted) flags |= ReplayConstants.KeybdPrefsFlagIsMuted;
         w.Write(flags);
         w.Write(prefs.HasVolume ? prefs.Volume : 0);
-        w.Write(prefs.HasOffset ? prefs.OffsetMs : 0);
+        w.Write(prefs.HasOffset ? KeybdPrefs.ReverseOffset(prefs.OffsetMs) : 0);
     }
 }

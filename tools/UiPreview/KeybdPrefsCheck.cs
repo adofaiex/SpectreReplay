@@ -167,8 +167,9 @@ namespace UiPreview
                         bad.Add("标志位应为 0x07（三项都有），实为 0x" + payload[at + 12].ToString("X2"));
                     if (BitConverter.ToInt32(payload, at + 13) != 4)
                         bad.Add("音量字段不符");
-                    if (BitConverter.ToInt32(payload, at + 17) != 33)
-                        bad.Add("偏移字段不符");
+                    // v1 保存源游标修正值，界面延迟 33 ms 对应旧播放器游标回退 33 ms。
+                    if (BitConverter.ToInt32(payload, at + 17) != -33)
+                        bad.Add("v1 偏移字段应为 -33 ms");
                 }
                 return Report("⑶ 轨迹 + 音频 + 覆盖值三者共存（回退位置回归点）", bad);
             }

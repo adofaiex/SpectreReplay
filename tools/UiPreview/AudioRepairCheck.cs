@@ -185,14 +185,6 @@ namespace SpectreReplay
 namespace SpectreReplay.Features.Replay
 {
     public struct KeybdAudioBlob { public bool HasData; }
-    public struct KeybdPrefs
-    {
-        public bool HasVolume;
-        public int Volume;
-        public bool HasOffset;
-        public int OffsetMs;
-        public bool IsMuted;
-    }
     public sealed class ReplayData
     {
         public string FileName { get; set; }
@@ -297,10 +289,12 @@ namespace SpectreReplay.Features.Replay
 
             bool exportOk = ExportKeybdSound(loaded, out string savedPath, out _);
             byte[] exported = exportOk ? DataBytes(File.ReadAllBytes(savedPath)) : null;
-            bool volumeAndOffsetApplied = exported != null && exported.Length == 6
-                && BitConverter.ToInt16(exported, 0) == -500
-                && BitConverter.ToInt16(exported, 2) == 1000
-                && BitConverter.ToInt16(exported, 4) == -1000;
+            bool volumeAndOffsetApplied = exported != null && exported.Length == 10
+                && BitConverter.ToInt16(exported, 0) == 0
+                && BitConverter.ToInt16(exported, 2) == 500
+                && BitConverter.ToInt16(exported, 4) == -500
+                && BitConverter.ToInt16(exported, 6) == 1000
+                && BitConverter.ToInt16(exported, 8) == -1000;
 
             KeybdPrefs mutedPrefs = loaded.KeybdPrefs;
             mutedPrefs.IsMuted = true;
@@ -308,8 +302,17 @@ namespace SpectreReplay.Features.Replay
             loaded.FileName = "CloudReplayMuted";
             bool muteExportOk = ExportKeybdSound(loaded, out string mutedPath, out _);
             byte[] muted = muteExportOk ? DataBytes(File.ReadAllBytes(mutedPath)) : null;
-            bool muteApplied = muted != null && muted.Length == 6;
+            bool muteApplied = muted != null && muted.Length == 10;
             for (int i = 0; muteApplied && i < muted.Length; i++) muteApplied &= muted[i] == 0;
+
+            loaded.KeybdPrefs = new KeybdPrefs { HasOffset = true, OffsetMs = -1, HasVolume = true, Volume = 5 };
+            loaded.FileName = "CloudReplayEarly";
+            bool earlyOk = ExportKeybdSound(loaded, out string earlyPath, out _);
+            byte[] early = earlyOk ? DataBytes(File.ReadAllBytes(earlyPath)) : null;
+            volumeAndOffsetApplied &= early != null && early.Length == 6
+                && BitConverter.ToInt16(early, 0) == -500
+                && BitConverter.ToInt16(early, 2) == 1000
+                && BitConverter.ToInt16(early, 4) == -1000;
 
             AudioRecorder.VerificationResult = false;
             var badHash = new ReplayData
@@ -365,6 +368,7 @@ public static class ADOBase { public static scrConductor conductor; }
                 .Select(p => MetadataReference.CreateFromFile(p));
             var compilation = CSharpCompilation.Create("MemoryAudioRepair_" + Guid.NewGuid().ToString("N"),
                 new[] { CSharpSyntaxTree.ParseText(fixture), CSharpSyntaxTree.ParseText(wavTransform),
+                    CSharpSyntaxTree.ParseText(Read(root, @"Features\Replay\Data\KeybdPrefs.cs")),
                     CSharpSyntaxTree.ParseText(Read(root, @"Features\Replay\Codec\BoundedFile.cs")) },
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using var image = new MemoryStream();
@@ -588,7 +592,7 @@ public static class ADOBase { public static scrConductor conductor; }
         Check(mgr.Contains("WavAudioTransform.TryApply(wav, volumeStep, offsetMs, prefs.IsMuted,", StringComparison.Ordinal)
             && mgr.Contains("wav = adjustedWav;", StringComparison.Ordinal)
             && mgr.Contains("prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume", StringComparison.Ordinal)
-            && mgr.Contains("prefs.HasOffset ? prefs.OffsetMs : Settings.MicrophoneOffset", StringComparison.Ordinal),
+            && mgr.Contains("prefs.CursorOffsetMs(Settings.MicrophoneOffset,", StringComparison.Ordinal),
             "AR22 导出接入有效覆盖设置并写变换后的 WAV", "");
 
         int loadStart = mgr.IndexOf("internal static bool LoadReplay(out ReplayData replayData,", StringComparison.Ordinal);

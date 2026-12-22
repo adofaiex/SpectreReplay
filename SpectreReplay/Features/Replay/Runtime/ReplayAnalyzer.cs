@@ -216,37 +216,37 @@ internal static class ReplayAnalyzer
             reason = "need_level";
             return null;
         }
-        double bpm = conductor.bpm;
-        float pitch = conductor.song != null ? conductor.song.pitch : 1f;
+        // 返回编辑态时游戏已重置 song.pitch。楼层 entryTime 不含 pitch，
+        // 因此必须按录制时的谱面音高和实际播放模式换算毫秒与判定窗口。
+        double bpm = data.Bpm ?? conductor.bpm;
+        if (!(bpm > 0) || double.IsInfinity(bpm)) bpm = conductor.bpm;
+        bool editor = data.SceneName == "scnEditor";
+        float trial = !editor && data.SpeedTrailMode == true ? (float)(data.SpeedTrail ?? 1.0) : 1f;
+        double speed = editor && data.QuickPitched == true ? data.PlaybackSpeed ?? 1.0 : trial;
+        double chartPitch = data.IsOfficialLevel == true
+            ? ADOBase.lm.pitch_forUnityUseOnly
+            : (data.Pitch ?? 100) / 100.0;
+        if (chartPitch <= 0) chartPitch = 1.0;
+        float pitch = (float)(chartPitch * speed);
+        if (!(trial > 0f) || float.IsInfinity(trial) || !(pitch > 0f) || float.IsInfinity(pitch)
+            || !(bpm > 0) || double.IsInfinity(bpm))
+        {
+            reason = "no_data";
+            return null;
+        }
 
         Difficulty savedDifficulty = GCS.difficulty;
         float savedSpeedTrial = GCS.currentSpeedTrial;
-        bool contextChanged = false;
-        if (data.JudgeMode is string judgeMode
-            && Enum.TryParse(judgeMode, out Difficulty recorded)
-            && Enum.IsDefined(typeof(Difficulty), recorded))
-        {
-            GCS.difficulty = recorded;
-            contextChanged = true;
-        }
-        // 与上面 JudgeMode 的 Enum.TryParse 对称：持久化值同样需要校验。
-        // 0/负数/NaN/Infinity 的速度会让 CustomJudge.BoundaryRaw 的判定窗口
-        // 撑成无穷大（每次命中都算最高档）。存量回放里可能已含这类值——它只在
-        // bpm=0 的谱面下才可能被录进去，而那种谱面本身已经不可玩。
-        // 跳过恢复（保留当前速度）是最保守的退化：合法回放完全不受影响。
-        if (data.SpeedTrailMode is bool stm && stm
-            && data.SpeedTrail is double stv
-            && stv > 0 && !double.IsNaN(stv) && !double.IsInfinity(stv))
-        {
-            GCS.currentSpeedTrial = (float)stv;
-            contextChanged = true;
-        }
-
         var samples = new List<float>(data.HitSnapshots.Count);
         var perfectWins = new List<float>(data.HitSnapshots.Count);
         var pureWins = new List<float>(data.HitSnapshots.Count);
         try
         {
+            GCS.currentSpeedTrial = trial;
+            if (data.JudgeMode is string judgeMode
+                && Enum.TryParse(judgeMode, out Difficulty recorded)
+                && Enum.IsDefined(typeof(Difficulty), recorded))
+                GCS.difficulty = recorded;
             foreach (var hit in data.HitSnapshots)
             {
                 // 自动命中与 midspin 无限判定没有时间含义，与实时统计口径一致
@@ -285,11 +285,8 @@ internal static class ReplayAnalyzer
         }
         finally
         {
-            if (contextChanged)
-            {
-                GCS.difficulty = savedDifficulty;
-                GCS.currentSpeedTrial = savedSpeedTrial;
-            }
+            GCS.difficulty = savedDifficulty;
+            GCS.currentSpeedTrial = savedSpeedTrial;
         }
         if (samples.Count == 0)
         {

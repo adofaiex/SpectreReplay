@@ -600,6 +600,7 @@ namespace SpectreReplay
     class AudioRecorder
     {
         public static AudioRecorder Instance = new AudioRecorder();
+        public static void DisableKeyboardRecording() => Instance.IsRecording = false;
         public bool IsRecording;
         public double LastStop;
         public string StopRecording() => "audio";
