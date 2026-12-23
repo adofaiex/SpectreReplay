@@ -21,14 +21,14 @@ internal sealed class ReplaySaveOperation
     private const int Preparing = 0, Canceled = 1, Committing = 2;
     private int phase;
     private int cancelRequested;
-    internal bool IsCanceled => Volatile.Read(ref phase) == Canceled || Volatile.Read(ref cancelRequested) != 0;
+    internal bool IsCanceled => Volatile.Read(ref phase) == Canceled;
     internal bool TryCancel()
     {
         if (Interlocked.CompareExchange(ref phase, Canceled, Preparing) == Preparing) return true;
         if (Volatile.Read(ref phase) == Committing)
         {
             Volatile.Write(ref cancelRequested, 1);
-            return true;
+            return false;
         }
         return false;
     }
