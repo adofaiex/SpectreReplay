@@ -188,7 +188,7 @@ internal static class ReplayDecoder
         double previousPosition = double.NegativeInfinity;
         for (int i = 0; i < count; i++)
         {
-            double songPosition = r.ReadDouble();
+            double songPosition = ReplayData.NormalizeKeyPosition(r.ReadDouble(), previousPosition);
             if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)
                 || songPosition < previousPosition)
             {

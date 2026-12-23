@@ -955,14 +955,13 @@ public class AudioRecorder : MonoBehaviour
         // 切换到另一份回放后不能误清它的音轨，已排队的录音仍由保存作业持有。
         var stopped = recorder.LastStop;
         if (stopped == null || stopped.SaveQueued) return;
-        if (owner != null && ReferenceEquals(owner.KeybdSoundStop, stopped))
+        if (owner == null || !ReferenceEquals(owner.KeybdSoundStop, stopped))
+            recorder.DiscardUnclaimedRecording();
+        else
         {
-            owner.KeybdSoundStop = null;
-            owner.KeybdSoundStartTick = null;
-            owner.KeybdSoundFileName = null;
-            owner.KeybdSoundHash = null;
+            try { owner.DiscardPendingRecording(); }
+            catch (Exception ex) { Debug.LogWarning("[AudioRecorder] WAV cleanup: " + ex.Message); }
         }
-        recorder.DiscardUnclaimedRecording();
     }
 
     private void DiscardUnclaimedRecording()

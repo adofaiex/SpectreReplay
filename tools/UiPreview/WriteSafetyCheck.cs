@@ -66,7 +66,7 @@ internal static class WriteSafetyCheck
         //    保存曾用 FileStream(FileMode.Create) 直写——写到一半崩溃/断电/磁盘满就
         //    留下截断的 .sprp，而末尾 File.Exists 仍为真，调用方据此告诉用户「保存成功」
         //    （2026-11-18 审计 P1-1）。判据钉住「走原子写」与「不再截断目标」两件事。
-        Check(save.Contains("AtomicFile.WriteNewAllBytes(path, bytes)", StringComparison.Ordinal)
+        Check(save.Contains("AtomicFile.WriteNewAllBytes(path, bytes, out var published)", StringComparison.Ordinal)
             && replayMgr.Contains("AtomicFile.TryReplaceUnchanged(target, original, bytes)", StringComparison.Ordinal),
             "⑤ 新回放原子创建，覆盖值仅原子替换已核对的文件");
         Check(!save.Contains("FileMode.Create", StringComparison.Ordinal)

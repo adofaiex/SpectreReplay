@@ -204,12 +204,40 @@ public sealed class ReplayData
         }
     }
 
+    // 仅清理本局还未被保存任务接管的麦克风录音。已载入的回放没有 RecordingStop。
+    internal void DiscardPendingRecording()
+    {
+        var stopped = KeybdSoundStop;
+        if (stopped == null || stopped.SaveQueued) return;
+        KeybdSoundStartTick = null;
+        KeybdSoundFileName = null;
+        KeybdSoundHash = null;
+        stopped.DiscardUnclaimedAudio();
+        if (stopped.AudioPath == null) KeybdSoundStop = null;
+    }
+
+    // 异步输入跨帧换算歌曲时间时可能有微小回退。读写均以已校正的前一键为准，
+    // 保留采集顺序，避免连续小幅回退掩盖超过 1 ms 的异常。
+    internal static double NormalizeKeyPosition(double position, double previous)
+    {
+        const double eventTimeJitter = 0.001;
+        return position < previous && position + eventTimeJitter >= previous ? previous : position;
+    }
+
     // 延迟保存不能持有会被下一局 Reset 清空的列表。
     internal ReplayData SnapshotForSave()
     {
         var snapshot = (ReplayData)MemberwiseClone();
-        snapshot.KeyEvents = KeyEvents.ConvertAll(e => new KeyEvent
-            { KeyCode = e.KeyCode, IsPressed = e.IsPressed, SongPosition = e.SongPosition });
+        // 清理未完成时保留原对象的重试凭据，但保存作业不得重新认领已放弃的录音。
+        if (snapshot.KeybdSoundStop?.DiscardRequested == true) snapshot.KeybdSoundStop = null;
+        snapshot.KeyEvents = new List<KeyEvent>(KeyEvents.Count);
+        double previous = double.NegativeInfinity;
+        foreach (var edge in KeyEvents)
+        {
+            previous = NormalizeKeyPosition(edge.SongPosition, previous);
+            snapshot.KeyEvents.Add(new KeyEvent
+                { KeyCode = edge.KeyCode, IsPressed = edge.IsPressed, SongPosition = previous });
+        }
         snapshot.HitSnapshots = HitSnapshots.ConvertAll(h => new HitSnapshot
         {
             CurrentFloorID = h.CurrentFloorID, CurrAngle = h.CurrAngle,

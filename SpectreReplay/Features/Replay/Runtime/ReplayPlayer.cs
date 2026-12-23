@@ -74,10 +74,12 @@ internal static class ReplayPlayer
         }
     }
 
-    internal static void Stop()
+    internal static void Stop(bool naturalEnd = false)
     {
         if (!is_playing)
         {
+            // 自然结束已经释放输入，重开、卸载或显式停止仍要取消延后起播的尾音。
+            if (!naturalEnd) WavLoader.Stop_keybdsound();
             return;
         }
         GCS.hitMarginLimit = Persistence.hitMarginLimit;
@@ -148,7 +150,8 @@ internal static class ReplayPlayer
         SyncEditorNoFailButton();
         try
         {
-            WavLoader.Stop_keybdsound();
+            if (naturalEnd) Patch_PlayerControlUpdate.SyncKeyboardSound(finishing: true);
+            else WavLoader.Stop_keybdsound();
         }
         catch (Exception ex)
         {
@@ -409,7 +412,7 @@ internal static class ReplayPlayer
             KeyEventIndex = 0;
             PlayIndex = 0;
             Debug.Log("[SpectreReplay] replay finished (keys exhausted in Won state), stopping playback");
-            PlayActions.StopPlaying();
+            PlayActions.StopPlaying(naturalEnd: true);
             TriggerMessage(LocalizationManager.GetLocalizedText("note.stop_playing"));
             return;
         }
@@ -438,7 +441,7 @@ internal static class ReplayPlayer
             {
                 KeyEventIndex = 0;
                 PlayIndex = 0;
-                PlayActions.StopPlaying();
+                PlayActions.StopPlaying(naturalEnd: true);
                 TriggerMessage(LocalizationManager.GetLocalizedText("note.stop_playing"));
             }
         }

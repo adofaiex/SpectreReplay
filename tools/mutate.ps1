@@ -279,12 +279,33 @@ $followupExpected = @{
     'MUT-MAINTHREAD1' = 'MAINTHREAD-PREINSTALL'; 'MUT-MAINTHREAD2' = 'MAINTHREAD-PREINSTALL'
     'MUT-ISUP1' = 'UT13'; 'MUT-ISUP2' = 'UT14'; 'MUT-ISUP3' = 'UT14'; 'MUT-NOSOUND1' = 'SAVE-NO-SOUND'
     'MUT-LDR32' = 'LDR32'
+    'MUT-BD22' = 'BD10'
+    'MUT-U36' = '⑱b'; 'MUT-U37' = '⑱c'; 'MUT-U39' = '⑱e'
     'MUT-RFIX01' = 'RFIX01'; 'MUT-RFIX02' = 'RFIX02'; 'MUT-RFIX03' = 'RFIX03'
     'MUT-RFIX03-REPEAT' = 'RFIX03'; 'MUT-RFIX04' = 'RFIX04'; 'MUT-RFIX05' = 'RFIX05'
     'MUT-RFIX05-EXIT' = 'RFIX05'; 'MUT-RFIX06' = 'RFIX06'; 'MUT-RFIX06-INVALID' = 'RFIX06'
     'MUT-RFIX07' = 'RFIX07'; 'MUT-RFIX08' = 'RFIX08'; 'MUT-RFIX09' = 'RFIX09'; 'MUT-RFIX10' = 'RFIX10'
     'MUT-RFIX01-STOPPED' = 'RFIX01R'; 'MUT-RFIX06-CLIP' = 'RFIX06R'; 'MUT-RFIX10-LEGACY' = 'RFIX10R'
     'MUT-RFIX03-RACE' = 'RFIX03R'; 'MUT-RFIX04-RACE' = 'RFIX04R'; 'MUT-RFIX04-ROLLBACK' = 'RFIX04R'
+    'MUT-RFIX01-SNAPSHOT' = 'RFIX01F'; 'MUT-RFIX03-READER' = 'RFIX03L'; 'MUT-RFIX03-BACKUP' = 'RFIX03B'
+    'MUT-RFIX03-INTERRUPT' = 'RFIX03X'; 'MUT-RFIX03-READONLY' = 'RFIX03O'
+    'MUT-RFIX03-HISTORY' = 'RFIX03H'; 'MUT-RFIX03-BUSY' = 'RFIX03K'
+    'MUT-RFIX04-PUBLISH' = 'RFIX04P'; 'MUT-RFIX04-BACKUP' = 'RFIX04B'; 'MUT-RFIX04-QUOTA' = 'RFIX04Q'
+    'MUT-RFIX04-MAIN' = 'RFIX04M'
+    'MUT-RFIX04-EMBED' = 'RFIX04E'; 'MUT-RFIX04-SOURCE' = 'RFIX04S'
+    'MUT-RFIX04-SILENT' = 'RFIX04N'
+    'MUT-RFIX04-BODY' = 'RFIX04T'; 'MUT-RFIX04-CLOUD' = 'RFIX04C'
+    'MUT-RFIX09-END' = 'RFIX09E'; 'MUT-RFIX09-DELAY' = 'RFIX09D'; 'MUT-RFIX09-STOP' = 'RFIX09S'
+    'MUT-RFIX09-VOLUME' = 'RFIX09V'; 'MUT-RFIX09-UI' = 'RFIX09U'
+    'MUT-RFIX03-FINAL' = 'RFIX03F'; 'MUT-RFIX05-REPLACED' = 'RFIX05R'
+    'MUT-RFIX04-LOCK' = 'RFIX04L'; 'MUT-RFIX04-DURATION' = 'RFIX04D'
+    'MUT-RFIX09-MUTED' = 'RFIX09M'; 'MUT-RFIX09-OFFSET' = 'RFIX09O'
+    'MUT-RFIX09-GLOBAL' = 'RFIX09G'; 'MUT-RFIX09-PENDING' = 'RFIX09P'
+    'MUT-RFIX11-READ' = 'RFIX11R'; 'MUT-RFIX11-SAVE' = 'RFIX11S'; 'MUT-RFIX11-BOUND' = 'RFIX11B'
+    'MUT-RFIX03-RETAIN' = 'RFIX03Z'; 'MUT-RFIX03-FOREIGN' = 'RFIX03Y'
+    'MUT-RFIX04-PREEMBED' = 'RFIX04I'; 'MUT-RFIX04-OVERSIZE' = 'RFIX04U'
+    'MUT-RFIX05-RETRY' = 'RFIX05K'; 'MUT-RFIX05-RESTORE' = 'RFIX05C'; 'MUT-RFIX05-ASYNC' = 'RFIX05A'
+    'MUT-RFIX09-RESUME' = 'RFIX09R'; 'MUT-KBD-WAV-BUDGET' = 'KBD-WAV-BUDGET'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -389,7 +410,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-CF15$' { 'all'; break }
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
-        '^MUT-(SG08|UIR10)$' { 'all'; break }
+        '^MUT-(SG08|UIR10|BD22|U36|U37|U39|KBD-WAV-BUDGET)$' { 'all'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -918,34 +939,9 @@ switch ($Which) {
         ReplaceExact 'Pages\Pages.cs' '            Gui.Dim(!RenderOn, DrawRenderOptions);' '            DrawRenderOptions();'
     }
     'MUT-U39' {
-        # ⑱e：键盘音音量那一行的末参删掉（偏移那行仍在）。
-        #      这两行是**多行调用**，末参在第三行——正因如此，判据必须
-        #      "判到语句结束"，只判第一行会漏掉它。
-        Backup 'Pages\Pages.cs'
-        # 同上：末参在**第三行**，ReplaceExact 是逐行匹配，用不了多行锚。
-        # 用 Lines 定位：找 record.keybd.volume 起的那一段，把它的收尾行末参删掉。
-        $ls = Lines 'Pages\Pages.cs'
-        $start = -1
-        for ($i = 0; $i -lt $ls.Count; $i++) {
-            if ($ls[$i].Contains('OnGui.RowSlider("record.keybd.volume"')) { $start = $i; break }
-        }
-        if ($start -lt 0) { throw 'MUT-U39 找不到 record.keybd.volume' }
-        $end = -1
-        for ($i = $start; $i -lt $ls.Count; $i++) {
-            if ($ls[$i].Trim().EndsWith(');')) { $end = $i; break }
-        }
-        if ($end -lt 0) { throw 'MUT-U39 找不到该调用的收尾行' }
-        if ($ls[$end].Trim() -ne 'KeybdSoundRecordActive);') { throw ('MUT-U39 anchor mismatch: ' + $ls[$end].Trim()) }
-        # 正确删法：把**上一行**末尾的 `,` 改成 `);`，然后删掉末参那一行整行。
-        # 只删末参那行会留下 `..., Commit(); },` 这样半句——编译不过，变异就
-        # 退化成"预览器起不来"，证明力归零。
-        $prev = $end - 1
-        if (-not $ls[$prev].TrimEnd().EndsWith(',')) { throw ('MUT-U39 上一行不以逗号结尾：' + $ls[$prev].Trim()) }
-        $ls[$prev] = $ls[$prev].TrimEnd().Substring(0, $ls[$prev].TrimEnd().Length - 1) + ');'
-        $ls[$end] = $null
-        $out2 = New-Object 'Collections.Generic.List[string]'
-        foreach ($ln in $ls) { if ($null -ne $ln) { $out2.Add($ln) } }
-        SetLines 'Pages\Pages.cs' $out2.ToArray()
+        # ⑱e 让音量滑块始终启用，偏移仍挂录音开关。跳过回调内的多行调用。
+        Backup 'Pages/RecordPage.cs'
+        ReplaceAfter 'Pages/RecordPage.cs' 'OnGui.RowSlider("record.keybd.volume"' 'KeybdSoundRecordActive);' 'true);'
     }
     'MUT-U26' {
         # (1)(2)只留 1 个都算没做。删掉某条 .tip 中文表项。
@@ -4395,7 +4391,7 @@ switch ($Which) {
     'MUT-BD22' {
         # BD10：Reset未清上局完成凭据，新局沿用旧音频状态。
         Backup 'Features/Replay/Data/ReplayData.cs'
-        ReplaceExact 'Features/Replay/Data/ReplayData.cs' '        KeybdSoundStop = null;' ''
+        ReplaceAfter 'Features/Replay/Data/ReplayData.cs' 'public void Reset()' '        KeybdSoundStop = null;' ''
     }
     'MUT-BD23' {
         # BD14：下一局尚未起录仍声称有音频，取走上局尚待通知的tmp.wav。
@@ -6840,10 +6836,9 @@ switch ($Which) {
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' '            if (!withSound)
             {
                 data.KeybdAudio = default;
-                // without_sound 同时删除旁挂 WAV。清掉元数据，否则刚写出的回放
-                // 仍会声称自己带键音，下一次加载会去寻找已经删除的文件。
                 data.KeybdSoundFileName = null;
                 data.KeybdSoundHash = null;
+                data.KeybdSoundStartTick = null;
             }' '            if (!withSound) data.KeybdAudio = default;'
     }
     'MUT-LDR32' {
@@ -6866,6 +6861,208 @@ switch ($Which) {
         Backup 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs'
         ReplaceExact 'repo:SpectreReplay/Features/VideoRender/Pipeline/VideoRenderJob.cs' '=> rangeEnabled ? Math.Max(0L, estimatedAudioBytes) : 0L;' '=> 0L;'
     }
+    'MUT-RFIX01-SNAPSHOT' {
+        # RFIX01F 只在录制中检查开关会把停录后的音轨送进 F9 保存快照。
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'if (!Settings.KeybdSoundRecordActive && owner.KeybdSoundStop != null)' 'if (is_recording && !Settings.KeybdSoundRecordActive && owner.KeybdSoundStop != null)'
+    }
+    'MUT-RFIX03-READER' {
+        # RFIX03L 要求独占读取新原件，会把已有读者下的版本冲突误判为写入失败。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(path, original)) return false;' 'File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None).Dispose(); if (!MatchesFile(path, original)) return false;'
+    }
+    'MUT-RFIX03-BACKUP' {
+        # RFIX03B 备份路径是目录时跳过轮换就会提前发布，导致原载入对象无法重试。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'else File.Move(displaced, backup);' 'else if (!Directory.Exists(backup)) File.Move(displaced, backup);'
+    }
+    'MUT-RFIX03-INTERRUPT' {
+        # RFIX03X 用两次移动代替原子替换，在首个文件操作后退出会失去原路径。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'File.Replace(temporary, path, displaced);' 'if (File.Exists(backup)) { File.Replace(temporary, path, displaced); } else { File.Move(path, backup); File.Move(temporary, path); File.Move(backup, displaced); }'
+    }
+    'MUT-RFIX03-READONLY' {
+        # RFIX03O 强行清除只读位后继续写回，破坏受保护的原件。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (new System.IO.FileInfo(path).IsReadOnly)' 'new System.IO.FileInfo(path).IsReadOnly = false; if (new System.IO.FileInfo(path).IsReadOnly)'
+    }
+    'MUT-RFIX03-HISTORY' {
+        # RFIX03H 在识别版本冲突前尝试轮换历史，备份读者会阻止正常拒绝。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(path, original)) return false;' 'if (File.Exists(backup)) File.Open(backup, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose(); if (!MatchesFile(path, original)) return false;'
+    }
+    'MUT-RFIX03-BUSY' {
+        # RFIX03K 备份被占用时降级为无备份提交会使同一份回放无法安全重试。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (File.Exists(backup)) File.Replace(displaced, backup, null);' 'if (File.Exists(backup)) { try { File.Replace(displaced, backup, null); } catch (IOException) { File.Delete(displaced); } }'
+    }
+    'MUT-RFIX03-FINAL' {
+        # RFIX03F 仅验证操作前的路径，遗漏替换时实际换出的文件。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(displaced, original)) return false;' ''
+    }
+    'MUT-RFIX03-RETAIN' {
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'throw new ReplacementRetainedException(displaced, ex);' 'throw;'
+    }
+    'MUT-RFIX03-FOREIGN' {
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(displaced, original) || !MatchesFile(path, replacement)) throw;' 'if (!MatchesFile(displaced, original)) throw;'
+    }
+    'MUT-RFIX05-RETRY' {
+        # 清理前就解绑，遇到文件锁后无法复用该凭据。
+        Backup 'Features/Replay/Data/ReplayData.cs'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'stopped.DiscardUnclaimedAudio();' 'KeybdSoundStop = null; stopped.DiscardUnclaimedAudio();'
+    }
+    'MUT-RFIX05-RESTORE' {
+        Backup 'State/RecordingStop.cs'
+        ReplaceExact 'State/RecordingStop.cs' 'throw new IOException("Could not restore WAV. Retained recording: " + held, ex);' 'throw;'
+    }
+    'MUT-RFIX05-ASYNC' {
+        Backup 'State/RecordingStop.cs'
+        ReplaceExact 'State/RecordingStop.cs' 'if (fileLength <= 1024 * 1024)' 'if (fileLength <= int.MaxValue)'
+    }
+    'MUT-RFIX05-REPLACED' {
+        # RFIX05R 只凭录音路径取消，误删同名换入的 WAV。
+        Backup 'State/RecordingStop.cs'
+        ReplaceExact 'State/RecordingStop.cs' 'if (sha.ComputeHash(stream).AsSpan().SequenceEqual(fileDigest)) File.Delete(held);' 'File.Delete(held);'
+    }
+    'MUT-RFIX04-LOCK' {
+        # RFIX04L 发布主文件前没有读句柄，独占读者会让后续校验失败并重复保存。
+        Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'WriteNewCore(path, data, true, out published)' 'WriteNewCore(path, data, false, out published)'
+    }
+    'MUT-RFIX04-DURATION' {
+        # RFIX04D 按固定 128 MB 截断，而不是依据单声道样本容量限制 WAV。
+        Backup 'Features/Replay/Codec/BoundedFile.cs'
+        ReplaceExact 'Features/Replay/Codec/BoundedFile.cs' 'MaxWaveBytes = 44 + 100_000_000 * 2;' 'MaxWaveBytes = 128_000_000;'
+    }
+    'MUT-RFIX04-PUBLISH' {
+        # RFIX04P 放开 WAV 写权限且只相信首次校验，发布间隙的替换会连带丢失原件。
+        $save = 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        Backup $save
+        ReplaceExact $save 'using var audio = createdWav == null ? null : File.OpenRead(createdWav);' 'using var audio = createdWav == null ? null : File.Open(createdWav, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);'
+        ReplaceAfter $save 'private static bool MatchesSidecar(' 'return AtomicFile.MatchesStream(input, expected);' 'return input.Length == expected.Length;'
+    }
+    'MUT-RFIX04-BACKUP' {
+        # RFIX04B 备份放开写权限又跳过发布后的内容校验，可能报告错配的副本成功。
+        $save = 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        Backup $save
+        ReplaceExact $save 'using var audio = backupWav == null ? null : File.OpenRead(backupWav);' 'using var audio = backupWav == null ? null : File.Open(backupWav, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);'
+        ReplaceExact $save 'if (backupWav != null && !MatchesSidecar(backupWav, wav))' 'if (backupWav != null && !File.Exists(backupWav))'
+    }
+    'MUT-RFIX04-MAIN' {
+        # RFIX04M 只看主 WAV 是否存在会漏掉备份期间的同名改写。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'primaryWav != null && !MatchesSidecar(primaryWav, wav)' 'primaryWav != null && !File.Exists(primaryWav)'
+    }
+    'MUT-RFIX04-QUOTA' {
+        # RFIX04Q 旁挂失败后重试仍要求完整 WAV，空间仅够主文件时整局丢失。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (IsCanceled || (sidecar == null && !data.KeybdAudio.HasData)) return;' 'if (IsCanceled || sidecar != null || !data.KeybdAudio.HasData) return;'
+    }
+    'MUT-RFIX04-EMBED' {
+        # RFIX04E 只让独立 WAV 降级时，内嵌录音写满磁盘会丢失整局。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (IsCanceled || (sidecar == null && !data.KeybdAudio.HasData)) return;' 'if (IsCanceled || sidecar == null) return;'
+    }
+    'MUT-RFIX04-SOURCE' {
+        # RFIX04S 仅按录音路径删除会误删同步软件刚换入的文件。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'AtomicFile.DiscardIfUnchanged(owned, wav);' 'File.Delete(owned);'
+    }
+    'MUT-RFIX04-SILENT' {
+        # RFIX04N 无声保存只认路径，误删外部文件。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'data.KeybdSoundStop.DiscardOwnedFile(owned);' 'if (withSound) data.KeybdSoundStop.DiscardOwnedFile(owned); else File.Delete(owned);'
+    }
+    'MUT-RFIX04-PREEMBED' {
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'data.KeybdSoundStop.DiscardOwnedFile(owned);' 'if (!withSound) data.KeybdSoundStop.DiscardOwnedFile(owned);'
+    }
+    'MUT-RFIX04-OVERSIZE' {
+        # 恢复先分配整个文件再做校验的无声清理逻辑。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'data.KeybdSoundStop.DiscardOwnedFile(owned);' 'if (VerifyWav(File.ReadAllBytes(owned), data.KeybdSoundStop.Hash)) data.KeybdSoundStop.DiscardOwnedFile(owned);'
+    }
+    'MUT-KBD-WAV-BUDGET' {
+        Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
+        ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' 'ResampledCount(fmt.FrameCount, fmt.SampleRate, targetRate)' 'ResampledCount(ReadMono(wavFile, fmt).Length, fmt.SampleRate, targetRate)'
+    }
+    'MUT-RFIX04-BODY' {
+        # RFIX04T 只看主回放是否存在会漏掉备份期间的同名改写。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' '!MatchesSidecar(replayPath, bytes)' '!File.Exists(replayPath)'
+    }
+    'MUT-RFIX04-CLOUD' {
+        # RFIX04C 云同步只信路径会上传保存回调中换入的另一局。
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (!BytesEqual(replayBytes, savedBytes))' 'if (savedBytes == null)'
+    }
+    'MUT-RFIX09-VOLUME' {
+        # RFIX09V 输入释放后忽略音量和静音，尾音继续全音量播放。
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'source.volume = prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 10) / 10f;' 'source.volume = 1f;'
+    }
+    'MUT-RFIX09-MUTED' {
+        # RFIX09M 结算时停止静音的音源，再调回音量时已失去尾音时钟。
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'if (!finishing && (prefs.IsMuted || volumeStep <= 0))' 'if (prefs.IsMuted || volumeStep <= 0)'
+    }
+    'MUT-RFIX09-OFFSET' {
+        # RFIX09O 结算后忽略修改的偏移。
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'double cursor = AudioSettings.dspTime - tailStartDsp + offset / 1000.0;' 'double cursor = AudioSettings.dspTime - tailStartDsp;'
+    }
+    'MUT-RFIX09-GLOBAL' {
+        # RFIX09G 录制页修改音量后只写设置，已播放的尾音仍按旧音量播放。
+        Backup 'Pages/RecordPage.cs'
+        ReplaceAfter 'Pages/RecordPage.cs' 'KeybdSoundVolume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 10);' 'Patch_PlayerControlUpdate.RefreshKeyboardTail();' ''
+    }
+    'MUT-RFIX09-PENDING' {
+        # RFIX09P 负游标改为立即播放，短录音在新偏移到达前就会播完。
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'if (cursor < 0.0) source.PlayDelayed((float)-cursor);' 'if (cursor < 0.0) source.Play();'
+    }
+    'MUT-RFIX09-RESUME' {
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceAfter 'Features/Replay/Patches/Patch_Playback.cs' 'internal static void RefreshKeyboardTail()' 'source.volume = 0f;' 'source.Stop();'
+    }
+    'MUT-RFIX11-READ' {
+        # RFIX11R 旧文件按严格递增次序读取，倒计时微小回退时整局无法加载。
+        Backup 'Features/Replay/Codec/ReplayDecoder.cs'
+        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' 'ReplayData.NormalizeKeyPosition(r.ReadDouble(), previousPosition)' 'r.ReadDouble()'
+    }
+    'MUT-RFIX11-SAVE' {
+        # RFIX11S 直接复制时间，导致新文件无法由旧版读取。
+        Backup 'Features/Replay/Data/ReplayData.cs'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'previous = NormalizeKeyPosition(edge.SongPosition, previous);' 'previous = edge.SongPosition;'
+    }
+    'MUT-RFIX11-BOUND' {
+        # RFIX11B 放宽容差后会接受累计超过 1 ms 的回退。
+        Backup 'Features/Replay/Data/ReplayData.cs'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'const double eventTimeJitter = 0.001;' 'const double eventTimeJitter = 0.002;'
+    }
+    'MUT-RFIX09-UI' {
+        # RFIX09U 输入结束后隐藏停止按钮，无法终止仍在播放或等待起播的尾音。
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'if (is_playing || tailPlaying)' 'if (is_playing)'
+    }
+    'MUT-RFIX09-END' {
+        # RFIX09E 自然结束立刻停止音源，延迟的最后一击消失。
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'if (naturalEnd) Patch_PlayerControlUpdate.SyncKeyboardSound(finishing: true);' 'if (naturalEnd) WavLoader.Stop_keybdsound();'
+    }
+    'MUT-RFIX09-DELAY' {
+        # RFIX09D 事件耗尽时忽略负游标所需的剩余等待，短录音提前起播。
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'source.PlayDelayed(-num);' 'source.Play();'
+    }
+    'MUT-RFIX09-STOP' {
+        # RFIX09S 将手动停止也当作自然收尾，停止后音源仍播放。
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'else WavLoader.Stop_keybdsound();' 'else Patch_PlayerControlUpdate.SyncKeyboardSound(finishing: true);'
+    }
     'MUT-RFIX01-STOPPED' {
         # RFIX01R 停录后关闭开关若直接返回，待保存的 WAV 和文件名仍被保留。
         Backup 'State/AudioRecorder.cs'
@@ -6884,12 +7081,13 @@ switch ($Which) {
     'MUT-RFIX03-RACE' {
         # RFIX03R 只核对替换前的原件，提交间隙的外部写入会被错误接纳为历史备份。
         Backup 'State/AtomicFile.cs'
+        ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(path, original)) return false;' ''
         ReplaceExact 'State/AtomicFile.cs' 'if (!MatchesFile(displaced, original)) return false;' ''
     }
     'MUT-RFIX04-RACE' {
         # RFIX04R 旁挂占名时错误报告成功会跳过整组换名，留下缺失的回放。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
-        ReplaceAfter 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!AtomicFile.WriteNewAllBytes(candidate, wav))' 'collision = true;' 'collision = false;'
+        ReplaceAfter 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'string candidate = Path.Combine(directory, data.KeybdSoundFileName);' 'collision = true;' 'collision = false;'
     }
     'MUT-RFIX04-ROLLBACK' {
         # RFIX04R 主文件抢写失败后跳过旁挂回收，会留下无人认领的 WAV。

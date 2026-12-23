@@ -276,12 +276,12 @@ public static class SpectreState
         // 启停事件只在状态真正翻转时触发（Start/Stop 内部各有守卫，重复调用无害）；
         // 全部启停路径都经 PlayActions 收口，这里是对外事件的唯一挂点。
         // Start* 会把互斥的另一侧标志直接翻转（不经过对应 Stop），此处一并补发 Stopped
-        internal static void StopPlaying()
+        internal static void StopPlaying(bool naturalEnd = false)
         {
             bool was = is_playing;
             // Stop 内部对场景已卸做了空守卫，此处的 catch 是最后防线：
             // 即使再有意外异常，is_playing 标志已翻转，事件照常触发
-            try { ReplayPlayer.Stop(); }
+            try { ReplayPlayer.Stop(naturalEnd); }
             catch (Exception ex) { Debug.LogException(ex); }
             if (was && !is_playing) SpectreAPI.RaisePlaybackStopped();
         }
@@ -531,6 +531,12 @@ public static class SpectreState
         }
         if (data.SaveOperation != null) return true;
         var owner = data;
+        // 恢复配置可以在停录后直接改开关，F9 也可能早于录音器的下一帧。
+        if (!Settings.KeybdSoundRecordActive && owner.KeybdSoundStop != null)
+        {
+            try { owner.DiscardPendingRecording(); }
+            catch (Exception ex) { Debug.LogWarning("[SpectreReplay] WAV cleanup: " + ex.Message); }
+        }
         var snapshot = data.SnapshotForSave();
         snapshot.FileName ??= CreateFileName();
         string safeName = retry ? snapshot.FileName : CreateFileName(safe_mode: true);
@@ -651,7 +657,7 @@ public static class SpectreState
             SpectreAPI.RaiseReplaySaved(operation.SavedPath);
             try
             {
-                if (CloudReplay.OnReplaySaved(operation.SavedPath, operation.WavPath, operation.SavedReplay))
+                if (CloudReplay.OnReplaySaved(operation.SavedPath, operation.WavPath, operation.SavedReplay, operation.SavedBytes))
                     message += Ui.Loc.T("playback.cloud.saved") + "\n";
             }
             catch (Exception ex) { Debug.LogWarning("[SpectreReplay] 云同步入口异常（不影响本地保存）：" + ex.Message); }

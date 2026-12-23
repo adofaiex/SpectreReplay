@@ -867,7 +867,9 @@ namespace SpectreReplay.Pages
 
         private static void DrawPlaybackState()
         {
-            if (is_playing)
+            // 键盘已经归还玩家时，音源仍可能在播放或等待延迟起播。
+            bool tailPlaying = HasKeybdSound && WavLoader.musicSource != null && WavLoader.musicSource.isPlaying;
+            if (is_playing || tailPlaying)
             {
                 string song = "?";
                 if (data != null && data.SongName is string sn
@@ -1089,6 +1091,8 @@ namespace SpectreReplay.Pages
                 // 玩家点完「恢复全局」反而变成静音，比不点还糟。
                 data.KeybdPrefs = default;
             }, false);
+
+            Patch_PlayerControlUpdate.RefreshKeyboardTail();
 
             // 云装载的那一份整条链路不落盘（见 _loadedCloudName 的说明），
             // 没有本地路径就没有可重写的文件；按钮必须灰掉并解释一句，

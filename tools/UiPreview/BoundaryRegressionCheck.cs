@@ -45,7 +45,8 @@ internal static class BoundaryRegressionCheck
                 "Features/Replay/Data/KeybdAudioBlob.cs", "Features/Replay/Data/KeybdPrefs.cs",
                 "Features/Replay/Codec/ReplayEncoder.cs", "Features/Replay/Codec/ReplayDecoder.cs",
                 "Features/Replay/Codec/ReplayCompression.cs", "Features/Replay/Codec/ReplayCrypto.cs",
-                "Features/Replay/Codec/KeybdAudioCodec.cs", "Features/Replay/Runtime/ReplaySaveOperation.cs" };
+                "Features/Replay/Codec/KeybdAudioCodec.cs", "Features/Replay/Codec/BoundedFile.cs",
+                "Features/Replay/Runtime/ReplaySaveOperation.cs" };
             var trusted = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
                 .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
                 .Select(p => MetadataReference.CreateFromFile(p));
@@ -156,8 +157,10 @@ public static class BoundaryFixture
             ReplayStopCaller.Stop();
             Settings.SavePath = directory;
             SpectreState.SaveFile();
-            Drain(SpectreState.data.SaveOperation);
-            bool nextRunKeptAudio = string.IsNullOrEmpty(SaveProbe.Last.Metadata.KeybdSoundFileName)
+            // 残留的 SaveQueued 会阻止下一局创建作业。继续收尾上一局，让跨局断言报告实际错误。
+            var nextOperation = SpectreState.data.SaveOperation;
+            if (nextOperation != null) Drain(nextOperation);
+            bool nextRunKeptAudio = nextOperation != null && string.IsNullOrEmpty(SaveProbe.Last.Metadata.KeybdSoundFileName)
                 && completion.AudioPath != null && File.Exists(completion.AudioPath);
             ResetProbe();
             Settings.SavePath = Path.Combine(directory, "next-run");
@@ -402,7 +405,7 @@ static class SpectreAPI
         if (BoundaryFixture.Reenter) { BoundaryFixture.Reenter = false; GameObject.TickAll(); }
     }
 }
-static class CloudReplay { public static bool OnReplaySaved(string path, string audio, object replay) => false; }
+static class CloudReplay { public static bool OnReplaySaved(string path, string audio, object replay, byte[] savedBytes) => false; }
 static class Ui { public static class Loc { public static string T(string key) => key; } }
 // 故障注入止于 IO 边界；快照、重试、音频嵌入、加密、通知均由上面的真实源码完成。
 static class SaveProbe
@@ -430,12 +433,23 @@ static class SaveProbe
 namespace SpectreReplay { static class AtomicFile {
     public static void WriteAllBytes(string path, byte[] bytes) => SaveProbe.Write(path, bytes);
     public static bool WriteNewAllBytes(string path, byte[] bytes) { if (File.Exists(path)) return false; SaveProbe.Write(path, bytes); return true; }
-    public static void DiscardIfUnchanged(string path, byte[] bytes) { throw new InvalidOperationException("Unexpected sidecar rollback"); }
+    public static bool WriteNewAllBytes(string path, byte[] bytes, out FileStream published) {
+        published = null;
+        return WriteNewAllBytes(path, bytes);
+    }
+    public static bool MatchesStream(Stream stream, byte[] expected) {
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray().SequenceEqual(expected);
+    }
+    public static void DiscardIfUnchanged(string path, byte[] bytes) {
+        if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(bytes)) File.Delete(path);
+    }
 } }
 namespace UnityEngine
 {
     static class Time { public static int frameCount; }
-    static class Debug { public static void Log(object value) { } }
+    static class Debug { public static void Log(object value) { } public static void LogWarning(object value) { } }
     static class Object { public static void Destroy(object value) => global::Object.Destroy(value); }
 }
 __HOTKEY__

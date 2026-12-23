@@ -361,6 +361,8 @@ public static class Settings
         MicrophoneDeviceName = selectedMicrophone ?? "None";
         if (selectedMicrophone == null)
             KeybdSoundRecordActive = false;
+        // 云端恢复与设备失效都可能绕过设置页的关闭回调，此时 clip 可能已经释放。
+        if (!KeybdSoundRecordActive) AudioRecorder.DisableKeyboardRecording();
         microphoneSettingsChanged = !string.Equals(previousMicrophone, MicrophoneDeviceName, StringComparison.Ordinal)
             || previousRecordSetting != KeybdSoundRecordActive;
         if (string.IsNullOrEmpty(KeyCodeConvert))

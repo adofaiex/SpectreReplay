@@ -212,7 +212,7 @@ namespace SpectreReplay.Features.Cloud
         ///
         /// 绝不抛异常——本地回放已经保存成功，云同步失败不能改报本地保存失败。
         /// </summary>
-        internal static bool OnReplaySaved(string replayFullPath, string wavFullPath, ReplayData savedReplay)
+        internal static bool OnReplaySaved(string replayFullPath, string wavFullPath, ReplayData savedReplay, byte[] savedBytes)
         {
             if (!Settings.CloudSyncOn) return false;
             try
@@ -233,6 +233,12 @@ namespace SpectreReplay.Features.Cloud
                 if (replayLength > SteamCloud.MaxFileBytes) return false;
                 byte[] replayBytes = File.ReadAllBytes(replayFullPath);
                 if (replayBytes.Length > SteamCloud.MaxFileBytes) return false;
+                // 保存事件可重入。先核对将要上传的完整文件，再发布任何旁挂或回放。
+                if (!BytesEqual(replayBytes, savedBytes))
+                {
+                    Debug.LogWarning("[SpectreReplay] 保存后回放已变更，跳过本次云同步：" + replayFullPath);
+                    return false;
+                }
 
                 string remoteReplay = RemoteNameOf(replayFileName);
                 bool replayAlreadyCloud = SteamCloud.Exists(remoteReplay);
