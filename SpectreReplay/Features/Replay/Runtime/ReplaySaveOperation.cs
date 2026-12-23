@@ -30,6 +30,7 @@ internal sealed class ReplaySaveOperation
     internal string Error { get; private set; }
     internal bool AudioFailed { get; private set; }
     internal bool BackupFailed { get; private set; }
+    internal bool CleanupFailed { get; private set; }
     internal int WorkerThreadId { get; private set; }
     internal ReplayData SavedReplay => data;
 
@@ -69,7 +70,8 @@ internal sealed class ReplaySaveOperation
 
     internal void AllowRetry()
     {
-        if (!Success && data.KeybdSoundStop != null) data.KeybdSoundStop.SaveQueued = false;
+        if ((!Success || CleanupFailed || AudioFailed) && data.KeybdSoundStop != null)
+            data.KeybdSoundStop.SaveQueued = false;
     }
 
     private void Run()
@@ -143,17 +145,37 @@ internal sealed class ReplaySaveOperation
             Success = true;
             string owned = data.KeybdSoundStop?.AudioPath;
             if (owned == null) return;
-            if (withSound && !data.KeybdAudio.HasData && WavPath == null) return;
+            if (withSound && !data.KeybdAudio.HasData && WavPath == null)
+            {
+                AudioFailed = true;
+                return;
+            }
             if (wav == null)
             {
                 // 主动无声保存和已嵌入的快照没有读过源 WAV。先确认已有音频确实可用。
                 if (withSound && (!string.Equals(data.KeybdSoundHash, data.KeybdSoundStop.Hash, StringComparison.OrdinalIgnoreCase)
                     || !KeybdAudioCodec.TryDecodeToSamples(data.KeybdAudio, out _, out _, out _))) return;
-                data.KeybdSoundStop.DiscardOwnedFile(owned);
+                try
+                {
+                    if (!data.KeybdSoundStop.DiscardOwnedFile(owned)) CleanupFailed = true;
+                }
+                catch (Exception ex)
+                {
+                    CleanupFailed = true;
+                    Error = ex.ToString();
+                }
                 return;
             }
             // 读取后仍可能被同步程序换掉，只回收字节完全相同的文件。
-            AtomicFile.DiscardIfUnchanged(owned, wav);
+            try
+            {
+                if (!AtomicFile.DiscardIfUnchanged(owned, wav)) CleanupFailed = true;
+            }
+            catch (Exception ex)
+            {
+                CleanupFailed = true;
+                Error = ex.ToString();
+            }
         }
         catch (Exception ex) { Error = ex.ToString(); }
         finally { IsCompleted = true; }
@@ -184,6 +206,8 @@ internal sealed class ReplaySaveOperation
                 continue;
 
             if (TryWrite(name, wav, out bool collision)) return true;
+            if (collision)
+                Interlocked.CompareExchange(ref phase, Preparing, Committing);
             if (!collision) return false;
         }
         Error = "No unused replay filename is available for " + baseName;

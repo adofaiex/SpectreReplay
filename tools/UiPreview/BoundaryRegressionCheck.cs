@@ -442,8 +442,11 @@ namespace SpectreReplay { static class AtomicFile {
         stream.CopyTo(copy);
         return copy.ToArray().SequenceEqual(expected);
     }
-    public static void DiscardIfUnchanged(string path, byte[] bytes) {
-        if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(bytes)) File.Delete(path);
+    public static bool DiscardIfUnchanged(string path, byte[] bytes) {
+        if (!File.Exists(path)) return true;
+        if (!File.ReadAllBytes(path).SequenceEqual(bytes)) return false;
+        File.Delete(path);
+        return true;
     }
 } }
 namespace UnityEngine

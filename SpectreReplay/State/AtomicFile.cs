@@ -49,14 +49,16 @@ namespace SpectreReplay
 
         // 先移到本次操作独占的名字再核对。回滚期间另一个写入者若已占用原名，
         // File.Move 会保留双方文件，避免按旧路径删除刚被替换的内容。
-        internal static void DiscardIfUnchanged(string path, byte[] expected)
+        internal static bool DiscardIfUnchanged(string path, byte[] expected)
         {
             string held = path + ".rollback." + Guid.NewGuid().ToString("N");
             try { File.Move(path, held); }
-            catch (FileNotFoundException) { return; }
+            catch (FileNotFoundException) { return true; }
             try
             {
-                if (MatchesFile(held, expected)) File.Delete(held);
+                if (!MatchesFile(held, expected)) return false;
+                File.Delete(held);
+                return true;
             }
             finally
             {
@@ -106,20 +108,56 @@ namespace SpectreReplay
                     finally
                     {
                         // 恢复也用一次替换，避免退出或占用让原路径消失。再次发生竞争时保全双方。
-                        if (!committed && File.Exists(displaced) && MatchesFile(path, replacement))
+                        if (!committed && File.Exists(displaced))
                         {
-                            string reverted = temporary + ".reverted";
+                            bool replacementStillThere = false;
                             try
                             {
-                                File.Replace(displaced, path, reverted);
+                                replacementStillThere = File.Exists(path) && MatchesFile(path, replacement);
                             }
-                            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+
+                            if (replacementStillThere)
                             {
-                                // 回滚前后都可能换入外部版本。仅在两份文件仍匹配时更新调用方的指纹。
-                                if (!MatchesFile(displaced, original) || !MatchesFile(path, replacement)) throw;
-                                throw new ReplacementRetainedException(displaced, ex);
+                                string reverted = temporary + ".reverted";
+                                try
+                                {
+                                    File.Replace(displaced, path, reverted);
+                                }
+                                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                                {
+                                    bool restored = false;
+                                    if (!File.Exists(path) && File.Exists(displaced))
+                                    {
+                                        try { File.Move(displaced, path); }
+                                        catch (IOException)
+                                        {
+                                            File.Copy(displaced, path, true);
+                                            File.Delete(displaced);
+                                        }
+                                        restored = File.Exists(path) && !File.Exists(displaced);
+                                    }
+                                    if (!restored)
+                                    {
+                                        // 回滚前后都可能换入外部版本。仅在两份文件仍匹配时更新调用方的指纹。
+                                        if (!File.Exists(displaced) || !File.Exists(path)
+                                            || !MatchesFile(displaced, original) || !MatchesFile(path, replacement)) throw;
+                                        throw new ReplacementRetainedException(displaced, ex);
+                                    }
+                                }
+                                if (MatchesFile(reverted, replacement)) File.Delete(reverted);
                             }
-                            if (MatchesFile(reverted, replacement)) File.Delete(reverted);
+                            else if (!File.Exists(path))
+                            {
+                                // 外部删除了替换件时，原件仍是唯一可恢复版本，先放回主路径。
+                                try { File.Move(displaced, path); }
+                                catch (IOException)
+                                {
+                                    File.Copy(displaced, path, true);
+                                    File.Delete(displaced);
+                                }
+                            }
                         }
                     }
                 }
