@@ -7,7 +7,8 @@ namespace SpectreReplay.Features.Replay;
 internal static class BoundedFile
 {
     internal const int MaxReplayBytes = 128 * 1024 * 1024;
-    internal const int MaxWaveBytes = 128 * 1024 * 1024;
+    // 本地录音为单声道 PCM16，与编码器允许的 1 亿个源样本对齐，另计 WAV 头。
+    internal const int MaxWaveBytes = 44 + 100_000_000 * 2;
 
     internal static byte[] Read(string path, int maxBytes)
     {

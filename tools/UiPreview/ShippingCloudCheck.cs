@@ -347,9 +347,7 @@ static class CloudReplay {
     static void Expect(bool ok, string name) => Results.Add((ok ? "✓ " : "✗ ") + name);
     static bool RemoteIs(string name, byte first) => SteamCloud.Data.TryGetValue(RemoteNameOf(name), out var bytes) && bytes.Length > 0 && bytes[0] == first;
     static bool InvokeAutoSave(string bodyPath, string wavPath, ReplayData replay) {
-        var method = typeof(CloudReplay).GetMethod("OnReplaySaved", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-        object[] args = method.GetParameters().Length == 2 ? new object[] { bodyPath, wavPath } : new object[] { bodyPath, wavPath, replay };
-        return (bool)method.Invoke(null, args);
+        return OnReplaySaved(bodyPath, wavPath, replay, File.ReadAllBytes(bodyPath));
     }
     static byte[] Config = Encoding.UTF8.GetBytes("{\"Sets\":{\"ReplayOn\":true}}");
     static byte[] ConfigDisablesRestore = Encoding.UTF8.GetBytes("{\"Sets\":{\"CloudRestoreOnLoad\":false}}");

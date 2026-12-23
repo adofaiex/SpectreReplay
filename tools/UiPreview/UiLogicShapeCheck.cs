@@ -2723,11 +2723,16 @@ namespace UiPreview
         /// 紧跟其后的 `, X)` 才是总开关实参。
         /// </summary>
         private static bool SectionEndsWith(string code, string title, string arg)
+            => CallEndsWith(code, "Gui.Section(\"" + title + "\"", arg);
+
+        // Row 和 RowSlider 的回调中也有以 ); 结尾的语句，按调用深度识别末参。
+        private static bool RowCallEndsWith(string code, string key, string arg)
+            => CallEndsWith(code, "(\"" + key + "\"", arg);
+
+        private static bool CallEndsWith(string code, string open, string arg)
         {
-            string open = "Gui.Section(\"" + title + "\"";
             int at = code.IndexOf(open, StringComparison.Ordinal);
             if (at < 0) return false;
-            // 定位到 `Gui.Section(` 的那个左括号本身。
             int paren = code.IndexOf('(', at);
             if (paren < 0) return false;
 
@@ -2758,40 +2763,6 @@ namespace UiPreview
                 return string.Equals(last, arg, StringComparison.Ordinal);
             }
             return false;
-        }
-
-        /// <summary>
-        /// 找到 <c>OnGui.Row(&quot;key&quot;</c> 起的一段，看它的最后一个实参是不是
-        /// <paramref name="arg"/>。这一段可能跨多行（RowSlider 的 fmt / onChange
-        /// 各占一行），所以判到**语句结束**为止：以 `);` 结尾的那行就是收尾。
-        /// </summary>
-        private static bool RowCallEndsWith(string code, string key, string arg)
-        {
-            string[] lines = code.Replace("\r\n", "\n").Split('\n');
-            // **锚点只认键名，不认助手名。** 原先写成 `OnGui.Row("key"`，
-            // 而键盘音那两行实际是 `OnGui.RowSlider("key"` —— `Row(` 不是
-            // `RowSlider(` 的前缀，于是永远找不到起点、判据恒红，而红的样子
-            // 像是"代码没挂开关"（实测就是这么误判的）。
-            // 改成只认 `("key"`：键名本身在项目里唯一，助手是哪个不影响。
-            string open = "(\"" + key + "\"";
-            int start = -1;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (lines[i].Contains(open, StringComparison.Ordinal)) { start = i; break; }
-            }
-            if (start < 0) return false;
-            var sb = new System.Text.StringBuilder();
-            for (int i = start; i < lines.Length; i++)
-            {
-                string t = lines[i].Trim();
-                sb.Append(t).Append(' ');
-                if (t.EndsWith(");", StringComparison.Ordinal)) break;
-            }
-            string call = sb.ToString();
-            int close = call.LastIndexOf(");", StringComparison.Ordinal);
-            if (close < 0) return false;
-            string head = call.Substring(0, close).TrimEnd();
-            return head.EndsWith(", " + arg, StringComparison.Ordinal);
         }
 
         /// <summary>

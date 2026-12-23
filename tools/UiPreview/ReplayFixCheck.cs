@@ -12,8 +12,29 @@ internal static class ReplayFixCheck
         string Read(string path) => SrcUtil.Read(Driver.ProjectDir, path);
         string Method(string file, string name) => CSharpSyntaxTree.ParseText(Read(file)).GetRoot()
             .DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == name).ToString();
+        const string patches = "Features/Replay/Patches/Patch_Playback.cs";
+        const string player = "Features/Replay/Runtime/ReplayPlayer.cs";
+        var members = CSharpSyntaxTree.ParseText(Read(patches)).GetRoot().DescendantNodes()
+            .OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.Text == "Patch_PlayerControlUpdate").Members;
+        var control = members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "Postfix").Body.Statements;
+        // 保留实际收尾判断与下一帧的早退分支，跳过需要完整游戏关卡的命中推进。
+        var inactive = control.OfType<IfStatementSyntax>().Single(i => i.Condition.ToString() == "!is_playing");
+        var finish = control.SkipWhile(s => !s.ToString().StartsWith("Play_keybd_event("));
+        string RecordSlider(string key) => CSharpSyntaxTree.ParseText(Read("Pages/RecordPage.cs")).GetRoot()
+            .DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(i => i.Expression.ToString() == "OnGui.RowSlider" && i.ArgumentList.Arguments[0].ToString() == "\"" + key + "\"")
+            .ArgumentList.Arguments[5].Expression.ToString();
         string code = Fixture
-            .Replace("__SYNC__", Method("Features/Replay/Patches/Patch_Playback.cs", "SyncKeyboardSound"))
+            .Replace("__GLOBAL_VOLUME__", RecordSlider("record.keybd.volume"))
+            .Replace("__GLOBAL_OFFSET__", RecordSlider("record.keybd.offset"))
+            .Replace("__PLAYBACK_STATE__", Method("Pages/PlaybackPage.cs", "DrawPlaybackState"))
+            .Replace("__PREFS_CONTROLS__", Method("Pages/PlaybackPage.cs", "DrawKeybdPrefsControls"))
+            .Replace("__CONTROL_END__", inactive + "\n" + string.Join("\n", finish))
+            .Replace("__EVENT__", Method(player, "PlayKeyboardEvent"))
+            .Replace("__PLAYER_STOP__", Method(player, "Stop"))
+            .Replace("__STOP_PLAYING__", Method("State/SpectreState.cs", "StopPlaying"))
+            .Replace("__SYNC__", string.Join("\n", members.OfType<FieldDeclarationSyntax>()) + "\n"
+                + Method(patches, "SyncKeyboardSound") + "\n" + Method(patches, "RefreshKeyboardTail"))
             .Replace("__PLAY__", Method("State/WavLoader.cs", "Play_keybdsound"))
             .Replace("__STOP__", Method("State/WavLoader.cs", "Stop_keybdsound"));
         return RenderRepairCheck.RunFixture("ReplayFix", code,
@@ -46,6 +67,7 @@ public static class RenderRepairFixture_ReplayFix
     {
         CheckMicrophone();
         CheckPlayback();
+        CheckEndOfPlayback();
         CheckAnalyzer();
         return results.ToArray();
     }
@@ -61,6 +83,27 @@ public static class RenderRepairFixture_ReplayFix
             Microphone.position = position;
             update.Invoke(mic, null);
         }
+        void DrainCleanup()
+        {
+            if (!mic.IsCleanupPending) return;
+            // 磁盘忙时录音线程会在 StopRecording 返回后才封头。模拟 Unity 的下一帧回收。
+            var cleanup = GameObject.AudioCleanup;
+            var tick = cleanup.GetType().GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (mic.IsCleanupPending)
+            {
+                if (elapsed.Elapsed.TotalSeconds > 30) throw new TimeoutException("Microphone cleanup timed out");
+                System.Threading.Thread.Sleep(1);
+                tick.Invoke(cleanup, null);
+            }
+        }
+        string StopAndWait()
+        {
+            string hash = mic.StopRecording();
+            if (!mic.IsCleanupPending) return hash;
+            DrainCleanup();
+            return mic.LastStop.Hash;
+        }
         try
         {
             mic.startMicrophone("demo");
@@ -68,7 +111,7 @@ public static class RenderRepairFixture_ReplayFix
             bool started = mic.StartRecording(temp, "demo");
             Frame(5410);
             Microphone.position = 45100;
-            string hash = mic.StopRecording();
+            string hash = StopAndWait();
             string owned = mic.LastStop.AudioPath;
             Check(started && AudioClip.first == 1000 && new FileInfo(owned).Length == 44 + 44100 * 2
                 && AudioRecorder.VerifyAudioFile(owned, hash) && !Microphone.active,
@@ -78,7 +121,7 @@ public static class RenderRepairFixture_ReplayFix
             AudioClip.first = -1;
             mic.StartRecording(temp, "demo");
             Microphone.position = 80;
-            mic.StopRecording();
+            StopAndWait();
             Check(AudioClip.first == 440960 && new FileInfo(mic.LastStop.AudioPath).Length == 44 + 120 * 2,
                 "RFIX06 下一局首帧内停录跨环形缓冲末尾仍保留全部样本");
 
@@ -89,13 +132,14 @@ public static class RenderRepairFixture_ReplayFix
             Frame(11025);
             Settings.KeybdSoundRecordActive = false;
             Frame(11025);
+            DrainCleanup();
             Frame(33075);
             bool off = !mic.IsRecording && !Microphone.active && data.KeybdSoundStartTick == null
                 && Directory.GetFiles(root).Length == 0;
             Settings.KeybdSoundRecordActive = true;
             bool restarted = mic.StartRecording(temp, "demo");
             Microphone.position = 44100;
-            mic.StopRecording();
+            StopAndWait();
             byte[] pcm = File.ReadAllBytes(mic.LastStop.AudioPath);
             bool clean = pcm.Length == 44 + 11025 * 2;
             for (int i = 44; clean && i < pcm.Length; i += 2) clean &= BitConverter.ToInt16(pcm, i) > 0;
@@ -123,7 +167,7 @@ public static class RenderRepairFixture_ReplayFix
                 is_recording = false;
                 data.KeybdSoundStartTick = 0.75;
                 data.KeybdSoundFileName = "pending.wav";
-                data.KeybdSoundHash = mic.StopRecording();
+                data.KeybdSoundHash = StopAndWait();
                 var stopped = data.KeybdSoundStop = mic.LastStop;
                 string pending = stopped.AudioPath;
                 stopped.SaveQueued = true;
@@ -142,12 +186,261 @@ public static class RenderRepairFixture_ReplayFix
         finally
         {
             AudioRecorder.StopAllMicrophones();
+            DrainCleanup();
             Directory.Delete(root, true);
         }
     }
 
-    static int? keybdAppliedOffsetMs;
-    __SYNC__
+    static class Patch_PlayerControlUpdate
+    {
+        __SYNC__
+        public static void Sync() => SyncKeyboardSound();
+        public static void ControlFrame()
+        {
+            var hitSnapshots = data.HitSnapshots;
+            __CONTROL_END__
+        }
+    }
+
+    static class ReplayPlayer
+    {
+        static bool _mirrorUsedThisPlayback, IgnoreMarkFail;
+        static bool? CachedNoFail;
+        static Difficulty? CachedDifficulty;
+        static byte[] CurrKeyState = new byte[256];
+        static void ReleaseLeakedKey(ushort key) { }
+        static bool IsExtendedKey(ushort key) => false;
+        static void SyncEditorNoFailButton() { }
+        static void SyncDifficultyLabel() { }
+        static double CurrentSongPosition(scrConductor c, out bool ready) { ready = true; return c.songposition_minusi; }
+        static void PumpInput(double time, scrConductor c) => KeyEventIndex = data.KeyEvents.Count;
+        __PLAYER_STOP__
+        __EVENT__
+    }
+    static class ManagedInput
+    {
+        public static bool held;
+        public static List<ushort> SnapshotHeld(bool includePendingReleases) => new();
+        public static void Clear() => held = false;
+    }
+    static class KeyboardSimulation
+    {
+        public struct INPUT { }
+        public static INPUT MakeInput(byte key, bool pressed, bool extended) => default;
+        public static void SendInputs(List<INPUT> inputs) { }
+    }
+    class scrController { public static scrController instance = new(); public bool noFail; }
+    static class Persistence { public static int hitMarginLimit; }
+    static class ReplayInputBridge { public static void Shutdown() { } }
+    static class QuartzLiveBridge { public static void Shutdown() { } }
+    static class SpectreAPI { public static int stops; public static void RaisePlaybackStopped() => stops++; }
+    static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
+    static class PlayActions {
+        public static void StopRecording() { }
+        __STOP_PLAYING__
+    }
+    // 直接驱动回放页的分支和控件回调，避免直接调用内部 Stop 掩盖按钮消失。
+    static class PlaybackPage
+    {
+        const bool PlayMode = true;
+        static string _loadedPath;
+        static int KeybdSoundVolume { get => Settings.KeybdSoundVolume; set => Settings.KeybdSoundVolume = value; }
+        static int MicrophoneOffset { get => Settings.MicrophoneOffset; set => Settings.MicrophoneOffset = value; }
+        static void Commit() { }
+        public static readonly Action<float> GlobalVolume = __GLOBAL_VOLUME__;
+        public static readonly Action<float> GlobalOffset = __GLOBAL_OFFSET__;
+        static string action;
+        static float value;
+        static bool stopVisible;
+
+        public static bool Draw(string key, float setting = 0)
+        {
+            action = key;
+            value = setting;
+            stopVisible = false;
+            DrawPlaybackState();
+            return stopVisible;
+        }
+
+        __PLAYBACK_STATE__
+        __PREFS_CONTROLS__
+        static void DrawFullRunBadge() { }
+        static void DrawUnloadButton() { }
+        static void DrawExportKeybdButton() { }
+        static void DrawArmedHint() { }
+        static void DrawTimingSummary() { }
+        static void DrawOpenLevelRow() { }
+        static void SaveKeybdPrefs() { }
+        static class OnGui
+        {
+            public static void RowSlider(string key, float current, float min, float max, Func<float,string> label, Action<float> apply)
+            {
+                if (action == key) apply(value);
+            }
+            public static void Row(string key, bool current, Action<bool> apply)
+            {
+                if (action == key) apply(value != 0);
+            }
+            public static void Button(string key, Action apply, bool primary, bool enabled = true)
+            {
+                if (enabled && action == key) apply();
+            }
+            public static void Note(string key) { }
+        }
+        static class Loc
+        {
+            public static string T(string key) => key;
+            public static string F(string key, string arg) => key;
+        }
+        static class Gui
+        {
+            public static bool ModernMode;
+            public static int LabelStyle, ButtonStyle, BoldStyle, ModernDescStyle, NoteStyle, ModernRowPadX;
+            public static float ButtonW(string label, int style, float width) => width;
+            public static void Divider() { }
+        }
+        static class GUILayout
+        {
+            public static bool Button(string label, int style, params object[] options)
+            {
+                if (label == "playback.stop") stopVisible = true;
+                return action == label;
+            }
+            public static void Label(string label, int style, params object[] options) { }
+            public static void BeginHorizontal() { }
+            public static void EndHorizontal() { }
+            public static void FlexibleSpace() { }
+            public static float Width(float n) => n;
+            public static float Height(float n) => n;
+            public static bool ExpandWidth(bool expand) => expand;
+        }
+        record struct Rect(float x, float y, float width, float height);
+        static class GUILayoutUtility { public static Rect GetRect(params object[] args) => default; }
+        static class GUI { public static void Label(Rect rect, string label, int style) { } }
+    }
+    static void TriggerMessage(string message) { }
+    static void Play_keybd_event(bool flag) => ReplayPlayer.PlayKeyboardEvent(flag);
+
+    static void CheckEndOfPlayback()
+    {
+        var source = WavLoader.musicSource;
+        scrConductor.currentPreset.inputOffset = 0;
+        Settings.MicrophoneOffset = 0;
+        void Start(float length, double song)
+        {
+            source.Stop();
+            WavLoader.loaded_clip = new AudioClip { length = length };
+            data = new ReplayData { KeybdSoundStartTick = 0, KeybdPrefs = new KeybdPrefs { HasOffset = true, OffsetMs = 200 } };
+            data.HitSnapshots.Add(new HitSnapshot());
+            data.KeyEvents.Add(new KeyEvent { IsPressed = true });
+            PlayIndex = 1;
+            KeyEventIndex = 0;
+            is_playing = HitLocked = ManagedInput.held = true;
+            SpectreAPI.stops = 0;
+            ADOBase.conductor.songposition_minusi = song;
+        }
+        foreach (string ending in new[] { "PlayerControl", "Won-before", "Won-after" })
+        {
+            Start(10, 9.95);
+            Patch_PlayerControlUpdate.Sync();
+            if (ending == "PlayerControl") Patch_PlayerControlUpdate.ControlFrame();
+            else
+            {
+                if (ending == "Won-before") KeyEventIndex = 1;
+                ReplayPlayer.PlayKeyboardEvent(true);
+            }
+            Patch_PlayerControlUpdate.ControlFrame();
+            bool released = !is_playing && !HitLocked && !ManagedInput.held && SpectreAPI.stops == 1;
+            source.Advance(0.2f);
+            bool tail = source.isPlaying && Near(source.time, 9.95);
+            source.Advance(0.051f);
+            Check(released && tail && !source.isPlaying,
+                $"RFIX09E {ending} 立即归还输入，+200 ms 的末击在 10.15 秒发声并自然结束，释放={released}，尾音={tail}");
+        }
+        Start(0.08f, 0.05);
+        Patch_PlayerControlUpdate.ControlFrame();
+        source.Advance(0.1f);
+        bool waiting = !source.Audible;
+        source.Advance(0.1f);
+        bool delayed = source.Audible && Near(source.time, 0.05);
+        PlayActions.StopPlaying();
+        Check(waiting && delayed && !source.isPlaying && SpectreAPI.stops == 1,
+            "RFIX09D 事件结束时尚未起播的 80 ms 短录音准时发声，主动停止可中断尾音");
+        Start(10, 9.95);
+        Patch_PlayerControlUpdate.Sync();
+        PlayActions.StopPlaying();
+        Check(!source.isPlaying && !is_playing && !HitLocked, "RFIX09S 手动停止立即停声并释放键盘");
+
+        Start(40, 9.95);
+        Patch_PlayerControlUpdate.ControlFrame();
+        bool visible = PlaybackPage.Draw("playback.keybd.volume", 30);
+        bool adjusted = Near(source.volume, 0.3);
+        PlaybackPage.Draw("playback.keybd.mute", 1);
+        source.Advance(15);
+        bool muted = source.volume == 0 && data.KeybdPrefs.IsMuted;
+        PlaybackPage.Draw("playback.keybd.mute", 0);
+        bool resumed = Near(source.volume, 0.3) && Near(source.time, 24.75);
+        PlaybackPage.Draw("playback.keybd.volume", 0);
+        bool silent = source.volume == 0;
+        PlaybackPage.Draw("playback.keybd.reset");
+        Check(adjusted && muted && resumed && silent && Near(source.volume, 1) && !is_playing,
+            $"RFIX09V 结算后尾音响应音量、静音、解除静音和重置，调音={adjusted}，静音={muted}");
+        PlaybackPage.Draw("playback.stop");
+        Check(visible && !source.isPlaying && !PlaybackPage.Draw(null) && SpectreAPI.stops == 1,
+            "RFIX09U 回放页可停止长尾音且只归还一次输入");
+        Start(0.08f, 0.05);
+        Patch_PlayerControlUpdate.ControlFrame();
+        bool canceled = PlaybackPage.Draw("playback.stop");
+        source.Advance(0.2f);
+        Check(canceled && !source.isPlaying && SpectreAPI.stops == 1,
+            "RFIX09U 回放页可在短录音延迟起播前停止");
+
+        foreach (bool mute in new[] { true, false })
+        {
+            Start(40, 9.95);
+            Patch_PlayerControlUpdate.Sync();
+            string control = mute ? "playback.keybd.mute" : "playback.keybd.volume";
+            PlaybackPage.Draw(control, mute ? 1 : 0);
+            Patch_PlayerControlUpdate.Sync();
+            Patch_PlayerControlUpdate.ControlFrame();
+            source.Advance(1f);
+            bool quiet = !source.isPlaying || source.volume == 0;
+            PlaybackPage.Draw(control, mute ? 0 : 100);
+            Check(quiet && source.isPlaying && Near(source.time, 10.75) && Near(source.volume, 1)
+                && !is_playing && !HitLocked && SpectreAPI.stops == 1,
+                $"RFIX09M 末击前静音或归零，结算后恢复当前进度，静音={mute}，位置={source.time}");
+        }
+        Start(40, 9.95);
+        Patch_PlayerControlUpdate.ControlFrame();
+        PlaybackPage.Draw("playback.keybd.offset", 500);
+        float shifted = source.time;
+        source.Advance(1f);
+        PlaybackPage.Draw("playback.keybd.reset");
+        Check(Near(shifted, 9.45) && Near(source.time, 10.95) && source.isPlaying && !is_playing,
+            $"RFIX09O 尾音调整偏移及恢复全局跟随音频时钟，调整后={shifted}，恢复后={source.time}");
+        PlaybackPage.GlobalVolume(0);
+        source.Advance(1f);
+        bool silenced = source.isPlaying && source.volume == 0;
+        PlaybackPage.GlobalVolume(80);
+        PlaybackPage.GlobalOffset(100);
+        bool followed = Near(source.volume, 0.8) && Near(source.time, 12.05);
+        PlaybackPage.Draw("playback.keybd.volume", 30);
+        PlaybackPage.Draw("playback.keybd.offset", 200);
+        PlaybackPage.GlobalVolume(100);
+        PlaybackPage.GlobalOffset(0);
+        Check(silenced && followed && Near(source.volume, 0.3) && Near(source.time, 11.75),
+            $"RFIX09G 录制页直接调整尾音并尊重回放覆盖，归零={silenced}，跟随全局={followed}");
+        Start(0.08f, 0.05);
+        Patch_PlayerControlUpdate.ControlFrame();
+        source.Advance(0.05f);
+        PlaybackPage.Draw("playback.keybd.offset", 300);
+        source.Advance(0.16f);
+        bool rescheduled = source.isPlaying && !source.Audible;
+        source.Advance(0.06f);
+        Check(rescheduled && source.Audible && Near(source.time, 0.02),
+            $"RFIX09P 等待起播期间重新排程短录音，仍在等待={rescheduled}，位置={source.time}");
+        PlayActions.StopPlaying();
+    }
 
     static void CheckPlayback()
     {
@@ -157,7 +450,7 @@ public static class RenderRepairFixture_ReplayFix
         bool At(double song, double expected)
         {
             conductor.songposition_minusi = song;
-            SyncKeyboardSound();
+            Patch_PlayerControlUpdate.Sync();
             return source.isPlaying && Near(source.time, expected);
         }
         WavLoader.loaded_clip = new AudioClip { length = 0.08f };
@@ -237,6 +530,8 @@ namespace SpectreReplay
     static class SpectreState
     {
         public static bool DebugMode, is_recording, HasKeybdSound = true;
+        public static bool is_playing, HitLocked;
+        public static int PlayIndex, KeyEventIndex;
         public static ReplayData data;
     }
     static class WavLoader
@@ -273,7 +568,18 @@ namespace UnityEngine
     class SerializeField : Attribute { }
     public class Object { public static void Destroy(object o) { } public static void DontDestroyOnLoad(object o) { } }
     public class MonoBehaviour : Object { public void StopAllCoroutines() { } public GameObject gameObject => null; }
-    public class GameObject : Object { public GameObject(string name) { } public T AddComponent<T>() where T : new() => new T(); }
+    public class GameObject : Object
+    {
+        private readonly string name;
+        public static object AudioCleanup;
+        public GameObject(string name) { this.name = name; }
+        public T AddComponent<T>() where T : new()
+        {
+            var component = new T();
+            if (name == "SpectreReplay.AudioCleanup") AudioCleanup = component;
+            return component;
+        }
+    }
     class AudioClip
     {
         public int frequency = 44100, samples = 441000, channels = 1;
@@ -287,14 +593,27 @@ namespace UnityEngine
             return true;
         }
     }
+    static class AudioSettings { public static double dspTime; }
     class AudioSource
     {
         private AudioClip current;
         public AudioClip clip { get => current; set { current = value; time = 0; } }
         public float pitch = 0.5f, volume, time;
         public bool isPlaying;
-        public void Play() => isPlaying = clip != null;
-        public void Stop() => isPlaying = false;
+        private float delay;
+        public bool Audible => isPlaying && delay <= 0;
+        public void Play() => PlayDelayed(0);
+        public void PlayDelayed(float seconds) { delay = seconds; isPlaying = clip != null; }
+        public void Stop() { isPlaying = false; delay = 0; time = 0; }
+        public void Advance(float seconds)
+        {
+            AudioSettings.dspTime += seconds;
+            if (!isPlaying) return;
+            float silence = Math.Min(delay, seconds);
+            delay -= silence;
+            time += (seconds - silence) * pitch;
+            if (time >= clip.length) Stop();
+        }
     }
     static class Microphone
     {
@@ -320,6 +639,7 @@ namespace UnityEngine
         public static int Clamp(int v, int a, int b) => Math.Clamp(v, a, b);
         public static float Clamp(float v, float a, float b) => Math.Clamp(v, a, b);
         public static float Clamp01(float v) => Math.Clamp(v, 0, 1);
+        public static float Round(float v) => MathF.Round(v);
         public static float Abs(float v) => Math.Abs(v);
         public static float Sqrt(float v) => MathF.Sqrt(v);
     }
@@ -358,6 +678,7 @@ namespace UnityEngine
     enum Difficulty { Normal, Pure }
     static class GCS
     {
+        public static int hitMarginLimit;
         public static Difficulty difficulty = Difficulty.Normal;
         public static float currentSpeedTrial = 1.5f;
         public static string internalLevelName = "test";

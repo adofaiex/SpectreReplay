@@ -59,6 +59,9 @@ internal class Patch_PlayerControlUpdate
     private static System.Diagnostics.Stopwatch keybdStartFailClock;
     private static bool keybdStartFailNotified;
     private static int? keybdAppliedOffsetMs;
+    private static double tailStartDsp;
+    private static int tailOffsetMs;
+    private static int tailInputCalibration;
 
     // 起录持续失败满 2 秒才提示一次，同一段失败只提示一次。线程刚退出、清理未完这类
     // 瞬时失败通常下一次重试就自愈，不该吓到玩家；线程卡住或设备缺失则会持续下去，
@@ -183,7 +186,7 @@ internal class Patch_PlayerControlUpdate
         if (!is_playing)
         {
             keybdAppliedOffsetMs = null;
-            WavLoader.Stop_keybdsound();
+            // 输入已归还玩家，非循环 AudioSource 仍可播完尾音。主动中断由 Stop 处理。
             return;
         }
 
@@ -306,8 +309,7 @@ internal class Patch_PlayerControlUpdate
         {
             KeyEventIndex = 0;
             PlayIndex = 0;
-            PlayActions.StopPlaying();
-            WavLoader.Stop_keybdsound();
+            PlayActions.StopPlaying(naturalEnd: true);
             keybdAppliedOffsetMs = null;
             TriggerMessage(LocalizationManager.GetLocalizedText("note.stop_playing"));
             return;
@@ -316,7 +318,7 @@ internal class Patch_PlayerControlUpdate
         SyncKeyboardSound();
     }
 
-    private static void SyncKeyboardSound()
+    internal static void SyncKeyboardSound(bool finishing = false)
     {
         if (!HasKeybdSound)
             return;
@@ -365,6 +367,7 @@ internal class Patch_PlayerControlUpdate
         scrConductor conductor = ADOBase.conductor;
         if (conductor == null || conductor.song == null)
         {
+            if (finishing) WavLoader.Stop_keybdsound();
             // 时间暂不可算时清 offset 快照；重新可算的第一帧会强制重新定位。
             keybdAppliedOffsetMs = null;
             // 这里**不清** HasKeybdSound：导体为空也可能只是切状态/结算重开的瞬时态，
@@ -384,9 +387,8 @@ internal class Patch_PlayerControlUpdate
         int volumeStep = Mathf.Clamp(
             prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume, 0, 10);
 
-        // 静音（或音量归零）：直接停声。别让一条无声的 AudioSource 继续每帧被
-        // seek——代价白付，而且重新开声时可能从错误位置起播。
-        if (prefs.IsMuted || volumeStep <= 0)
+        // 输入泵运行时可以在解除静音后重新定位。最后一帧必须交给音频时钟继续走。
+        if (!finishing && (prefs.IsMuted || volumeStep <= 0))
         {
             if (WavLoader.musicSource.isPlaying)
                 WavLoader.Stop_keybdsound();
@@ -394,17 +396,33 @@ internal class Patch_PlayerControlUpdate
             return;
         }
 
-        int effectiveOffsetMs = prefs.CursorOffsetMs(Settings.MicrophoneOffset, scrConductor.currentPreset.inputOffset);
+        int calibration = scrConductor.currentPreset.inputOffset;
+        int effectiveOffsetMs = prefs.CursorOffsetMs(Settings.MicrophoneOffset, calibration);
         float rate = Mathf.Max(0.05f, Mathf.Abs(conductor.song.pitch));
-        float num = ((float)(conductor.songposition_minusi
-            - keybdStartTick) / rate
-            + (float)effectiveOffsetMs / 1000f);
+        double elapsed = (conductor.songposition_minusi - keybdStartTick) / rate;
+        float num = (float)(elapsed + effectiveOffsetMs / 1000.0);
+        if (finishing)
+        {
+            tailStartDsp = AudioSettings.dspTime - elapsed;
+            tailOffsetMs = effectiveOffsetMs;
+            tailInputCalibration = calibration;
+        }
 
-        float effectiveVolume = volumeStep / 10f;
+        float effectiveVolume = prefs.IsMuted ? 0f : volumeStep / 10f;
         // volume 是实时设置：播放已经开始时也必须更新，不能只在 Play 时写一次。
         if (Math.Abs(WavLoader.musicSource.volume - effectiveVolume) > 0.0001f)
             WavLoader.musicSource.volume = effectiveVolume;
-        if (num >= 0f && num < WavLoader.loaded_clip.length)
+        if (finishing && num < 0f && num >= -1f && conductor.songposition_minusi >= keybdStartTick)
+        {
+            // 短录音可能在最后一击之后才应起播。输入泵已结束，交由音频时钟调度。
+            var source = WavLoader.musicSource;
+            source.Stop();
+            source.clip = WavLoader.loaded_clip;
+            source.pitch = 1f;
+            source.time = 0f;
+            source.PlayDelayed(-num);
+        }
+        else if (num >= 0f && num < WavLoader.loaded_clip.length)
         {
             bool offsetChanged = !WavLoader.musicSource.isPlaying || !keybdAppliedOffsetMs.HasValue
                 || keybdAppliedOffsetMs.Value != effectiveOffsetMs;
@@ -419,5 +437,27 @@ internal class Patch_PlayerControlUpdate
         }
         else if (WavLoader.musicSource.isPlaying)
             WavLoader.Stop_keybdsound();
+    }
+
+    // 结算后歌曲时钟可能停住。只在偏移变化时重排，音量变化不打断已排程的尾音。
+    internal static void RefreshKeyboardTail()
+    {
+        var source = WavLoader.musicSource;
+        if (is_playing || data == null || !HasKeybdSound || source == null || !source.isPlaying
+            || WavLoader.loaded_clip == null || source.clip != WavLoader.loaded_clip) return;
+
+        var prefs = data.KeybdPrefs;
+        int volume = prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume;
+        source.volume = prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 10) / 10f;
+        int offset = prefs.CursorOffsetMs(Settings.MicrophoneOffset, tailInputCalibration);
+        if (offset == tailOffsetMs) return;
+
+        tailOffsetMs = offset;
+        double cursor = AudioSettings.dspTime - tailStartDsp + offset / 1000.0;
+        source.Stop();
+        if (cursor < -1.0 || cursor >= source.clip.length) return;
+        source.time = (float)Math.Max(0.0, cursor);
+        if (cursor < 0.0) source.PlayDelayed((float)-cursor);
+        else source.Play();
     }
 }

@@ -29,6 +29,11 @@ namespace SpectreReplay
         private static bool MatchesFile(string path, byte[] expected)
         {
             using var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return MatchesStream(current, expected);
+        }
+
+        internal static bool MatchesStream(Stream current, byte[] expected)
+        {
             if (current.Length != expected.Length) return false;
             byte[] buffer = new byte[65536];
             int offset = 0;
@@ -63,31 +68,42 @@ namespace SpectreReplay
         internal static bool TryReplaceUnchanged(string path, byte[] original, byte[] replacement)
         {
             string temporary = path + ".edit." + Guid.NewGuid().ToString("N");
-            string displaced = temporary + ".previous";
             try
             {
                 File.WriteAllBytes(temporary, replacement);
                 lock (WriteLock)
                 {
-                    if (!File.Exists(path) || !MatchesFile(path, original)) return false;
-                    // File.Replace 只按路径提交。核对实际换下的版本，确认后才轮换历史备份。
-                    File.Replace(temporary, path, displaced);
-                    bool confirmed = false;
+                    string backup = path + ".rolling.bak";
+                    if (!File.Exists(path)) return false;
+                    // 持有读句柄到提交，阻止原地改写。允许系统替换文件，故还要按路径复核。
+                    string displaced = temporary + ".previous";
+                    using (var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    {
+                        if (!MatchesStream(current, original)) return false;
+                        if (new System.IO.FileInfo(path).IsReadOnly)
+                            throw new UnauthorizedAccessException("Read-only replay: " + path);
+                        if (!MatchesFile(path, original)) return false;
+                        // 按路径替换允许最后一刻换入另一份回放。先单独保全实际换出的版本。
+                        File.Replace(temporary, path, displaced);
+                    }
+                    bool committed = false;
                     try
                     {
                         if (!MatchesFile(displaced, original)) return false;
-                        string backup = path + ".rolling.bak";
+                        if (!MatchesFile(path, replacement)) return false;
                         if (File.Exists(backup)) File.Replace(displaced, backup, null);
                         else File.Move(displaced, backup);
-                        confirmed = true;
+                        committed = true;
                         return true;
                     }
                     finally
                     {
-                        if (!confirmed && File.Exists(displaced))
+                        // 恢复也用一次替换，避免退出或占用让原路径消失。再次发生竞争时保全双方。
+                        if (!committed && File.Exists(displaced) && MatchesFile(path, replacement))
                         {
-                            DiscardIfUnchanged(path, replacement);
-                            if (!File.Exists(path)) File.Move(displaced, path);
+                            string reverted = temporary + ".reverted";
+                            File.Replace(displaced, path, reverted);
+                            if (MatchesFile(reverted, replacement)) File.Delete(reverted);
                         }
                     }
                 }
@@ -99,7 +115,15 @@ namespace SpectreReplay
         }
 
         internal static bool WriteNewAllBytes(string path, byte[] data)
+            => WriteNewCore(path, data, false, out _);
+
+        // 在目标名可见前取得读句柄，交给调用者持有到整组文件核对完成。
+        internal static bool WriteNewAllBytes(string path, byte[] data, out FileStream published)
+            => WriteNewCore(path, data, true, out published);
+
+        private static bool WriteNewCore(string path, byte[] data, bool protectPublication, out FileStream published)
         {
+            published = null;
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));
             string fullPath = Path.GetFullPath(path);
             string directory = Path.GetDirectoryName(fullPath);
@@ -108,12 +132,17 @@ namespace SpectreReplay
             Directory.CreateDirectory(directory);
             string temporary = Path.Combine(directory,
                 "." + Path.GetFileName(fullPath) + ".new." + Guid.NewGuid().ToString("N"));
+            FileStream guard = null;
             try
             {
                 File.WriteAllBytes(temporary, data);
+                if (protectPublication)
+                    guard = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                 try
                 {
                     File.Move(temporary, fullPath);
+                    published = guard;
+                    guard = null;
                     return true;
                 }
                 catch (IOException) when (File.Exists(fullPath))
@@ -123,6 +152,7 @@ namespace SpectreReplay
             }
             finally
             {
+                guard?.Dispose();
                 try { if (File.Exists(temporary)) File.Delete(temporary); }
                 catch { }
             }

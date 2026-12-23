@@ -121,11 +121,21 @@ namespace SpectreReplay.Pages
                 // 实际音量一一对应；配置里已存的 10 仍然表示满音量，听感不变。
                 OnGui.RowSlider("record.keybd.volume", Mathf.Clamp(KeybdSoundVolume, 0, 10) * 10f, 0f, 100f,
                     v => ((int)v) + " %",
-                    v => { KeybdSoundVolume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 10); Commit(); },
+                    v =>
+                    {
+                        KeybdSoundVolume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 10);
+                        Patch_PlayerControlUpdate.RefreshKeyboardTail();
+                        Commit();
+                    },
                     KeybdSoundRecordActive);
                 // 偏移：毫秒，可正可负（PSlider 支持负区间）
                 OnGui.RowSlider("record.keybd.offset", MicrophoneOffset, -500f, 500f,
-                    v => ((int)v) + " ms", v => { MicrophoneOffset = (int)v; Commit(); },
+                    v => ((int)v) + " ms", v =>
+                    {
+                        MicrophoneOffset = (int)v;
+                        Patch_PlayerControlUpdate.RefreshKeyboardTail();
+                        Commit();
+                    },
                     KeybdSoundRecordActive);
                 // 嵌入档位：只影响保存那一刻写进回放本体的音频段（见 ReplayManager）。
                 // 与上面两项不同，它只在**下次保存**时生效，已经存好的回放不会重压。
