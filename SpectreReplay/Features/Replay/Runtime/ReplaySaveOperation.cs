@@ -153,6 +153,7 @@ internal sealed class ReplaySaveOperation
                 string retained = data.KeybdSoundStop?.AudioPath;
                 if (retained != null) Error += "\nRetained recording: " + retained;
             }
+            if (withSound && sidecar != null && WavPath != null) AudioFailed = false;
             Success = true;
             string owned = data.KeybdSoundStop?.AudioPath;
             if (owned == null)

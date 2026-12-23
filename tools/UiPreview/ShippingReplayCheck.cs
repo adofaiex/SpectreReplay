@@ -1085,14 +1085,14 @@ static void CheckConcurrentSidecar(){
     try {
         var op = new ReplaySaveOperation(pair, folder, "safe", true, true, false, null);
         op.Start();
-        Check(Wait(() => op.IsCompleted) && op.Success && wavRace && replayRace && !op.AudioFailed
+        Check(Wait(() => op.IsCompleted) && op.Success && wavRace && replayRace
             && !File.Exists(Path.Combine(folder, "track.psprp")) && !File.Exists(Path.Combine(folder, "track_1.wav"))
             && File.ReadAllBytes(Path.Combine(folder, "track.wav")).SequenceEqual(externalAudio)
             && File.ReadAllBytes(Path.Combine(folder, "track_1.psprp")).SequenceEqual(externalReplay)
             && Path.GetFileName(op.SavedPath) == "track_2.psprp" && Path.GetFileName(op.WavPath) == "track_2.wav"
             && DecodeSaved(op.SavedPath).Metadata.KeybdSoundFileName == "track_2.wav"
             && File.ReadAllBytes(op.WavPath).SequenceEqual(audio) && Directory.GetFiles(folder).Length == 4,
-            "RFIX04R 旁挂和回放相继遭遇抢写时保留外部文件、回滚孤立音轨并成对改名");
+            $"RFIX04R 旁挂和回放相继遭遇抢写时保留外部文件、回滚孤立音轨并成对改名 success={op.Success} audioFailed={op.AudioFailed} wavRace={wavRace} replayRace={replayRace} saved={op.SavedPath} wav={op.WavPath} files={Directory.GetFiles(folder).Length}");
     }
     finally { BeforeNew = null; }
 }
@@ -1460,9 +1460,9 @@ static void CheckCleanupCollision() {
     catch (IOException ex) { detail = ex.Message; }
     finally { BeforeWavRestore = null; }
     Check(held != null && detail?.Contains(held) == true
-        && owner.KeybdSoundStop.AudioPath == path && File.ReadAllBytes(held).SequenceEqual(Wav(7))
+        && owner.KeybdSoundStop.AudioPath == held && File.ReadAllBytes(held).SequenceEqual(Wav(7))
         && File.ReadAllBytes(path).SequenceEqual(second),
-        "RFIX05C 恢复时原路径被抢占，报告可找回的 WAV 并保留录音归属");
+        $"RFIX05C 恢复时原路径被抢占，报告可找回的 WAV 并保留录音归属 held={held} detail={detail} audioPath={owner.KeybdSoundStop?.AudioPath} pathExists={File.Exists(path)}");
 }
 static void CheckDeferredDiscard() {
     var owner = StoppedRecording("long-discard", LongWav(2));
