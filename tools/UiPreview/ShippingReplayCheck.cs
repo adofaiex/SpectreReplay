@@ -100,7 +100,7 @@ namespace SpectreReplay { static class AtomicFile {
 } }
 namespace SpectreReplay.Features.Replay {
  class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public double? KeybdSoundStartTick; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
- class Stop { public bool SaveQueued; public string AudioPath, Hash; public bool DiscardOwnedFile(string path) => throw new InvalidOperationException(); }
+ class Stop { public bool SaveQueued, SaveCompleted; public string AudioPath, Hash; public bool DiscardOwnedFile(string path) => throw new InvalidOperationException(); }
  struct Blob {public byte[] Payload;public bool HasData=>Payload!=null;}
  class Replay {public DateTimeOffset EndTime;}static class ReplayDecoder{public static Replay FromReplayData(ReplayData d)=>new();}
  static class ReplayEncoder {public static byte[] Encode(Replay r)=>null;}

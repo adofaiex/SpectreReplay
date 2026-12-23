@@ -11,6 +11,7 @@ internal sealed class RecordingStop
     internal bool IsCompleted { get; private set; }
     internal string Hash { get; private set; }
     internal bool SaveQueued;
+    internal bool SaveCompleted;
     private readonly object audioLock = new object();
     internal bool DiscardRequested { get; private set; }
     private bool discarding;
@@ -109,6 +110,7 @@ internal sealed class RecordingStop
                 try { File.Move(held, path); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
+                    audioPath = held;
                     throw new IOException("Could not restore WAV. Retained recording: " + held, ex);
                 }
             }

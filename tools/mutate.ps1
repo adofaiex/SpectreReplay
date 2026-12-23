@@ -6924,10 +6924,12 @@ switch ($Which) {
         ReplaceExact 'State/RecordingStop.cs' 'if (fileLength <= 1024 * 1024)' 'if (fileLength <= int.MaxValue)'
     }
     'MUT-RFIX05-SAVE-CLEANUP' {
+        # RFIX05S：去掉失败清理后的解锁，回归必须重新变红。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if ((!Success || CleanupFailed || AudioFailed) && data.KeybdSoundStop != null)' 'if (!Success && data.KeybdSoundStop != null)'
     }
     'MUT-RFIX04-CANCEL' {
+        # RFIX04V：去掉碰撞后的阶段复位，回归必须重新变红。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'Interlocked.CompareExchange(ref phase, Preparing, Committing);' ''
     }

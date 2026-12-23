@@ -20,8 +20,18 @@ internal sealed class ReplaySaveOperation
     // 取消和首次提交竞争同一处状态转换。编码中仍可放弃，提交后不能再承诺取消。
     private const int Preparing = 0, Canceled = 1, Committing = 2;
     private int phase;
-    internal bool IsCanceled => Volatile.Read(ref phase) == Canceled;
-    internal bool TryCancel() => Interlocked.CompareExchange(ref phase, Canceled, Preparing) == Preparing;
+    private int cancelRequested;
+    internal bool IsCanceled => Volatile.Read(ref phase) == Canceled || Volatile.Read(ref cancelRequested) != 0;
+    internal bool TryCancel()
+    {
+        if (Interlocked.CompareExchange(ref phase, Canceled, Preparing) == Preparing) return true;
+        if (Volatile.Read(ref phase) == Committing)
+        {
+            Volatile.Write(ref cancelRequested, 1);
+            return true;
+        }
+        return false;
+    }
     internal volatile bool IsCompleted;
     internal bool Success { get; private set; }
     internal string SavedPath { get; private set; }
@@ -70,6 +80,7 @@ internal sealed class ReplaySaveOperation
 
     internal void AllowRetry()
     {
+        if (Success && data.KeybdSoundStop != null) data.KeybdSoundStop.SaveCompleted = true;
         if ((!Success || CleanupFailed || AudioFailed) && data.KeybdSoundStop != null)
             data.KeybdSoundStop.SaveQueued = false;
     }
@@ -144,7 +155,11 @@ internal sealed class ReplaySaveOperation
             }
             Success = true;
             string owned = data.KeybdSoundStop?.AudioPath;
-            if (owned == null) return;
+            if (owned == null)
+            {
+                if (withSound && !data.KeybdAudio.HasData) AudioFailed = true;
+                return;
+            }
             if (withSound && !data.KeybdAudio.HasData && WavPath == null)
             {
                 AudioFailed = true;
@@ -154,7 +169,11 @@ internal sealed class ReplaySaveOperation
             {
                 // 主动无声保存和已嵌入的快照没有读过源 WAV。先确认已有音频确实可用。
                 if (withSound && (!string.Equals(data.KeybdSoundHash, data.KeybdSoundStop.Hash, StringComparison.OrdinalIgnoreCase)
-                    || !KeybdAudioCodec.TryDecodeToSamples(data.KeybdAudio, out _, out _, out _))) return;
+                    || !KeybdAudioCodec.TryDecodeToSamples(data.KeybdAudio, out _, out _, out _)))
+                {
+                    AudioFailed = true;
+                    return;
+                }
                 try
                 {
                     if (!data.KeybdSoundStop.DiscardOwnedFile(owned)) CleanupFailed = true;
@@ -207,7 +226,10 @@ internal sealed class ReplaySaveOperation
 
             if (TryWrite(name, wav, out bool collision)) return true;
             if (collision)
-                Interlocked.CompareExchange(ref phase, Preparing, Committing);
+            {
+                if (Volatile.Read(ref cancelRequested) != 0) Volatile.Write(ref phase, Canceled);
+                else Interlocked.CompareExchange(ref phase, Preparing, Committing);
+            }
             if (!collision) return false;
         }
         Error = "No unused replay filename is available for " + baseName;
