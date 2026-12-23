@@ -133,7 +133,8 @@ namespace SpectreReplay
                                         try { File.Move(displaced, path); }
                                         catch (IOException)
                                         {
-                                            File.Copy(displaced, path, true);
+                                            if (File.Exists(path)) throw;
+                                            File.Copy(displaced, path, false);
                                             File.Delete(displaced);
                                         }
                                         restored = File.Exists(path) && !File.Exists(displaced);
@@ -154,7 +155,8 @@ namespace SpectreReplay
                                 try { File.Move(displaced, path); }
                                 catch (IOException)
                                 {
-                                    File.Copy(displaced, path, true);
+                                    if (File.Exists(path)) throw;
+                                    File.Copy(displaced, path, false);
                                     File.Delete(displaced);
                                 }
                             }
