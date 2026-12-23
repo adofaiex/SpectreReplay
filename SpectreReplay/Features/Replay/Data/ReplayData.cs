@@ -209,11 +209,11 @@ public sealed class ReplayData
     {
         var stopped = KeybdSoundStop;
         if (stopped == null || stopped.SaveQueued) return;
-        KeybdSoundStop = null;
         KeybdSoundStartTick = null;
         KeybdSoundFileName = null;
         KeybdSoundHash = null;
         stopped.DiscardUnclaimedAudio();
+        if (stopped.AudioPath == null) KeybdSoundStop = null;
     }
 
     // 异步输入跨帧换算歌曲时间时可能有微小回退。读写均以已校正的前一键为准，
@@ -228,6 +228,8 @@ public sealed class ReplayData
     internal ReplayData SnapshotForSave()
     {
         var snapshot = (ReplayData)MemberwiseClone();
+        // 清理未完成时保留原对象的重试凭据，但保存作业不得重新认领已放弃的录音。
+        if (snapshot.KeybdSoundStop?.DiscardRequested == true) snapshot.KeybdSoundStop = null;
         snapshot.KeyEvents = new List<KeyEvent>(KeyEvents.Count);
         double previous = double.NegativeInfinity;
         foreach (var edge in KeyEvents)

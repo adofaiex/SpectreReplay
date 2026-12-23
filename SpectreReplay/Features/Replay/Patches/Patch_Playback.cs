@@ -447,17 +447,25 @@ internal class Patch_PlayerControlUpdate
             || WavLoader.loaded_clip == null || source.clip != WavLoader.loaded_clip) return;
 
         var prefs = data.KeybdPrefs;
+        int offset = prefs.CursorOffsetMs(Settings.MicrophoneOffset, tailInputCalibration);
+        if (offset != tailOffsetMs)
+        {
+            double cursor = AudioSettings.dspTime - tailStartDsp + offset / 1000.0;
+            if (cursor < -1.0 || cursor >= source.clip.length)
+            {
+                // 拖动滑条暂时越界时，保留上一次有效排程的寿命。调回可听区间时
+                // 仍可定位，手动停止、换局或自然播完则照常由 isPlaying 终止。
+                source.volume = 0f;
+                return;
+            }
+
+            tailOffsetMs = offset;
+            source.Stop();
+            source.time = (float)Math.Max(0.0, cursor);
+            if (cursor < 0.0) source.PlayDelayed((float)-cursor);
+            else source.Play();
+        }
         int volume = prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume;
         source.volume = prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 10) / 10f;
-        int offset = prefs.CursorOffsetMs(Settings.MicrophoneOffset, tailInputCalibration);
-        if (offset == tailOffsetMs) return;
-
-        tailOffsetMs = offset;
-        double cursor = AudioSettings.dspTime - tailStartDsp + offset / 1000.0;
-        source.Stop();
-        if (cursor < -1.0 || cursor >= source.clip.length) return;
-        source.time = (float)Math.Max(0.0, cursor);
-        if (cursor < 0.0) source.PlayDelayed((float)-cursor);
-        else source.Play();
     }
 }

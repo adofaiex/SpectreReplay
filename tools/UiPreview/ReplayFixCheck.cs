@@ -430,6 +430,38 @@ public static class RenderRepairFixture_ReplayFix
         PlaybackPage.GlobalOffset(0);
         Check(silenced && followed && Near(source.volume, 0.3) && Near(source.time, 11.75),
             $"RFIX09G 录制页直接调整尾音并尊重回放覆盖，归零={silenced}，跟随全局={followed}");
+
+        Start(10, 9.95);
+        Patch_PlayerControlUpdate.ControlFrame();
+        PlaybackPage.Draw("playback.keybd.offset", -500);
+        source.Advance(0.05f);
+        bool outsideSilent = source.volume == 0;
+        PlaybackPage.Draw("playback.keybd.offset", 200);
+        bool sameOffset = source.Audible && Near(source.volume, 1) && Near(source.time, 9.8);
+        PlaybackPage.Draw("playback.keybd.offset", -500);
+        PlaybackPage.Draw("playback.keybd.offset", 350);
+        bool repositioned = source.Audible && Near(source.volume, 1) && Near(source.time, 9.65);
+        PlaybackPage.Draw("playback.keybd.offset", -500);
+        bool stopped = PlaybackPage.Draw("playback.stop");
+        PlaybackPage.Draw("playback.keybd.offset", 500);
+        bool stayedStopped = stopped && !source.isPlaying && SpectreAPI.stops == 1;
+
+        Start(10, 9.95);
+        Patch_PlayerControlUpdate.ControlFrame();
+        PlaybackPage.Draw("playback.keybd.offset", -500);
+        WavLoader.loaded_clip = new AudioClip { length = 20 };
+        data = new ReplayData { KeybdSoundStartTick = 0 };
+        PlaybackPage.Draw("playback.keybd.offset", 500);
+        bool oldClipSilent = !source.isPlaying || source.volume == 0;
+
+        Start(10, 9.95);
+        Patch_PlayerControlUpdate.ControlFrame();
+        PlaybackPage.Draw("playback.keybd.offset", -500);
+        source.Advance(0.26f);
+        PlaybackPage.Draw("playback.keybd.offset", 500);
+        Check(outsideSilent && sameOffset && repositioned && stayedStopped && oldClipSilent && !source.isPlaying,
+            $"RFIX09R 尾音偏移越界后可恢复，手动停止或自然播完后不复播，原偏移={sameOffset}，新偏移={repositioned}，停止={stayedStopped}");
+
         Start(0.08f, 0.05);
         Patch_PlayerControlUpdate.ControlFrame();
         source.Advance(0.05f);

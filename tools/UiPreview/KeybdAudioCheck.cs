@@ -39,6 +39,7 @@ namespace UiPreview
             fail += CodecRoundTrip();
             fail += CodecRobustness();
             fail += SourceWavBudget();
+            fail += RejectOversizedWavBeforeMixing();
             if (fail == 0) Console.WriteLine("    ✓ 嵌入键盘音全部通过");
             return fail;
         }
@@ -332,20 +333,37 @@ namespace UiPreview
             return payload;
         }
 
-        private static int SourceWavBudget()
+        private static byte[] SilentWav(int frames, int rate)
         {
-            // 真实高采样率源文件的帧数可超过解码预算，只要降采样后在预算内就应可编码。
-            const int frames = 16_000_001, rate = 192000;
             var wav = new byte[44 + frames * 2];
             Buffer.BlockCopy(MakeKeybdWav(0), 0, wav, 0, 44);
             BitConverter.GetBytes(wav.Length - 8).CopyTo(wav, 4);
             BitConverter.GetBytes(rate).CopyTo(wav, 24);
             BitConverter.GetBytes(rate * 2).CopyTo(wav, 28);
             BitConverter.GetBytes(wav.Length - 44).CopyTo(wav, 40);
+            return wav;
+        }
+
+        private static int SourceWavBudget()
+        {
+            // 真实高采样率源文件的帧数可超过解码预算，只要降采样后在预算内就应可编码。
+            var wav = SilentWav(16_000_001, 192000);
             KeybdAudioBlob blob = KeybdAudioCodec.Encode(wav, 0, out string error);
             return Check("⒃ 源WAV帧数与降采样后解码预算分开限制",
                 blob.HasData && blob.SampleCount < KeybdAudioCodec.MaxSampleCount
                     && KeybdAudioCodec.TryDecodeToSamples(blob, out _, out _, out _), error);
+        }
+
+        private static int RejectOversizedWavBeforeMixing()
+        {
+            // 44.1 kHz 转 16 kHz 后恰好超出一个样本。只统计编码阶段的分配。
+            var wav = SilentWav(44_100_003, 44100);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var blob = KeybdAudioCodec.Encode(wav, KeybdAudioCodec.QualityBalanced, out string error);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            return Check("KBD-WAV-BUDGET 超过降采样预算时在下混前拒绝嵌入",
+                !blob.HasData && error == "音频过长" && allocated < 1024 * 1024,
+                $"分配 {allocated} 字节，错误={error}");
         }
 
         // ── 工具 ────────────────────────────────────────────────

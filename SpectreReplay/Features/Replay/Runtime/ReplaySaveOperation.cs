@@ -143,15 +143,17 @@ internal sealed class ReplaySaveOperation
             Success = true;
             string owned = data.KeybdSoundStop?.AudioPath;
             if (owned == null) return;
-            if (!withSound)
+            if (withSound && !data.KeybdAudio.HasData && WavPath == null) return;
+            if (wav == null)
             {
-                // 主动无声保存跳过了编码，先用封头时的哈希确认当前文件仍属于本局。
-                wav = File.ReadAllBytes(owned);
-                if (!VerifyWav(wav, data.KeybdSoundStop.Hash)) return;
+                // 主动无声保存和已嵌入的快照没有读过源 WAV。先确认已有音频确实可用。
+                if (withSound && (!string.Equals(data.KeybdSoundHash, data.KeybdSoundStop.Hash, StringComparison.OrdinalIgnoreCase)
+                    || !KeybdAudioCodec.TryDecodeToSamples(data.KeybdAudio, out _, out _, out _))) return;
+                data.KeybdSoundStop.DiscardOwnedFile(owned);
+                return;
             }
-            else if (!data.KeybdAudio.HasData && WavPath == null) return;
             // 读取后仍可能被同步程序换掉，只回收字节完全相同的文件。
-            if (wav != null) AtomicFile.DiscardIfUnchanged(owned, wav);
+            AtomicFile.DiscardIfUnchanged(owned, wav);
         }
         catch (Exception ex) { Error = ex.ToString(); }
         finally { IsCompleted = true; }

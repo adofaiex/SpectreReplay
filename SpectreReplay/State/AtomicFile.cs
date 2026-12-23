@@ -64,6 +64,13 @@ namespace SpectreReplay
             }
         }
 
+        // 备份轮换和回滚都失败，但已确认主文件仍是本次写入的版本。
+        internal sealed class ReplacementRetainedException : IOException
+        {
+            internal ReplacementRetainedException(string originalPath, Exception cause)
+                : base("Could not roll back replay edit. Original retained at " + originalPath, cause) { }
+        }
+
         // 只在已载入的文件仍在原处时提交。重编码期间文件可能被同步软件替换。
         internal static bool TryReplaceUnchanged(string path, byte[] original, byte[] replacement)
         {
@@ -102,7 +109,16 @@ namespace SpectreReplay
                         if (!committed && File.Exists(displaced) && MatchesFile(path, replacement))
                         {
                             string reverted = temporary + ".reverted";
-                            File.Replace(displaced, path, reverted);
+                            try
+                            {
+                                File.Replace(displaced, path, reverted);
+                            }
+                            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                            {
+                                // 回滚前后都可能换入外部版本。仅在两份文件仍匹配时更新调用方的指纹。
+                                if (!MatchesFile(displaced, original) || !MatchesFile(path, replacement)) throw;
+                                throw new ReplacementRetainedException(displaced, ex);
+                            }
                             if (MatchesFile(reverted, replacement)) File.Delete(reverted);
                         }
                     }

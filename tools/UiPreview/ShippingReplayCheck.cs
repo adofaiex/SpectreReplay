@@ -100,12 +100,16 @@ namespace SpectreReplay { static class AtomicFile {
 } }
 namespace SpectreReplay.Features.Replay {
  class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public double? KeybdSoundStartTick; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
- class Stop { public bool SaveQueued; public string AudioPath, Hash; }
+ class Stop { public bool SaveQueued; public string AudioPath, Hash; public void DiscardOwnedFile(string path) => throw new InvalidOperationException(); }
  struct Blob {public byte[] Payload;public bool HasData=>Payload!=null;}
  class Replay {public DateTimeOffset EndTime;}static class ReplayDecoder{public static Replay FromReplayData(ReplayData d)=>new();}
  static class ReplayEncoder {public static byte[] Encode(Replay r)=>null;}
  static class ReplayConstants {public const string ExtensionNoEncrypt=".psprp",Extension=".sprp";}
- static class KeybdAudioCodec {public const int QualityExtreme=0,QualityBalanced=1;public static Blob Encode(byte[] b,int q,out string error){error=null;return default;}}
+ static class KeybdAudioCodec {
+    public const int QualityExtreme=0,QualityBalanced=1;
+    public static Blob Encode(byte[] b,int q,out string error){error=null;return default;}
+    public static bool TryDecodeToSamples(Blob blob,out float[] samples,out int rate,out string error)=>throw new InvalidOperationException();
+ }
 }
 namespace UnityEngine { static class Debug {public static void Log(object o){Interlocked.Increment(ref Fixture.Logs);} } }
 """;
@@ -631,6 +635,8 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
         if(!data.Contains("KeybdSoundSourcePath",StringComparison.Ordinal))
             data=data.Replace("public sealed class ReplayData\n{","public sealed class ReplayData\n{ internal string KeybdSoundSourcePath {get;set;} internal ReplaySaveOperation SaveOperation {get;set;}",StringComparison.Ordinal);
         string stop=Read("State/RecordingStop.cs");
+        stop=stop.Replace("try { File.Move(held, path); }", "try { Fixture.BeforeWavRestore?.Invoke(path, held); File.Move(held, path); }")
+            .Replace("if (stream.Length != fileLength) return;", "Fixture.OnDiscardRead?.Invoke(stream.Length); if (stream.Length != fileLength) return;");
         if(!stop.Contains("AudioPath",StringComparison.Ordinal))
             stop=stop.Replace("internal sealed class RecordingStop\n{","internal sealed class RecordingStop\n{ internal string AudioPath {get;set;}",StringComparison.Ordinal);
         string SaveCaller(string path, string name)
@@ -671,6 +677,7 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
                 "if (!MatchesStream(current, original)) return false; Fixture.BeforeCommit?.Invoke(path, backup);")
                 // 在第一次改变原路径的操作后退出，覆盖单次替换及退回两次移动的变异。
                 .Replace("File.Replace(temporary, path, displaced);", "Fixture.AtReplace?.Invoke(path, backup); File.Replace(temporary, path, displaced); Fixture.InterruptEdit();")
+                .Replace("File.Replace(displaced, path, reverted);", "Fixture.BeforeRollback?.Invoke(path, backup); File.Replace(displaced, path, reverted);")
                 .Replace("File.Move(path, backup);", "File.Move(path, backup); Fixture.InterruptEdit();")
                 .Replace("File.WriteAllBytes(temporary, data);", "Fixture.CheckCapacity(data); File.WriteAllBytes(temporary, data);")
                 .Replace("File.Move(temporary, fullPath);", "Fixture.BeforeNew?.Invoke(fullPath); File.Move(temporary, fullPath); Fixture.AfterNew?.Invoke(fullPath);")
@@ -762,7 +769,8 @@ public static int MainId=Thread.CurrentThread.ManagedThreadId;
 public static List<string> Saved=new(); public static List<int> EventThreads=new(); public static bool Reenter;
 static string Root, RootOverride;
 public static Action<string> BeforeNew, AfterNew, AfterSaved;
-public static Action<string, string> BeforeCommit, AtReplace;
+public static Action<string, string> BeforeCommit, AtReplace, BeforeRollback, BeforeWavRestore;
+public static Action<long> OnDiscardRead;
 static bool interruptEdit;
 public static void InterruptEdit() {
     if (interruptEdit) Environment.Exit(73);
@@ -1011,6 +1019,46 @@ static void CheckBusyBackupRetry() {
     Check(intact && retried && DecodeSaved(path).KeybdPrefs.Volume == 4
         && File.ReadAllBytes(backup).SequenceEqual(original) && Directory.GetFiles(Root, "occupy.psprp.edit.*").Length == 0,
         $"RFIX03K 读者释放备份后可用同一份回放重试，原件与历史完整={intact}，重试={retried}");
+}
+static void CheckRollbackBlocked(bool external) {
+    string name = external ? "rollback-external" : "rollback-edit";
+    string path = Path.Combine(Root, name + ".psprp");
+    string backup = path + ".rolling.bak";
+    var owner = NewData(name);
+    byte[] original = ReplayEncoder.Encode(ReplayDecoder.FromReplayData(owner));
+    byte[] other = ReplayEncoder.Encode(ReplayDecoder.FromReplayData(NewData("other")));
+    byte[] history = ReplayEncoder.Encode(ReplayDecoder.FromReplayData(NewData("prior")));
+    File.WriteAllBytes(path, original);
+    File.WriteAllBytes(backup, history);
+    owner.IdentifySource(original);
+    owner.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 4 };
+    FileStream reader = null;
+    BeforeRollback = (p, _) => {
+        if (external) ReplaceExternally(p, other);
+        reader = File.OpenRead(p);
+    };
+    bool blocked;
+    string error;
+    try {
+        using var busy = File.OpenRead(backup);
+        blocked = !ReplayManager.TrySaveKeybdPrefs(owner, path, out error) && reader != null;
+    }
+    finally { reader?.Dispose(); BeforeRollback = null; }
+    var copies = Directory.GetFiles(Root, name + ".psprp.edit.*.previous");
+    byte[] current = File.ReadAllBytes(path);
+    bool preserved = blocked && copies.Length == 1 && File.ReadAllBytes(copies[0]).SequenceEqual(original)
+        && File.ReadAllBytes(backup).SequenceEqual(history)
+        && owner.SourceFingerprint == ReplayData.Fingerprint(external ? original : current);
+    owner.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 9 };
+    bool retried = ReplayManager.TrySaveKeybdPrefs(owner, path, out string retryError);
+    if (external) {
+        Check(preserved && error == "write_failed" && !retried && retryError == "changed"
+            && File.ReadAllBytes(path).SequenceEqual(other), "RFIX03Y 回滚时被换入的外部文件不会被认领");
+    } else {
+        Check(preserved && error == "rollback_failed" && ReplayDecoder.Decode(current).KeybdPrefs.Volume == 4
+            && retried && DecodeSaved(path).KeybdPrefs.Volume == 9 && File.ReadAllBytes(backup).SequenceEqual(current),
+            "RFIX03Z 备份与回滚均被占用时保全原件，读者退出后同一对象可重试");
+    }
 }
 static void CheckConcurrentSidecar(){
     string folder = Directory.CreateDirectory(Path.Combine(Root, "pair")).FullName;
@@ -1345,6 +1393,86 @@ static void CheckSilentCleanup(bool replaced) {
         && string.IsNullOrEmpty(saved.Metadata.KeybdSoundHash) && double.IsNaN(saved.Metadata.KeybdSoundStartTick),
         $"RFIX04N 主动无声保存仅清理本局录音，外部改写={replaced}，保留={File.Exists(owned)}，起点={saved?.Metadata.KeybdSoundStartTick}");
 }
+static void CheckEmbeddedCleanup() {
+    byte[] audio = Wav(1);
+    var owner = StoppedRecording("pre-embedded", audio);
+    var blob = KeybdAudioCodec.Encode(audio, KeybdAudioCodec.QualityBalanced, out _);
+    owner.KeybdAudio = blob;
+    string original = owner.KeybdSoundStop.AudioPath;
+    var op = new ReplaySaveOperation(owner, Root, "safe", true, true, false, null);
+    op.Start();
+    bool saved = Wait(() => op.IsCompleted) && op.Success && !File.Exists(original)
+        && DecodeSaved(op.SavedPath).KeybdAudio.Payload.SequenceEqual(blob.Payload);
+    var changed = StoppedRecording("pre-embedded-changed", audio);
+    changed.KeybdAudio = blob;
+    string path = changed.KeybdSoundStop.AudioPath;
+    byte[] other = (byte[])audio.Clone();
+    other[24] ^= 1; // 仅 WAV 头变化，PCM 指纹相同。
+    ReplaceExternally(path, other);
+    var again = new ReplaySaveOperation(changed, Root, "safe", true, true, false, null);
+    again.Start();
+    Check(Wait(() => again.IsCompleted) && again.Success && saved && File.Exists(path)
+        && File.ReadAllBytes(path).SequenceEqual(other), "RFIX04I 已嵌入音轨只清理封头时的原件，换入文件完整保留");
+}
+static void CheckOversizedCleanup() {
+    var owner = StoppedRecording("silent-large", Wav(3));
+    string path = owner.KeybdSoundStop.AudioPath;
+    long length = BoundedFile.MaxWaveBytes + 1L;
+    using (var file = File.OpenWrite(path)) file.SetLength(length);
+    bool checkedSize = false;
+    OnDiscardRead = bytes => checkedSize = bytes == length;
+    try {
+        var op = new ReplaySaveOperation(owner, Root, "safe", true, false, false, null);
+        op.Start();
+        Check(Wait(() => op.IsCompleted) && op.Success && op.Error == null && checkedSize
+            && new FileInfo(path).Length == length && !DecodeSaved(op.SavedPath).KeybdAudio.HasData,
+            "RFIX04U 无声保存按文件长度跳过超限的替换录音");
+    }
+    finally { OnDiscardRead = null; }
+}
+static void CheckCleanupRetry() {
+    var owner = StoppedRecording("locked-cleanup", Wav(2));
+    var stopped = owner.KeybdSoundStop;
+    string path = stopped.AudioPath;
+    bool blocked = false;
+    using (var file = File.OpenRead(path)) {
+        try { owner.DiscardPendingRecording(); }
+        catch (IOException) { blocked = true; }
+    }
+    var snapshot = owner.SnapshotForSave();
+    bool retryable = blocked && owner.KeybdSoundStop == stopped && File.Exists(path)
+        && snapshot.KeybdSoundStop == null && snapshot.KeybdSoundFileName == null && snapshot.KeybdSoundHash == null;
+    owner.DiscardPendingRecording();
+    Check(retryable && owner.KeybdSoundStop == null && !File.Exists(path),
+        "RFIX05K 清理被占用后可重试，保存快照不会重新认领已关闭的录音");
+}
+static void CheckCleanupCollision() {
+    var owner = StoppedRecording("discard-restore", Wav(2));
+    string path = owner.KeybdSoundStop.AudioPath;
+    byte[] first = Wav(7), second = Wav(9);
+    File.WriteAllBytes(path, first);
+    string held = null;
+    BeforeWavRestore = (p, h) => { held = h; File.WriteAllBytes(p, second); };
+    string detail = null;
+    try { owner.DiscardPendingRecording(); }
+    catch (IOException ex) { detail = ex.Message; }
+    finally { BeforeWavRestore = null; }
+    Check(held != null && detail?.Contains(held) == true && File.ReadAllBytes(held).SequenceEqual(first)
+        && File.ReadAllBytes(path).SequenceEqual(second), "RFIX05C 恢复时原路径被抢占，报告可找回的 WAV 且保留双方内容");
+}
+static void CheckDeferredDiscard() {
+    var owner = StoppedRecording("long-discard", LongWav(2));
+    var stop = owner.KeybdSoundStop;
+    string path = stop.AudioPath;
+    int readThread = 0;
+    OnDiscardRead = _ => readThread = Thread.CurrentThread.ManagedThreadId;
+    try {
+        owner.DiscardPendingRecording();
+        Check(Wait(() => stop.AudioPath == null) && !File.Exists(path) && readThread != 0 && readThread != MainId,
+            "RFIX05A 关闭长录音后在后台核对和清理 WAV");
+    }
+    finally { OnDiscardRead = null; }
+}
 static void CheckBodyRace(bool afterEvent) {
     string name = afterEvent ? "event-body" : "backup-body";
     string folder = Directory.CreateDirectory(Path.Combine(Root, name)).FullName;
@@ -1511,6 +1639,8 @@ static string[] RunCases(){
      CheckReadOnlyEdit(false);
      CheckEditWithBackupReader();
      CheckBusyBackupRetry();
+     CheckRollbackBlocked(false);
+     CheckRollbackBlocked(true);
      CheckBackupRace();
      CheckMainWavDuringBackup();
      byte[] longAudio = LongWav();
@@ -1521,6 +1651,11 @@ static string[] RunCases(){
      CheckSourceReplaced();
      CheckSilentCleanup(false);
      CheckSilentCleanup(true);
+     CheckEmbeddedCleanup();
+     CheckOversizedCleanup();
+     CheckCleanupRetry();
+     CheckCleanupCollision();
+     CheckDeferredDiscard();
      CheckBodyRace(false);
      CheckBodyRace(true);
      CheckLongRecording(25);

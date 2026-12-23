@@ -93,12 +93,22 @@ internal static class ReplayManager
                 error = "write_failed";
                 return false;
             }
-            if (!AtomicFile.TryReplaceUnchanged(target, original, bytes))
+            try
             {
-                error = "changed";
-                return false;
+                if (!AtomicFile.TryReplaceUnchanged(target, original, bytes))
+                {
+                    error = "changed";
+                    return false;
+                }
+            }
+            catch (AtomicFile.ReplacementRetainedException ex)
+            {
+                // 原件另存、主路径仍是本次编码的内容。通知写回失败，同时允许解除占用后重试。
+                Debug.LogWarning("[SpectreReplay] " + ex.Message);
+                error = "rollback_failed";
             }
             replayData.IdentifySource(encoded);
+            if (error != null) return false;
         }
         catch (Exception ex)
         {

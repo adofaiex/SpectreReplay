@@ -449,7 +449,7 @@ namespace SpectreReplay { static class AtomicFile {
 namespace UnityEngine
 {
     static class Time { public static int frameCount; }
-    static class Debug { public static void Log(object value) { } }
+    static class Debug { public static void Log(object value) { } public static void LogWarning(object value) { } }
     static class Object { public static void Destroy(object value) => global::Object.Destroy(value); }
 }
 __HOTKEY__

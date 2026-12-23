@@ -129,15 +129,18 @@ internal static class KeybdAudioCodec
             return default;
         }
 
+        // 超出嵌入预算时直接交由保存器旁挂原 WAV，避免先分配两块源帧大小的浮点数组。
+        int targetRate = TargetRateFor(quality);
+        if (ResampledCount(fmt.FrameCount, fmt.SampleRate, targetRate) > MaxSampleCount)
+        {
+            error = "音频过长";
+            return default;
+        }
+
         try
         {
             float[] samples = ReadMono(wavFile, fmt);
-            samples = Resample(samples, fmt.SampleRate, TargetRateFor(quality), out int rate);
-            if (samples.Length > MaxSampleCount)
-            {
-                error = "音频过长";
-                return default;
-            }
+            samples = Resample(samples, fmt.SampleRate, targetRate, out int rate);
             GateSilence(samples);
             if (samples.Length == 0)
             {
@@ -169,7 +172,7 @@ internal static class KeybdAudioCodec
                 int rate = fmt.SampleRate;
                 // 预算内仍保留原有 PCM16 原采样率兜底；只有超预算时才尝试降采样。
                 if (mono.Length > MaxSampleCount)
-                    mono = Resample(mono, fmt.SampleRate, TargetRateFor(quality), out rate);
+                    mono = Resample(mono, fmt.SampleRate, targetRate, out rate);
                 if (mono.Length > MaxSampleCount)
                 {
                     error = "音频过长";
@@ -579,6 +582,10 @@ internal static class KeybdAudioCodec
         }
     }
 
+    // 预检和实际分配共用同一取整规则，低采样率输入保持原长。
+    private static int ResampledCount(int frames, int srcRate, int dstRate)
+        => (int)((long)frames * Math.Min(srcRate, dstRate) / srcRate);
+
     /// <summary>
     /// 降采样到 <paramref name="dstRate"/>，返回新数组（源采样率本来就低时
     /// 原样返回，并通过 <paramref name="rate"/> 告诉调用方实际采样率）。
@@ -621,7 +628,7 @@ internal static class KeybdAudioCodec
         MovingAverage(scratch, src, window);
 
         double step = (double)srcRate / dstRate;
-        int count = (int)((long)src.Length * dstRate / srcRate);
+        int count = ResampledCount(src.Length, srcRate, dstRate);
         float[] dst = new float[count];
         int last = src.Length - 1;
         for (int i = 0; i < count; i++)
