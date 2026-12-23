@@ -11,6 +11,7 @@ internal sealed class RecordingStop
     internal bool IsCompleted { get; private set; }
     internal string Hash { get; private set; }
     internal bool SaveQueued;
+    internal bool SaveCompleted;
     private readonly object audioLock = new object();
     internal bool DiscardRequested { get; private set; }
     private bool discarding;
@@ -78,8 +79,7 @@ internal sealed class RecordingStop
     {
         try
         {
-            DiscardOwnedFile(owned);
-            audioPath = null;
+            if (DiscardOwnedFile(owned)) audioPath = null;
         }
         finally
         {
@@ -88,18 +88,20 @@ internal sealed class RecordingStop
     }
 
     // 保存作业在后台完成后也使用封头时的完整指纹，避免为清理再次分配整段 WAV。
-    internal void DiscardOwnedFile(string path)
+    internal bool DiscardOwnedFile(string path)
     {
         // 先隔离再校验，避免读完后按原路径误删刚换入的文件。
         string held = path + ".discard." + Guid.NewGuid().ToString("N") + ".wav";
         try { File.Move(path, held); }
-        catch (FileNotFoundException) { return; }
+        catch (FileNotFoundException) { return true; }
         try
         {
             using var stream = new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length != fileLength) return;
+            if (stream.Length != fileLength) return false;
             using var sha = SHA256.Create();
-            if (sha.ComputeHash(stream).AsSpan().SequenceEqual(fileDigest)) File.Delete(held);
+            if (!sha.ComputeHash(stream).AsSpan().SequenceEqual(fileDigest)) return false;
+            File.Delete(held);
+            return true;
         }
         finally
         {
@@ -108,6 +110,7 @@ internal sealed class RecordingStop
                 try { File.Move(held, path); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
+                    audioPath = held;
                     throw new IOException("Could not restore WAV. Retained recording: " + held, ex);
                 }
             }

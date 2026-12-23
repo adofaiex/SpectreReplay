@@ -304,7 +304,8 @@ $followupExpected = @{
     'MUT-RFIX11-READ' = 'RFIX11R'; 'MUT-RFIX11-SAVE' = 'RFIX11S'; 'MUT-RFIX11-BOUND' = 'RFIX11B'
     'MUT-RFIX03-RETAIN' = 'RFIX03Z'; 'MUT-RFIX03-FOREIGN' = 'RFIX03Y'
     'MUT-RFIX04-PREEMBED' = 'RFIX04I'; 'MUT-RFIX04-OVERSIZE' = 'RFIX04U'
-    'MUT-RFIX05-RETRY' = 'RFIX05K'; 'MUT-RFIX05-RESTORE' = 'RFIX05C'; 'MUT-RFIX05-ASYNC' = 'RFIX05A'
+    'MUT-RFIX05-RETRY' = 'RFIX05K'; 'MUT-RFIX05-RESTORE' = 'RFIX05C'; 'MUT-RFIX05-ASYNC' = 'RFIX05A'; 'MUT-RFIX05-SAVE-CLEANUP' = 'RFIX05S'
+    'MUT-RFIX04-CANCEL' = 'RFIX04V'
     'MUT-RFIX09-RESUME' = 'RFIX09R'; 'MUT-KBD-WAV-BUDGET' = 'KBD-WAV-BUDGET'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
@@ -6922,6 +6923,16 @@ switch ($Which) {
         Backup 'State/RecordingStop.cs'
         ReplaceExact 'State/RecordingStop.cs' 'if (fileLength <= 1024 * 1024)' 'if (fileLength <= int.MaxValue)'
     }
+    'MUT-RFIX05-SAVE-CLEANUP' {
+        # RFIX05S：去掉失败清理后的解锁，回归必须重新变红。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if ((!Success || CleanupFailed || AudioFailed) && data.KeybdSoundStop != null)' 'if (!Success && data.KeybdSoundStop != null)'
+    }
+    'MUT-RFIX04-CANCEL' {
+        # RFIX04V：去掉碰撞后的阶段复位，回归必须重新变红。
+        Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'Interlocked.CompareExchange(ref phase, Preparing, Committing);' ''
+    }
     'MUT-RFIX05-REPLACED' {
         # RFIX05R 只凭录音路径取消，误删同名换入的 WAV。
         Backup 'State/RecordingStop.cs'
@@ -6974,16 +6985,16 @@ switch ($Which) {
     'MUT-RFIX04-SILENT' {
         # RFIX04N 无声保存只认路径，误删外部文件。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
-        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'data.KeybdSoundStop.DiscardOwnedFile(owned);' 'if (withSound) data.KeybdSoundStop.DiscardOwnedFile(owned); else File.Delete(owned);'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!data.KeybdSoundStop.DiscardOwnedFile(owned)) CleanupFailed = true;' 'if (withSound) data.KeybdSoundStop.DiscardOwnedFile(owned); else File.Delete(owned);'
     }
     'MUT-RFIX04-PREEMBED' {
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
-        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'data.KeybdSoundStop.DiscardOwnedFile(owned);' 'if (!withSound) data.KeybdSoundStop.DiscardOwnedFile(owned);'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!data.KeybdSoundStop.DiscardOwnedFile(owned)) CleanupFailed = true;' 'if (!withSound) data.KeybdSoundStop.DiscardOwnedFile(owned);'
     }
     'MUT-RFIX04-OVERSIZE' {
         # 恢复先分配整个文件再做校验的无声清理逻辑。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
-        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'data.KeybdSoundStop.DiscardOwnedFile(owned);' 'if (VerifyWav(File.ReadAllBytes(owned), data.KeybdSoundStop.Hash)) data.KeybdSoundStop.DiscardOwnedFile(owned);'
+        ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!data.KeybdSoundStop.DiscardOwnedFile(owned)) CleanupFailed = true;' 'if (VerifyWav(File.ReadAllBytes(owned), data.KeybdSoundStop.Hash)) data.KeybdSoundStop.DiscardOwnedFile(owned);'
     }
     'MUT-KBD-WAV-BUDGET' {
         Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'

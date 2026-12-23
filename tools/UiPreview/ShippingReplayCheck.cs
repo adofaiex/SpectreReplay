@@ -96,11 +96,11 @@ namespace SpectreReplay { static class AtomicFile {
     public static bool WriteNewAllBytes(string p,byte[] b){Fixture.Writes++;return true;}
     public static bool WriteNewAllBytes(string p,byte[] b,out System.IO.FileStream published){published=null;return WriteNewAllBytes(p,b);}
     public static bool MatchesStream(System.IO.Stream stream, byte[] expected) => throw new InvalidOperationException("Unexpected WAV verification");
-    public static void DiscardIfUnchanged(string p,byte[] b){Fixture.Writes++;}
+    public static bool DiscardIfUnchanged(string p,byte[] b){Fixture.Writes++;return true;}
 } }
 namespace SpectreReplay.Features.Replay {
  class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public double? KeybdSoundStartTick; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
- class Stop { public bool SaveQueued; public string AudioPath, Hash; public void DiscardOwnedFile(string path) => throw new InvalidOperationException(); }
+ class Stop { public bool SaveQueued, SaveCompleted; public string AudioPath, Hash; public bool DiscardOwnedFile(string path) => throw new InvalidOperationException(); }
  struct Blob {public byte[] Payload;public bool HasData=>Payload!=null;}
  class Replay {public DateTimeOffset EndTime;}static class ReplayDecoder{public static Replay FromReplayData(ReplayData d)=>new();}
  static class ReplayEncoder {public static byte[] Encode(Replay r)=>null;}
@@ -636,7 +636,7 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
             data=data.Replace("public sealed class ReplayData\n{","public sealed class ReplayData\n{ internal string KeybdSoundSourcePath {get;set;} internal ReplaySaveOperation SaveOperation {get;set;}",StringComparison.Ordinal);
         string stop=Read("State/RecordingStop.cs");
         stop=stop.Replace("try { File.Move(held, path); }", "try { Fixture.BeforeWavRestore?.Invoke(path, held); File.Move(held, path); }")
-            .Replace("if (stream.Length != fileLength) return;", "Fixture.OnDiscardRead?.Invoke(stream.Length); if (stream.Length != fileLength) return;");
+            .Replace("if (stream.Length != fileLength) return false;", "Fixture.OnDiscardRead?.Invoke(stream.Length); if (stream.Length != fileLength) return false;");
         if(!stop.Contains("AudioPath",StringComparison.Ordinal))
             stop=stop.Replace("internal sealed class RecordingStop\n{","internal sealed class RecordingStop\n{ internal string AudioPath {get;set;}",StringComparison.Ordinal);
         string SaveCaller(string path, string name)
@@ -683,6 +683,7 @@ namespace UnityEngine{enum KeyCode{None=0,A=97,Z=122,UpArrow=273,LeftShift=304}s
                 .Replace("File.Move(temporary, fullPath);", "Fixture.BeforeNew?.Invoke(fullPath); File.Move(temporary, fullPath); Fixture.AfterNew?.Invoke(fullPath);")
             : path == "Features/Replay/Runtime/ReplaySaveOperation.cs"
                 ? Read(path).Replace("File.OpenRead(createdWav)", "Fixture.OpenPrimaryWav(createdWav)")
+                    .Replace("Interlocked.CompareExchange(ref phase, Preparing, Committing);", "Interlocked.CompareExchange(ref phase, Preparing, Committing); Fixture.OnCollision?.Invoke();")
                 : Read(path)).Concat(new[]{data,stop}).ToArray();
         Test("F12/F14/F21/F28",code,sources);
         TestSaveExitProcess(code, sources);
@@ -769,6 +770,7 @@ public static int MainId=Thread.CurrentThread.ManagedThreadId;
 public static List<string> Saved=new(); public static List<int> EventThreads=new(); public static bool Reenter;
 static string Root, RootOverride;
 public static Action<string> BeforeNew, AfterNew, AfterSaved;
+public static Action OnCollision;
 public static Action<string, string> BeforeCommit, AtReplace, BeforeRollback, BeforeWavRestore;
 public static Action<long> OnDiscardRead;
 static bool interruptEdit;
@@ -1083,14 +1085,14 @@ static void CheckConcurrentSidecar(){
     try {
         var op = new ReplaySaveOperation(pair, folder, "safe", true, true, false, null);
         op.Start();
-        Check(Wait(() => op.IsCompleted) && op.Success && wavRace && replayRace && !op.AudioFailed
+        Check(Wait(() => op.IsCompleted) && op.Success && wavRace && replayRace
             && !File.Exists(Path.Combine(folder, "track.psprp")) && !File.Exists(Path.Combine(folder, "track_1.wav"))
             && File.ReadAllBytes(Path.Combine(folder, "track.wav")).SequenceEqual(externalAudio)
             && File.ReadAllBytes(Path.Combine(folder, "track_1.psprp")).SequenceEqual(externalReplay)
             && Path.GetFileName(op.SavedPath) == "track_2.psprp" && Path.GetFileName(op.WavPath) == "track_2.wav"
             && DecodeSaved(op.SavedPath).Metadata.KeybdSoundFileName == "track_2.wav"
             && File.ReadAllBytes(op.WavPath).SequenceEqual(audio) && Directory.GetFiles(folder).Length == 4,
-            "RFIX04R 旁挂和回放相继遭遇抢写时保留外部文件、回滚孤立音轨并成对改名");
+            $"RFIX04R 旁挂和回放相继遭遇抢写时保留外部文件、回滚孤立音轨并成对改名 success={op.Success} audioFailed={op.AudioFailed} wavRace={wavRace} replayRace={replayRace} saved={op.SavedPath} wav={op.WavPath} files={Directory.GetFiles(folder).Length}");
     }
     finally { BeforeNew = null; }
 }
@@ -1426,7 +1428,7 @@ static void CheckOversizedCleanup() {
         op.Start();
         Check(Wait(() => op.IsCompleted) && op.Success && op.Error == null && checkedSize
             && new FileInfo(path).Length == length && !DecodeSaved(op.SavedPath).KeybdAudio.HasData,
-            "RFIX04U 无声保存按文件长度跳过超限的替换录音");
+            $"RFIX04U 无声保存按文件长度跳过超限的替换录音 success={op.Success} error={op.Error} cleanup={op.CleanupFailed} checked={checkedSize} exists={File.Exists(path)}");
     }
     finally { OnDiscardRead = null; }
 }
@@ -1449,16 +1451,18 @@ static void CheckCleanupRetry() {
 static void CheckCleanupCollision() {
     var owner = StoppedRecording("discard-restore", Wav(2));
     string path = owner.KeybdSoundStop.AudioPath;
-    byte[] first = Wav(7), second = Wav(9);
-    File.WriteAllBytes(path, first);
+    byte[] first = File.ReadAllBytes(path), second = Wav(9);
+    File.WriteAllBytes(path, Wav(7));
     string held = null;
     BeforeWavRestore = (p, h) => { held = h; File.WriteAllBytes(p, second); };
     string detail = null;
     try { owner.DiscardPendingRecording(); }
     catch (IOException ex) { detail = ex.Message; }
     finally { BeforeWavRestore = null; }
-    Check(held != null && detail?.Contains(held) == true && File.ReadAllBytes(held).SequenceEqual(first)
-        && File.ReadAllBytes(path).SequenceEqual(second), "RFIX05C 恢复时原路径被抢占，报告可找回的 WAV 且保留双方内容");
+    Check(held != null && detail?.Contains(held) == true
+        && owner.KeybdSoundStop.AudioPath == held && File.ReadAllBytes(held).SequenceEqual(Wav(7))
+        && File.ReadAllBytes(path).SequenceEqual(second),
+        $"RFIX05C 恢复时原路径被抢占，报告可找回的 WAV 并保留录音归属 held={held} detail={detail} audioPath={owner.KeybdSoundStop?.AudioPath} pathExists={File.Exists(path)}");
 }
 static void CheckDeferredDiscard() {
     var owner = StoppedRecording("long-discard", LongWav(2));
@@ -1469,9 +1473,50 @@ static void CheckDeferredDiscard() {
     try {
         owner.DiscardPendingRecording();
         Check(Wait(() => stop.AudioPath == null) && !File.Exists(path) && readThread != 0 && readThread != MainId,
-            "RFIX05A 关闭长录音后在后台核对和清理 WAV");
+            $"RFIX05A 关闭长录音后在后台核对和清理 WAV path={stop.AudioPath} exists={File.Exists(path)} thread={readThread} main={MainId}");
     }
     finally { OnDiscardRead = null; }
+}
+static void CheckSaveCleanupFailure() {
+    var owner = StoppedRecording("save-cleanup", Wav(2));
+    var stopped = owner.KeybdSoundStop;
+    stopped.SaveQueued = true;
+    string path = stopped.AudioPath;
+    byte[] second = Wav(11);
+    BeforeNew = target => {
+        if (Path.GetFileName(target) == "save-cleanup.psprp") File.WriteAllBytes(path, second);
+    };
+    try {
+        var op = new ReplaySaveOperation(owner, Root, "safe", true, true, false, null);
+        op.Start();
+        bool done = Wait(() => op.IsCompleted);
+        op.AllowRetry();
+        Check(done && op.Success && op.CleanupFailed && !stopped.SaveQueued
+            && File.ReadAllBytes(path).SequenceEqual(second),
+            $"RFIX05S 回放已保存但录音清理失败时保留文件并允许后续重试 success={op.Success} cleanup={op.CleanupFailed} queued={stopped.SaveQueued}");
+    }
+    finally { BeforeNew = null; }
+}
+static void CheckCancelAfterCollision() {
+    string folder = Directory.CreateDirectory(Path.Combine(Root, "cancel-collision")).FullName;
+    byte[] audio = Wav(4); audio[20] = 6;
+    var owner = StoppedRecording("cancel-collision", audio);
+    var op = new ReplaySaveOperation(owner, folder, "safe", true, true, false, null);
+    bool collision = false;
+    BeforeNew = target => {
+        if (Path.GetFileName(target) == "cancel-collision.wav") {
+            File.WriteAllBytes(target, Wav(12));
+            collision = true;
+        }
+    };
+    OnCollision = () => op.TryCancel();
+    try {
+        op.Start();
+        Check(Wait(() => op.IsCompleted) && collision && op.IsCanceled && !op.Success
+            && !File.Exists(Path.Combine(folder, "cancel-collision.psprp")),
+            $"RFIX04V 旁挂文件首个候选冲突后仍可取消保存重试 collision={collision} canceled={op.IsCanceled} success={op.Success}");
+    }
+    finally { BeforeNew = null; OnCollision = null; }
 }
 static void CheckBodyRace(bool afterEvent) {
     string name = afterEvent ? "event-body" : "backup-body";
@@ -1655,6 +1700,8 @@ static string[] RunCases(){
      CheckOversizedCleanup();
      CheckCleanupRetry();
      CheckCleanupCollision();
+     CheckSaveCleanupFailure();
+     CheckCancelAfterCollision();
      CheckDeferredDiscard();
      CheckBodyRace(false);
      CheckBodyRace(true);

@@ -531,6 +531,8 @@ public static class SpectreState
         }
         if (data.SaveOperation != null) return true;
         var owner = data;
+        if (owner.KeybdSoundStop?.SaveCompleted == true)
+            owner.KeybdSoundStop = null;
         // 恢复配置可以在停录后直接改开关，F9 也可能早于录音器的下一帧。
         if (!Settings.KeybdSoundRecordActive && owner.KeybdSoundStop != null)
         {
@@ -647,7 +649,7 @@ public static class SpectreState
         string message = (operation.Success
             ? LocalizationManager.GetLocalizedText("note.save_success")
             : LocalizationManager.GetLocalizedText("note.save_fail")) + "\n";
-        if (audioMissing || operation.AudioFailed)
+        if (audioMissing || operation.AudioFailed || operation.CleanupFailed)
             message += LocalizationManager.GetLocalizedText("note.keybdsoundfile_save_fail") + "\n";
         if (operation.BackupFailed)
             message += LocalizationManager.GetLocalizedText("note.save_fail") + "backup\n";
