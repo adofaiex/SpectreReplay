@@ -185,17 +185,14 @@ internal static class ReplayDecoder
                 $"KeyEvent version {ver} too new (known: {ReplayConstants.KeyEventVersion})");
         var count = ReadCount(r, MinKeyEventBytes);
         var events = NewRecordList<KeyEvent>(count);
-        double previousPosition = double.NegativeInfinity;
         for (int i = 0; i < count; i++)
         {
-            double songPosition = ReplayData.NormalizeKeyPosition(r.ReadDouble(), previousPosition);
-            if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)
-                || songPosition < previousPosition)
+            double songPosition = r.ReadDouble();
+            if (double.IsNaN(songPosition) || double.IsInfinity(songPosition))
             {
                 throw new InvalidDataException(
-                    $"Key event {i} has an invalid or decreasing song position: {songPosition}");
+                    $"Key event {i} has a non-finite song position: {songPosition}");
             }
-            previousPosition = songPosition;
             events.Add(new KeyEvent
             {
                 SongPosition = songPosition,
@@ -297,21 +294,18 @@ internal static class ReplayDecoder
                 $"CursorTrack version {ver} too new (known: {ReplayConstants.CursorTrackVersion})");
         var count = ReadCount(r, MinCursorSampleBytes);
         var track = NewRecordList<CursorSample>(count);
-        double previousPosition = double.NegativeInfinity;
         for (int i = 0; i < count; i++)
         {
             double songPosition = r.ReadDouble();
             float x = r.ReadSingle();
             float y = r.ReadSingle();
             if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)
-                || songPosition < previousPosition
                 || float.IsNaN(x) || float.IsInfinity(x)
                 || float.IsNaN(y) || float.IsInfinity(y))
             {
                 throw new InvalidDataException(
-                    $"CursorSample[{i}] has non-finite coordinates or decreasing song position");
+                    $"CursorSample[{i}] has non-finite coordinates or song position");
             }
-            previousPosition = songPosition;
             track.Add(new CursorSample
             {
                 SongPosition = songPosition,
@@ -656,16 +650,10 @@ internal static class ReplayDecoder
         replayData.StartTime = m.StartTime;
         replayData.SpVersion = m.SpVersion;
 
-        foreach (var k in replay.KeyEvents)
-            replayData.KeyEvents.Add(new KeyEvent
-            {
-                KeyCode = k.KeyCode,
-                IsPressed = k.IsPressed,
-                SongPosition = k.SongPosition
-            });
-
+        // 偏好写回直接重编码 Replay。只在转成播放数据时校正时间，保留文件里的原始采样。
+        replayData.KeyEvents = ReplayData.CopyKeyEvents(replay.KeyEvents);
         replayData.HitSnapshots = replay.HitSnapshots;
-        replayData.CursorTrack = replay.CursorTrack;
+        replayData.CursorTrack = ReplayData.CopyCursorTrack(replay.CursorTrack);
         replayData.KeybdAudio = replay.KeybdAudio;
         replayData.KeybdPrefs = replay.KeybdPrefs;
         return replayData;

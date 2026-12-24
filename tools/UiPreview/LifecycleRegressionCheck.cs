@@ -53,6 +53,7 @@ internal static class LifecycleRegressionCheck
                 .Replace("__RECORDED_ACCURACY__", recordedAccuracy, StringComparison.Ordinal)
                 .Replace("__INFO_ACCURACY__", infoAccuracy, StringComparison.Ordinal)
                 .Replace("__PUMP__", Source(Method("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer", "PumpInput", 2)), StringComparison.Ordinal)
+                .Replace("__KEY_EVENT__", Type("Features/Replay/Data/keyEvent.cs", "KeyEvent").ToString(), StringComparison.Ordinal)
                 .Replace("__HOTKEY_MEMBERS__", hotkeyMembers, StringComparison.Ordinal)
                 .Replace("__BLOCKED__", blocked + Source(Method("State/SpectreState.cs", "SpectreState", "IsBlockedKey")), StringComparison.Ordinal)
                 .Replace("__RENDER_WAIT__", Source(Method("Features/VideoRender/Pipeline/VideoRenderJob.cs", "VideoRenderJob", "AwaitReplayAlive")
@@ -514,7 +515,7 @@ public static class LifecycleFixture
 }
 
 class ReplayData { public List<KeyEvent> KeyEvents = new List<KeyEvent>(); public double? KeybdSoundStartTick; public string SceneName; public int? CheckpointsUsed; public double? PercentXacc; }
-class KeyEvent { public ushort KeyCode; public bool IsPressed; public double SongPosition; }
+__KEY_EVENT__
 class Info { public int[] JudgmentCounts = new int[1]; public double PercentXacc, Xacc, CrossXacc, CrossAccuracy; }
 class scrConductor { public object song = new object(); public double songposition_minusi; public bool hasSongStarted; public int countdownTicks = 4; public float countdownSpeedMultiplier = 1; public double crotchetAtStart = 0.5; }
 namespace System.Diagnostics { class Stopwatch { public long ElapsedMilliseconds; public TimeSpan Elapsed => TimeSpan.FromMilliseconds(ElapsedMilliseconds); public static Stopwatch StartNew() => new Stopwatch(); } }

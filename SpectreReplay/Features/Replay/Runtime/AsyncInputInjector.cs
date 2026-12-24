@@ -199,9 +199,9 @@ internal static class AsyncInputInjector
             // 秒。偏离超过 2 秒就说明换算不可信——宁可不入队交给托管层兜底，也不能把
             // 陈旧 tick 灌进 UpdateInput 触发整段重放。
             if (Math.Abs(evTicks - nowTicks) > 20000000L) return Fail();
-            eventTicks = evTicks;
+            eventTicks = ManagedInput.OrderInjectionTick(vk, pressed, evTicks);
 
-            long rel = evTicks - EpochTicks;
+            long rel = eventTicks - EpochTicks;
             if (rel < 0) rel = 0;
 
             object box = Activator.CreateInstance(typeof(SkyHook.SkyHookEvent));

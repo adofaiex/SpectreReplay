@@ -216,6 +216,24 @@ internal static class ManagedInput
         return true;
     }
 
+    // 游戏从队列取出事件后按 tick 排序。只约束同一目标键，防止抬起排到按下之前，
+    // 或第二个来源的按下先占用原生 keyMask。两个来源同刻按下仍交给原来的碰撞计数。
+    internal static long OrderInjectionTick(ushort vk, bool pressed, long tick)
+    {
+        long previous = NativeHeldTick[vk];
+        bool wasPressed = NativeHeld[vk];
+        for (int i = InjectedEvents.Count - 1; i >= 0; i--)
+        {
+            TickEvent edge = InjectedEvents[i];
+            if (edge.Vk != vk) continue;
+            previous = edge.Tick;
+            wasPressed = edge.Pressed;
+            break;
+        }
+        if (tick < previous || (tick == previous && pressed != wasPressed)) return previous + 1;
+        return tick;
+    }
+
     internal static void AssociateInjectedEvent(ushort source, ushort vk, bool pressed,
         bool heldBefore, bool heldAfter, long tick)
     {

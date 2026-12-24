@@ -355,7 +355,7 @@ namespace UiPreview
             {
                 ("NaN", replay => replay.KeyEvents[0].SongPosition = double.NaN),
                 ("infinity", replay => replay.KeyEvents[0].SongPosition = double.PositiveInfinity),
-                ("decreasing", replay => replay.KeyEvents[1].SongPosition = replay.KeyEvents[0].SongPosition - 1),
+                ("negative infinity", replay => replay.KeyEvents[1].SongPosition = double.NegativeInfinity),
             };
 
             foreach (var test in cases)
@@ -365,7 +365,7 @@ namespace UiPreview
                     Replay replay = Sample(0, 2, 31);
                     test.Corrupt(replay);
                     ReplayDecoder.Decode(ReplayEncoder.Encode(replay));
-                    Console.WriteLine("    ✗ 按键事件时间无效时未拒绝 " + test.Name);
+                    Console.WriteLine("    ✗ KEY-TIME-VALIDATION 按键事件时间无效时未拒绝 " + test.Name);
                     return 1;
                 }
                 catch (InvalidDataException ex)
@@ -404,7 +404,7 @@ namespace UiPreview
                 return 1;
             }
 
-            Console.WriteLine("    ✓ NaN、无穷、倒序事件被拒，后台读取返回解码失败且不发布回放数据");
+            Console.WriteLine("    ✓ KEY-TIME-VALIDATION 按键时间为 NaN 或正负无穷时拒绝，后台读取返回解码失败");
             return 0;
         }
 
