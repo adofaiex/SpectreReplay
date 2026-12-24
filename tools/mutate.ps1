@@ -279,6 +279,7 @@ $followupExpected = @{
     'MUT-MAINTHREAD1' = 'MAINTHREAD-PREINSTALL'; 'MUT-MAINTHREAD2' = 'MAINTHREAD-PREINSTALL'
     'MUT-ISUP1' = 'UT13'; 'MUT-ISUP2' = 'UT14'; 'MUT-ISUP3' = 'UT14'; 'MUT-NOSOUND1' = 'SAVE-NO-SOUND'
     'MUT-LDR32' = 'LDR32'
+    'MUT-LDR33-MELON-VERSION' = 'LDR33'
     'MUT-BD22' = 'BD10'
     'MUT-U36' = '⑱b'; 'MUT-U37' = '⑱c'; 'MUT-U39' = '⑱e'
     'MUT-RFIX01' = 'RFIX01'; 'MUT-RFIX02' = 'RFIX02'; 'MUT-RFIX03' = 'RFIX03'
@@ -6847,6 +6848,11 @@ switch ($Which) {
         # MelonBase.Registered 只表示已注册，不能作为真实启用状态展示给用户。
         Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
         ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'enabled state unknown (registered=' 'Enabled (registered='
+    }
+    'MUT-LDR33-MELON-VERSION' {
+        # 发版时只改 MelonInfo，MelonHost 退回硬编码旧版本号。
+        Backup 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs'
+        ReplaceExact 'repo:SpectreReplay.Loader.Melon/MelonEntry.cs' 'return version;' 'return new Version("0.3.10");'
     }
     'MUT-RANGE1' {
         # OF21 必须以当前帧歌曲时间和选区起点决定第一帧。延后 100 秒会吞掉选区内容。

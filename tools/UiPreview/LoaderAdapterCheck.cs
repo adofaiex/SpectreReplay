@@ -59,6 +59,29 @@ namespace UiPreview
                 && !melonEntry.Contains(" : Enabled", StringComparison.Ordinal),
                 "LDR32 Melon Registered 标记不再冒充真实启用状态", ref failures);
 
+            string melonAsmInfo = File.ReadAllText(
+                Path.Combine(root, "SpectreReplay.Loader.Melon", "AssemblyInfo.cs")).Replace("\r\n", "\n");
+            string melonInfoVersion = System.Text.RegularExpressions.Regex.Match(
+                melonEntry, "MelonInfo\\([^\\r\\n]*, \"([0-9]+\\.[0-9]+\\.[0-9]+)\"").Groups[1].Value;
+            string melonAsmVersion = System.Text.RegularExpressions.Regex.Match(
+                melonAsmInfo, "AssemblyInformationalVersion\\(\"([0-9]+\\.[0-9]+\\.[0-9]+)\"\\)").Groups[1].Value;
+            var hostType = CSharpSyntaxTree.ParseText(melonEntry).GetRoot().DescendantNodes()
+                .OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "MelonHost");
+            var versionProp = hostType.Members.OfType<PropertyDeclarationSyntax>()
+                .Single(p => p.Identifier.ValueText == "CurrentVersion");
+            string versionCode = (versionProp.ExpressionBody?.Expression.ToString() ?? "")
+                + string.Concat(hostType.Members.OfType<MethodDeclarationSyntax>()
+                    .Where(m => m.Identifier.ValueText == "CurrentVersionValue")
+                    .Select(m => m.Body?.ToString() ?? ""))
+                + string.Concat(hostType.Members.OfType<FieldDeclarationSyntax>()
+                    .Select(f => f.ToString()));
+            bool derivesFromMelonInfo = versionCode.Contains("MelonInfoAttribute", StringComparison.Ordinal)
+                && versionCode.Contains("info.Version", StringComparison.Ordinal)
+                && !versionCode.Contains("new Version(\"", StringComparison.Ordinal);
+            Check(!string.IsNullOrEmpty(melonInfoVersion) && melonInfoVersion == melonAsmVersion && derivesFromMelonInfo,
+                $"LDR33 MelonHost.CurrentVersion 与 MelonInfo / AssemblyInfo 同源一致（MelonInfo={melonInfoVersion}，AssemblyInfo={melonAsmVersion}）",
+                ref failures);
+
             string effectRemover = File.ReadAllText(Path.Combine(projectDirectory, "Features", "EffectRemover", "EffectRemover.cs"));
             int deinitStart = melonEntry.IndexOf("public override void OnDeinitializeMelon()", StringComparison.Ordinal);
             int deinitEnd = melonEntry.IndexOf("private void TryEnable()", deinitStart < 0 ? 0 : deinitStart, StringComparison.Ordinal);

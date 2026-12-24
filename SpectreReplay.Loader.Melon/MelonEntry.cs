@@ -1,10 +1,11 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using MelonLoader;
 using SpectreReplay.Loader;
 
-[assembly: MelonInfo(typeof(SpectreReplay.Loader.Melon.SpectreReplayMelon), "Spectre Replay", "0.3.10", "HitMargin")]
+[assembly: MelonInfo(typeof(SpectreReplay.Loader.Melon.SpectreReplayMelon), "Spectre Replay", "0.3.11", "HitMargin")]
 [assembly: MelonGame("7th Beat Games", "A Dance of Fire and Ice")]
 
 namespace SpectreReplay.Loader.Melon
@@ -150,7 +151,17 @@ namespace SpectreReplay.Loader.Melon
         }
 
         public string HomePage => "https://github.com/adofaiex/SpectreReplay";
-        public Version CurrentVersion => new Version("0.3.10");
+        private static Version CurrentVersionValue()
+        {
+            var info = typeof(SpectreReplayMelon).Assembly
+                .GetCustomAttribute<MelonInfoAttribute>();
+            if (info == null || !Version.TryParse(info.Version, out var version))
+                return new Version(0, 0, 0);
+            return version;
+        }
+
+        private static readonly Version HostVersion = CurrentVersionValue();
+        public Version CurrentVersion => HostVersion;
         public bool HasNativeSettingsWindow => false;
         public bool NativeSettingsWindowOpen => false;
         public ModUpdateStatus UpdateStatus => null;
