@@ -291,6 +291,7 @@ $followupExpected = @{
     'MUT-RFIX03-INTERRUPT' = 'RFIX03X'; 'MUT-RFIX03-READONLY' = 'RFIX03O'
     'MUT-RFIX03-HISTORY' = 'RFIX03H'; 'MUT-RFIX03-BUSY' = 'RFIX03K'
     'MUT-RFIX04-PUBLISH' = 'RFIX04P'; 'MUT-RFIX04-BACKUP' = 'RFIX04B'; 'MUT-RFIX04-QUOTA' = 'RFIX04Q'
+    'MUT-RFIX04-CLEANUP-IDLE' = 'RFIX04E'
     'MUT-RFIX04-MAIN' = 'RFIX04M'
     'MUT-RFIX04-EMBED' = 'RFIX04E'; 'MUT-RFIX04-SOURCE' = 'RFIX04S'
     'MUT-RFIX04-SILENT' = 'RFIX04N'
@@ -6976,6 +6977,11 @@ switch ($Which) {
         # RFIX04E 只让独立 WAV 降级时，内嵌录音写满磁盘会丢失整局。
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (IsCanceled || (sidecar == null && !data.KeybdAudio.HasData)) return;' 'if (IsCanceled || sidecar == null) return;'
+    }
+    'MUT-RFIX04-CLEANUP-IDLE' {
+        # RFIX04E/RFIX04Q 模拟保存仍排队时关闭录音，清理必须保留未清理的文件。
+        Backup 'repo:tools/UiPreview/ShippingReplayCheck.cs'
+        ReplaceExact 'repo:tools/UiPreview/ShippingReplayCheck.cs' 'stop.DiscardUnclaimedAudio();' 'stop.SaveQueued = true; stop.DiscardUnclaimedAudio();'
     }
     'MUT-RFIX04-SOURCE' {
         # RFIX04S 仅按录音路径删除会误删同步软件刚换入的文件。

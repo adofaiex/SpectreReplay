@@ -1346,14 +1346,20 @@ static void CheckAudioQuota(byte[] audio, bool embedded = false){
         bool done = Wait(() => owner.SaveOperation == null);
         var saved = op?.Success == true ? (embedded ? DecodeEncrypted(op.SavedPath) : DecodeSaved(op.SavedPath)) : null;
         // 下一局起录时 AudioRecorder 会执行同一清理入口。
-        owner.KeybdSoundStop.DiscardUnclaimedAudio();
+        bool retained = File.Exists(owned) && File.ReadAllBytes(owned).SequenceEqual(audio);
+        var stop = owner.KeybdSoundStop;
+        stop.DiscardUnclaimedAudio();
+        bool cleanupWithinTimeout = Wait(() => !stop.IsDiscarding, timeoutSeconds: 30);
+        // 即使超过测试时限，也必须等后台文件操作停下后才能返回并删除夹具目录。
+        while (stop.IsDiscarding) Thread.Sleep(1);
+        bool cleanupIdle = cleanupWithinTimeout && stop.AudioPath == null && !File.Exists(owned);
         Check(done && rejectedWrites == 2 && saved != null && saved.KeyEvents[0].KeyCode == 65
             && saved.HitSnapshots.Count == 1 && saved.CursorTrack.Count == 1 && !saved.KeybdAudio.HasData
             && string.IsNullOrEmpty(saved.Metadata.KeybdSoundFileName) && string.IsNullOrEmpty(saved.Metadata.KeybdSoundHash)
             && double.IsNaN(saved.Metadata.KeybdSoundStartTick) && op.WavPath == null && op.AudioFailed
             && LastMessage.Contains("note.keybdsoundfile_save_fail") && !PendingSave
             && Saved.Count == events + 1 && CloudReplay.Uploads == uploads + 1
-            && op.Error.Contains(owned) && File.Exists(owned) && File.ReadAllBytes(owned).SequenceEqual(audio),
+            && op.Error.Contains(owned) && retained && cleanupIdle,
             (embedded ? "RFIX04E 3 分钟内嵌录音" : "RFIX04Q 18 分钟旁挂录音")
             + $"仅剩 1 MiB 时 F9 保住回放和原录音，警告一次，落盘={op?.Success}，写入被拒={rejectedWrites}");
     }

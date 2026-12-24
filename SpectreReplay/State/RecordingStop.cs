@@ -14,6 +14,10 @@ internal sealed class RecordingStop
     internal bool SaveCompleted;
     private readonly object audioLock = new object();
     internal bool DiscardRequested { get; private set; }
+    internal bool IsDiscarding
+    {
+        get { lock (audioLock) return discarding; }
+    }
     private bool discarding;
     private byte[] fileDigest;
     private long fileLength;
