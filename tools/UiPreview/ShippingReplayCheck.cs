@@ -1347,9 +1347,12 @@ static void CheckAudioQuota(byte[] audio, bool embedded = false){
         var saved = op?.Success == true ? (embedded ? DecodeEncrypted(op.SavedPath) : DecodeSaved(op.SavedPath)) : null;
         // 下一局起录时 AudioRecorder 会执行同一清理入口。
         bool retained = File.Exists(owned) && File.ReadAllBytes(owned).SequenceEqual(audio);
-        owner.KeybdSoundStop.DiscardUnclaimedAudio();
-        bool cleanupIdle = Wait(() => owner.KeybdSoundStop.AudioPath == null, timeoutSeconds: 30)
-            && !File.Exists(owned);
+        var stop = owner.KeybdSoundStop;
+        stop.DiscardUnclaimedAudio();
+        bool cleanupWithinTimeout = Wait(() => !stop.IsDiscarding, timeoutSeconds: 30);
+        // 即使超过测试时限，也必须等后台文件操作停下后才能返回并删除夹具目录。
+        while (stop.IsDiscarding) Thread.Sleep(1);
+        bool cleanupIdle = cleanupWithinTimeout && stop.AudioPath == null && !File.Exists(owned);
         Check(done && rejectedWrites == 2 && saved != null && saved.KeyEvents[0].KeyCode == 65
             && saved.HitSnapshots.Count == 1 && saved.CursorTrack.Count == 1 && !saved.KeybdAudio.HasData
             && string.IsNullOrEmpty(saved.Metadata.KeybdSoundFileName) && string.IsNullOrEmpty(saved.Metadata.KeybdSoundHash)

@@ -6979,9 +6979,9 @@ switch ($Which) {
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (IsCanceled || (sidecar == null && !data.KeybdAudio.HasData)) return;' 'if (IsCanceled || sidecar == null) return;'
     }
     'MUT-RFIX04-CLEANUP-IDLE' {
-        # RFIX04E/RFIX04Q 确认清理后台退出后再结束夹具，避免锁住源录音。
+        # RFIX04E/RFIX04Q 模拟保存仍排队时关闭录音，清理必须保留未清理的文件。
         Backup 'repo:tools/UiPreview/ShippingReplayCheck.cs'
-        ReplaceExact 'repo:tools/UiPreview/ShippingReplayCheck.cs' '&& op.Error.Contains(owned) && retained && cleanupIdle,' '&& op.Error.Contains(owned) && retained && !cleanupIdle,'
+        ReplaceExact 'repo:tools/UiPreview/ShippingReplayCheck.cs' 'stop.DiscardUnclaimedAudio();' 'stop.SaveQueued = true; stop.DiscardUnclaimedAudio();'
     }
     'MUT-RFIX04-SOURCE' {
         # RFIX04S 仅按录音路径删除会误删同步软件刚换入的文件。
