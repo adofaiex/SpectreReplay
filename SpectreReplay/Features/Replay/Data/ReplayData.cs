@@ -216,28 +216,50 @@ public sealed class ReplayData
         if (stopped.AudioPath == null) KeybdSoundStop = null;
     }
 
-    // 异步输入跨帧换算歌曲时间时可能有微小回退。读写均以已校正的前一键为准，
-    // 保留采集顺序，避免连续小幅回退掩盖超过 1 ms 的异常。
-    internal static double NormalizeKeyPosition(double position, double previous)
+    // 旧录制跨帧换算或歌曲时钟重置时会回退。按键泵逐条消费，后一键最早也要等到
+    // 前面所有键都到时。沿用这个时刻，既保留按下/抬起顺序，也满足跳转和光标插值的二分前提。
+    internal static List<KeyEvent> PlaybackKeys(List<KeyEvent> source)
     {
-        const double eventTimeJitter = 0.001;
-        return position < previous && position + eventTimeJitter >= previous ? previous : position;
+        var events = new List<KeyEvent>(source.Count);
+        double previous = double.NegativeInfinity;
+        foreach (var edge in source)
+        {
+            previous = Math.Max(edge.SongPosition, previous);
+            events.Add(new KeyEvent
+            {
+                KeyCode = edge.KeyCode,
+                IsPressed = edge.IsPressed,
+                SongPosition = previous,
+                RecordedSongPosition = previous != edge.SongPosition ? edge.SongPosition : edge.RecordedSongPosition
+            });
+        }
+        return events;
     }
 
-    // 延迟保存不能持有会被下一局 Reset 清空的列表。
+    internal static List<CursorSample> PlaybackCursor(List<CursorSample> source)
+    {
+        var track = new List<CursorSample>(source.Count);
+        double previous = double.NegativeInfinity;
+        foreach (var point in source)
+        {
+            previous = Math.Max(point.SongPosition, previous);
+            track.Add(new CursorSample { SongPosition = previous, X = point.X, Y = point.Y });
+        }
+        return track;
+    }
+
+    // 延迟保存不能持有会被下一局 Reset 清空的列表。文件要保留采集原值，
+    // 否则再次加载时无法恢复异步输入的时刻，也无法区分同时按键和跨帧回退。
     internal ReplayData SnapshotForSave()
     {
         var snapshot = (ReplayData)MemberwiseClone();
         // 清理未完成时保留原对象的重试凭据，但保存作业不得重新认领已放弃的录音。
         if (snapshot.KeybdSoundStop?.DiscardRequested == true) snapshot.KeybdSoundStop = null;
-        snapshot.KeyEvents = new List<KeyEvent>(KeyEvents.Count);
-        double previous = double.NegativeInfinity;
-        foreach (var edge in KeyEvents)
+        snapshot.KeyEvents = KeyEvents.ConvertAll(edge => new KeyEvent
         {
-            previous = NormalizeKeyPosition(edge.SongPosition, previous);
-            snapshot.KeyEvents.Add(new KeyEvent
-                { KeyCode = edge.KeyCode, IsPressed = edge.IsPressed, SongPosition = previous });
-        }
+            KeyCode = edge.KeyCode, IsPressed = edge.IsPressed,
+            SongPosition = edge.RecordedSongPosition ?? edge.SongPosition
+        });
         snapshot.HitSnapshots = HitSnapshots.ConvertAll(h => new HitSnapshot
         {
             CurrentFloorID = h.CurrentFloorID, CurrAngle = h.CurrAngle,

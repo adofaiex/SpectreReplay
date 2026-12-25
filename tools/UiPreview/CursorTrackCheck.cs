@@ -29,6 +29,7 @@ namespace UiPreview
             fail += RejectsFutureVersion();
             fail += RejectsHugeCount();
             fail += RejectsMalformedSamples();
+            fail += LegacyClockBacksteps();
             fail += SamplerChecks();
             if (fail == 0) Console.WriteLine("    ✓ 指针轨迹全部通过");
             return fail;
@@ -185,7 +186,7 @@ namespace UiPreview
             }
         }
 
-        /// <summary>轨迹被二分采样：非有限坐标和逆序时间必须在解码时拒绝。</summary>
+        /// <summary>读入轨迹时拒绝非有限数值，尤其不能将负无穷误当成普通的时间回退。</summary>
         private static int RejectsMalformedSamples()
         {
             try
@@ -205,17 +206,45 @@ namespace UiPreview
                 if (!RejectsSamplePayload(nonFinite, "non-finite coordinates"))
                     return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验", new List<string> { "NaN 坐标未被拒绝" });
 
-                byte[] decreasing = (byte[])valid.Clone();
-                Array.Copy(BitConverter.GetBytes(-3.0), 0, decreasing, at + 16 + 16, 8);
-                if (!RejectsSamplePayload(decreasing, "decreasing song position"))
-                    return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验", new List<string> { "逆序时间未被拒绝" });
+                foreach (double invalid in new[] { double.NegativeInfinity, double.PositiveInfinity, double.NaN })
+                {
+                    byte[] invalidTime = (byte[])valid.Clone();
+                    Array.Copy(BitConverter.GetBytes(invalid), 0, invalidTime, at + 16 + 16, 8);
+                    if (!RejectsSamplePayload(invalidTime, "CursorSample[1]"))
+                        return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验", new List<string> { invalid + " 时间未被拒绝" });
+                }
 
-                return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验（非有限坐标 / 逆序时间）", new List<string>());
+                return Report("CURSOR-VALIDATION ⑸b 轨迹样本校验（非有限坐标或时间）", new List<string>());
             }
             catch (Exception ex)
             {
                 return ReportException("CURSOR-VALIDATION ⑸b 轨迹样本校验", ex);
             }
+        }
+
+        private static int LegacyClockBacksteps()
+        {
+            const string name = "CURSOR-LEGACY 旧轨迹连续回退后仍可二分插值，并保留原始采样";
+            try
+            {
+                var source = new Replay { CursorTrack = SampleTrack() };
+                source.CursorTrack[1].SongPosition = 7.5059546054108068;
+                source.CursorTrack[2].SongPosition = 7.5029543460113928;
+                source.CursorTrack[3].SongPosition = 7.3182;
+                Replay raw = ReplayDecoder.Decode(ReplayEncoder.Encode(source));
+                var track = ReplayDecoder.ToReplayData(raw).CursorTrack;
+                double peak = source.CursorTrack[1].SongPosition;
+                double middle = (peak + source.CursorTrack[4].SongPosition) / 2;
+                return Check(name, track.Count == 5 && track[0].SongPosition == -2.5
+                    && track[1].SongPosition == peak && track[2].SongPosition == peak && track[3].SongPosition == peak
+                    && track[4].SongPosition == 9.75 && track[2].X == 0.30f && track[2].Y == 0.40f
+                    && raw.CursorTrack[2].SongPosition == source.CursorTrack[2].SongPosition
+                    && raw.CursorTrack[3].SongPosition == source.CursorTrack[3].SongPosition
+                    && CursorTrackSampler.Sample(track, middle, out float x, out float y)
+                    && Math.Abs(x - 0.60f) < 1e-5 && Math.Abs(y - 0.55f) < 1e-5,
+                    "采样顺序、原始时间或恢复后的插值不符");
+            }
+            catch (Exception ex) { return ReportException(name, ex); }
         }
 
         private static bool RejectsSamplePayload(byte[] payload, string expectedMessage)

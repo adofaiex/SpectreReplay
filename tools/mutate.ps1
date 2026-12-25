@@ -270,6 +270,7 @@ $followupExpected = @{
     'MUT-CLOUD1' = 'R40'; 'MUT-WAVRATE1' = 'WAV-ACTUAL-RATE'; 'MUT-ATOMIC1' = 'ATOMIC-CONCURRENCY'
     'MUT-CLOUD2' = 'CLOUD-REPLAY-INDEPENDENT'; 'MUT-CLOUD3' = 'R40'; 'MUT-CLOUD4' = 'CLOUD-RESTORE-RETRY'
     'MUT-CURSOR1' = 'CURSOR-VALIDATION'; 'MUT-RIBRIDGE1' = 'RI8'; 'MUT-ASYNCFIELD1' = 'ASYNC-INJECT-FIELD'
+    'MUT-CURSOR-LEGACY' = 'CURSOR-LEGACY'; 'MUT-KEY-TIME' = 'KEY-TIME-VALIDATION'
     'MUT-INJECTTAKEOVER1' = 'ASYNC-FAIL-FALLBACK'; 'MUT-ASYNCFALLBACK1' = 'ASYNC-FAIL-STICKY'
     'MUT-ASYNCQUEUE1' = 'ASYNC-FAIL-STICKY'
     'MUT-ASYNCRELEASE1' = 'F14h'; 'MUT-ASYNCREALINPUT1' = 'F14i'; 'MUT-ASYNCRELEASE2' = 'F14j'; 'MUT-ASYNCEDGE1' = 'F14k'; 'MUT-ASYNCINFLIGHT1' = 'F14n'
@@ -304,6 +305,8 @@ $followupExpected = @{
     'MUT-RFIX09-MUTED' = 'RFIX09M'; 'MUT-RFIX09-OFFSET' = 'RFIX09O'
     'MUT-RFIX09-GLOBAL' = 'RFIX09G'; 'MUT-RFIX09-PENDING' = 'RFIX09P'
     'MUT-RFIX11-READ' = 'RFIX11R'; 'MUT-RFIX11-SAVE' = 'RFIX11S'; 'MUT-RFIX11-BOUND' = 'RFIX11B'
+    'MUT-RFIX11-CURSOR' = 'RFIX11C'; 'MUT-RFIX11-PREFS' = 'RFIX11W'; 'MUT-RFIX11-INJECT' = 'RFIX11I'
+    'MUT-RFIX11-TICK' = 'RFIX11T'; 'MUT-RFIX11-AGE' = 'RFIX11A'
     'MUT-RFIX03-RETAIN' = 'RFIX03Z'; 'MUT-RFIX03-FOREIGN' = 'RFIX03Y'
     'MUT-RFIX04-PREEMBED' = 'RFIX04I'; 'MUT-RFIX04-OVERSIZE' = 'RFIX04U'
     'MUT-RFIX05-RETRY' = 'RFIX05K'; 'MUT-RFIX05-RESTORE' = 'RFIX05C'; 'MUT-RFIX05-ASYNC' = 'RFIX05A'; 'MUT-RFIX05-SAVE-CLEANUP' = 'RFIX05S'
@@ -413,6 +416,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-CF15$' { 'all'; break }
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
+        '^MUT-(CURSOR-LEGACY|KEY-TIME)$' { 'all'; break }
         '^MUT-(SG08|UIR10|BD22|U36|U37|U39|KBD-WAV-BUDGET)$' { 'all'; break }
         default { 'compat' }
     }
@@ -6688,11 +6692,18 @@ switch ($Which) {
         ReplaceAfter 'State/AtomicFile.cs' 'private static void Write(string path, Action<string> write)' 'lock (WriteLock)' 'if (true)'
     }
     'MUT-CURSOR1' {
-        # 光标采样以升序时间二分定位，解码器必须拒绝逆序轨迹。
+        # 检查坐标却遗漏无穷时间，负无穷可能混入轨迹。
         Backup 'Features/Replay/Codec/ReplayDecoder.cs'
-        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' '                || songPosition < previousPosition
-                || float.IsNaN(x) || float.IsInfinity(x)' '                || false
-                || float.IsNaN(x) || float.IsInfinity(x)'
+        ReplaceAfter 'Features/Replay/Codec/ReplayDecoder.cs' 'private static List<CursorSample> ReadCursorTrackIfPresent' ' || double.IsInfinity(songPosition)' ''
+    }
+    'MUT-CURSOR-LEGACY' {
+        # 复现 0.3.11 拒绝旧文件中时间回退的光标点。
+        Backup 'Features/Replay/Codec/ReplayDecoder.cs'
+        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' '|| float.IsNaN(x) || float.IsInfinity(x)' '|| (i > 0 && songPosition < track[i - 1].SongPosition) || float.IsNaN(x) || float.IsInfinity(x)'
+    }
+    'MUT-KEY-TIME' {
+        Backup 'Features/Replay/Codec/ReplayDecoder.cs'
+        ReplaceAfter 'Features/Replay/Codec/ReplayDecoder.cs' 'private static List<KeyEvent> ReadKeyEvents' 'double.IsInfinity(songPosition)' 'double.IsPositiveInfinity(songPosition)'
     }
     'MUT-RIBRIDGE1' {
         # ReplayInput 调用使用 Invoke(null)，实例方法不能作为静态契约目标接受。
@@ -7052,19 +7063,44 @@ switch ($Which) {
         ReplaceAfter 'Features/Replay/Patches/Patch_Playback.cs' 'internal static void RefreshKeyboardTail()' 'source.volume = 0f;' 'source.Stop();'
     }
     'MUT-RFIX11-READ' {
-        # RFIX11R 旧文件按严格递增次序读取，倒计时微小回退时整局无法加载。
+        # RFIX11R 原样使用倒退的按键列表，跳转时无法二分。
         Backup 'Features/Replay/Codec/ReplayDecoder.cs'
-        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' 'ReplayData.NormalizeKeyPosition(r.ReadDouble(), previousPosition)' 'r.ReadDouble()'
+        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' 'ReplayData.PlaybackKeys(replay.KeyEvents)' 'replay.KeyEvents'
     }
     'MUT-RFIX11-SAVE' {
-        # RFIX11S 直接复制时间，导致新文件无法由旧版读取。
         Backup 'Features/Replay/Data/ReplayData.cs'
-        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'previous = NormalizeKeyPosition(edge.SongPosition, previous);' 'previous = edge.SongPosition;'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'snapshot.KeyEvents = KeyEvents.ConvertAll(edge => new KeyEvent
+        {
+            KeyCode = edge.KeyCode, IsPressed = edge.IsPressed,
+            SongPosition = edge.RecordedSongPosition ?? edge.SongPosition
+        });' 'snapshot.KeyEvents = PlaybackKeys(KeyEvents);'
     }
     'MUT-RFIX11-BOUND' {
-        # RFIX11B 放宽容差后会接受累计超过 1 ms 的回退。
+        # 复现 0.3.11 的 1 ms 容差，超过容差的旧录制会被拒绝。
+        Backup 'Features/Replay/Codec/ReplayDecoder.cs'
+        ReplaceAfter 'Features/Replay/Codec/ReplayDecoder.cs' 'private static List<KeyEvent> ReadKeyEvents' 'double.IsInfinity(songPosition)' 'double.IsInfinity(songPosition) || (i > 0 && songPosition + 0.001 < events[i - 1].SongPosition)'
+    }
+    'MUT-RFIX11-CURSOR' {
         Backup 'Features/Replay/Data/ReplayData.cs'
-        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'const double eventTimeJitter = 0.001;' 'const double eventTimeJitter = 0.002;'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'snapshot.CursorTrack = CursorTrack.ConvertAll(c => new CursorSample
+            { SongPosition = c.SongPosition, X = c.X, Y = c.Y });' 'snapshot.CursorTrack = PlaybackCursor(CursorTrack);'
+    }
+    'MUT-RFIX11-PREFS' {
+        # 把播放用的校正时间写回旧回放，破坏原始时间。
+        Backup 'Features/Replay/Runtime/ReplayManager.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' 'replay.KeybdPrefs = replayData.KeybdPrefs;' 'replay.KeyEvents = replayData.KeyEvents; replay.CursorTrack = replayData.CursorTrack; replay.KeybdPrefs = replayData.KeybdPrefs;'
+    }
+    'MUT-RFIX11-INJECT' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'out long eventTicks, ev.RecordedSongPosition' 'out long eventTicks, null'
+    }
+    'MUT-RFIX11-TICK' {
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'eventTicks = ManagedInput.OrderInjectionTick(vk, pressed, evTicks);' 'eventTicks = evTicks;'
+    }
+    'MUT-RFIX11-AGE' {
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'if (Math.Abs(recordedDsp - dspNow) <= maxAgeSeconds) dsp = recordedDsp;' 'dsp = recordedDsp;'
     }
     'MUT-RFIX09-UI' {
         # RFIX09U 输入结束后隐藏停止按钮，无法终止仍在播放或等待起播的尾音。

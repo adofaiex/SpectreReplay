@@ -268,7 +268,7 @@ namespace UiPreview
                 "⑫a Inject 出现了 `dspTimeSong <= 0.0` —— 检查点起跑时该值为负，异步注入会被整段拒绝");
             Expect(Has(injector, @"Math\.Abs\(evTicks - nowTicks\)"),
                 "⑫a Inject 没有 evTicks 相对 nowTicks 的窗口兜底 —— 任何基准错乱都会灌进陈旧 tick");
-            Expect(Has(injector, @"internal static bool Inject\(ushort vk, bool pressed, double songPosition, out long eventTicks\)\s*\{\s*eventTicks\s*=\s*0;\s*Resolve\(\);\s*if\s*\(_fTimeSec == null \|\| _fTimeSubsecNano == null"),
+            Expect(Has(injector, @"internal static bool Inject\(ushort vk, bool pressed, double songPosition, out long eventTicks,\s*double\? recordedSongPosition = null\)\s*\{\s*eventTicks\s*=\s*0;\s*Resolve\(\);\s*if\s*\(_fTimeSec == null \|\| _fTimeSubsecNano == null"),
                 "ASYNC-INJECT-FIELD Inject 缺少 _fTimeSubsecNano 时未在反射写字段前退回托管路径");
             Expect(Has(injector, @"private static bool Fail\(\)\s*\{\s*_lastFailFrame = Time\.frameCount;\s*_managedFallbackRequired = true;")
                 && Has(injector, @"ManagedInput\.InvalidateNativeTakeover\(\);"),

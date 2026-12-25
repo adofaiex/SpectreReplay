@@ -605,7 +605,8 @@ internal static class ReplayPlayer
                 {
                     try
                     {
-                        bool injected = AsyncInputInjector.Inject(aggregateVk, ev.IsPressed, ev.SongPosition, out long eventTicks);
+                        bool injected = AsyncInputInjector.Inject(aggregateVk, ev.IsPressed,
+                            ev.SongPosition, out long eventTicks, ev.RecordedSongPosition);
                         if (injected)
                         {
                             bool heldBefore = !aggregateChanged || !ev.IsPressed;

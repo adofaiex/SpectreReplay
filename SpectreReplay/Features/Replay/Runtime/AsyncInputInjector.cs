@@ -161,7 +161,8 @@ internal static class AsyncInputInjector
     internal static bool Inject(ushort vk, bool pressed, double songPosition)
         => Inject(vk, pressed, songPosition, out _);
 
-    internal static bool Inject(ushort vk, bool pressed, double songPosition, out long eventTicks)
+    internal static bool Inject(ushort vk, bool pressed, double songPosition, out long eventTicks,
+        double? recordedSongPosition = null)
     {
         eventTicks = 0;
         Resolve();
@@ -189,19 +190,29 @@ internal static class AsyncInputInjector
             // 与录制侧严格互逆（见类注释）
             double dsp = (songPosition + conductor.addoffset) / pitch
                          + conductor.dspTimeSong + scrConductor.calibration_i;
-            long dspNowTicks = (long)(AudioSettings.dspTime * 10000000.0);
+            double dspNow = AudioSettings.dspTime;
+            long dspNowTicks = (long)(dspNow * TimeSpan.TicksPerSecond);
             long nowTicks = DateTime.Now.Ticks;
-            long evTicks = (long)(dsp * 10000000.0) - dspNowTicks + nowTicks;
+            // 旧回放在时钟重置时可能倒退数十秒。仅在原始时间仍处于异步输入窗口内时
+            // 用它恢复精度；否则沿用本次已到期的调度时间，避免整局切换到托管输入。
+            const double maxAgeSeconds = 2.0;
+            if (recordedSongPosition is double recorded)
+            {
+                double recordedDsp = dsp + (recorded - songPosition) / pitch;
+                if (Math.Abs(recordedDsp - dspNow) <= maxAgeSeconds) dsp = recordedDsp;
+            }
+            long evTicks = (long)(dsp * TimeSpan.TicksPerSecond) - dspNowTicks + nowTicks;
 
             // 兜底窗口：事件本来就该"此刻"发生（调用方只喂 SongPosition <= 当前歌曲
             // 时间的按键），所以 dsp 与 AudioSettings.dspTime 的差应当接近 0。任何基准
             // 错乱（dspTimeSong 陈旧、pitch 反号、addoffset 还没就绪）都会把它推开几十
             // 秒。偏离超过 2 秒就说明换算不可信——宁可不入队交给托管层兜底，也不能把
             // 陈旧 tick 灌进 UpdateInput 触发整段重放。
-            if (Math.Abs(evTicks - nowTicks) > 20000000L) return Fail();
-            eventTicks = evTicks;
+            if (Math.Abs(evTicks - nowTicks) > maxAgeSeconds * TimeSpan.TicksPerSecond) return Fail();
+            eventTicks = ManagedInput.OrderInjectionTick(vk, pressed, evTicks);
+            if (Math.Abs(eventTicks - nowTicks) > maxAgeSeconds * TimeSpan.TicksPerSecond) return Fail();
 
-            long rel = evTicks - EpochTicks;
+            long rel = eventTicks - EpochTicks;
             if (rel < 0) rel = 0;
 
             object box = Activator.CreateInstance(typeof(SkyHook.SkyHookEvent));
