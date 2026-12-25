@@ -306,7 +306,7 @@ $followupExpected = @{
     'MUT-RFIX09-GLOBAL' = 'RFIX09G'; 'MUT-RFIX09-PENDING' = 'RFIX09P'
     'MUT-RFIX11-READ' = 'RFIX11R'; 'MUT-RFIX11-SAVE' = 'RFIX11S'; 'MUT-RFIX11-BOUND' = 'RFIX11B'
     'MUT-RFIX11-CURSOR' = 'RFIX11C'; 'MUT-RFIX11-PREFS' = 'RFIX11W'; 'MUT-RFIX11-INJECT' = 'RFIX11I'
-    'MUT-RFIX11-TICK' = 'RFIX11T'
+    'MUT-RFIX11-TICK' = 'RFIX11T'; 'MUT-RFIX11-AGE' = 'RFIX11A'
     'MUT-RFIX03-RETAIN' = 'RFIX03Z'; 'MUT-RFIX03-FOREIGN' = 'RFIX03Y'
     'MUT-RFIX04-PREEMBED' = 'RFIX04I'; 'MUT-RFIX04-OVERSIZE' = 'RFIX04U'
     'MUT-RFIX05-RETRY' = 'RFIX05K'; 'MUT-RFIX05-RESTORE' = 'RFIX05C'; 'MUT-RFIX05-ASYNC' = 'RFIX05A'; 'MUT-RFIX05-SAVE-CLEANUP' = 'RFIX05S'
@@ -7065,11 +7065,15 @@ switch ($Which) {
     'MUT-RFIX11-READ' {
         # RFIX11R 原样使用倒退的按键列表，跳转时无法二分。
         Backup 'Features/Replay/Codec/ReplayDecoder.cs'
-        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' 'ReplayData.CopyKeyEvents(replay.KeyEvents)' 'replay.KeyEvents'
+        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' 'ReplayData.PlaybackKeys(replay.KeyEvents)' 'replay.KeyEvents'
     }
     'MUT-RFIX11-SAVE' {
         Backup 'Features/Replay/Data/ReplayData.cs'
-        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'snapshot.KeyEvents = CopyKeyEvents(KeyEvents);' 'snapshot.KeyEvents = new List<KeyEvent>(KeyEvents);'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'snapshot.KeyEvents = KeyEvents.ConvertAll(edge => new KeyEvent
+        {
+            KeyCode = edge.KeyCode, IsPressed = edge.IsPressed,
+            SongPosition = edge.RecordedSongPosition ?? edge.SongPosition
+        });' 'snapshot.KeyEvents = PlaybackKeys(KeyEvents);'
     }
     'MUT-RFIX11-BOUND' {
         # 复现 0.3.11 的 1 ms 容差，超过容差的旧录制会被拒绝。
@@ -7078,7 +7082,8 @@ switch ($Which) {
     }
     'MUT-RFIX11-CURSOR' {
         Backup 'Features/Replay/Data/ReplayData.cs'
-        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'snapshot.CursorTrack = CopyCursorTrack(CursorTrack);' 'snapshot.CursorTrack = CursorTrack.ConvertAll(c => new CursorSample { SongPosition = c.SongPosition, X = c.X, Y = c.Y });'
+        ReplaceExact 'Features/Replay/Data/ReplayData.cs' 'snapshot.CursorTrack = CursorTrack.ConvertAll(c => new CursorSample
+            { SongPosition = c.SongPosition, X = c.X, Y = c.Y });' 'snapshot.CursorTrack = PlaybackCursor(CursorTrack);'
     }
     'MUT-RFIX11-PREFS' {
         # 把播放用的校正时间写回旧回放，破坏原始时间。
@@ -7087,11 +7092,15 @@ switch ($Which) {
     }
     'MUT-RFIX11-INJECT' {
         Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
-        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'ev.RecordedSongPosition ?? ev.SongPosition' 'ev.SongPosition'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'out long eventTicks, ev.RecordedSongPosition' 'out long eventTicks, null'
     }
     'MUT-RFIX11-TICK' {
         Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
         ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'eventTicks = ManagedInput.OrderInjectionTick(vk, pressed, evTicks);' 'eventTicks = evTicks;'
+    }
+    'MUT-RFIX11-AGE' {
+        Backup 'Features/Replay/Runtime/AsyncInputInjector.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncInputInjector.cs' 'if (Math.Abs(recordedDsp - dspNow) <= maxAgeSeconds) dsp = recordedDsp;' 'dsp = recordedDsp;'
     }
     'MUT-RFIX09-UI' {
         # RFIX09U 输入结束后隐藏停止按钮，无法终止仍在播放或等待起播的尾音。

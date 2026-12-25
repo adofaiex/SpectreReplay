@@ -311,9 +311,9 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
             + "\n" + string.Join("\n", managed.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == "Matches" || m.Identifier.ValueText == "Any"));
         var injector = Type("Features/Replay/Runtime/AsyncInputInjector.cs", "AsyncInputInjector");
         var inject = injector.Members.OfType<MethodDeclarationSyntax>()
-            .Single(m => m.Identifier.ValueText == "Inject" && m.ParameterList.Parameters.Count == 4);
+            .Single(m => m.Identifier.ValueText == "Inject" && m.ParameterList.Parameters.Count == 5);
         var tickMapping = inject.DescendantNodes().OfType<TryStatementSyntax>().First().Block.Statements
-            .SkipWhile(s => !s.ToString().StartsWith("eventTicks =", StringComparison.Ordinal))
+            .SkipWhile(s => !s.ToString().StartsWith("const double maxAgeSeconds", StringComparison.Ordinal))
             .TakeWhile(s => !s.ToString().StartsWith("object box =", StringComparison.Ordinal));
         var pump = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer").Members.OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText=="PumpInput" && m.ParameterList.Parameters.Count==2);
@@ -359,7 +359,7 @@ public static string[] Run(){
  KeyEventIndex = 0;
  Pump();
  var ticks = AsyncInputInjector.Groups.Keys.OrderBy(t => t).ToArray();
- Check(KeyEventIndex == 2 && ticks.Length == 2 && ticks[1] - ticks[0] == 2
+ Check(KeyEventIndex == 2 && ticks.Length == 2 && ticks[1] - ticks[0] == 200000
      && AsyncInputInjector.Groups[ticks[0]].Contains(68) && AsyncInputInjector.Groups[ticks[1]].Contains(67),
   "RFIX11I 同时到期的不同目标键仍按原始时间注入两个不同的 tick");
  ManagedInput.Clear(); AsyncInputInjector.Reset();
@@ -382,6 +382,19 @@ public static string[] Run(){
  Check(queue.Length == 3 && queue[1].Tick == queue[0].Tick + 1 && queue[2].Tick == queue[1].Tick + 1
      && presses == 2 && mask.Count == 0 && !ManagedInput.IsHeldVk(67),
      "RFIX11T 时间回退且多来源映射同键时保留两次按下，原生队列排序后无残留按键");
+ ManagedInput.Clear(); AsyncInputInjector.Reset();
+ data.KeyEvents = new() {
+     new Key { KeyCode = 65, IsPressed = true, SongPosition = 1, RecordedSongPosition = 1 - 39.70632 },
+     new Key { KeyCode = 65, IsPressed = false, SongPosition = 1.25 }
+ };
+ KeyEventIndex = 0;
+ Pump();
+ var afterReset = AsyncInputInjector.Queue;
+ bool recovered = AsyncInputInjector.Healthy && afterReset.Count == 2 && afterReset[0].Pressed
+     && !afterReset[1].Pressed && afterReset[1].Tick - afterReset[0].Tick == TimeSpan.TicksPerSecond / 4;
+ bool stale = AsyncInputInjector.Inject(68, true, -10, out _, null);
+ Check(recovered && !stale && !AsyncInputInjector.Healthy && afterReset.Count == 2,
+     "RFIX11A 大幅回退用到期时间继续异步注入，过期的调度时间仍被拦截");
  ManagedInput.Clear();AsyncInputInjector.Reset();Settings.key_code_convert[65]=67;Settings.key_code_convert[66]=67;data.KeyEvents=new(){new Key{KeyCode=65,IsPressed=true,SongPosition=1},new Key{KeyCode=66,IsPressed=true,SongPosition=1}};
  KeyEventIndex=0;Pump();groups=AsyncInputInjector.Groups.OrderBy(g=>g.Key).ToArray();
  // 帧戳错开：把 PressedFrame 推到旧帧，退回帧级计数的实现在此场景只会得 0，
@@ -596,14 +609,17 @@ static class AsyncInputInjector {
             state[i] = PhysicalSnapshotHeld[i] ? (byte)128 : (byte)0;
         return PhysicalAvailable;
     }
-    public static bool Inject(ushort vk, bool pressed, double position, out long eventTicks) {
-        if (vk == FailVk && position == FailAt) {
-            eventTicks=0;
-            Healthy=false;
+    static bool Fail() { Healthy = false; return false; }
+    public static bool Inject(ushort vk, bool pressed, double songPosition, out long eventTicks, double? recordedSongPosition) {
+        eventTicks = 0;
+        if (vk == FailVk && songPosition == FailAt) {
             ManagedInput.MarkNativeKeysForCleanup();
-            return false;
+            return Fail();
         }
-        long evTicks = EpochTicks + 10000 + (long)(position * 100);
+        const double pitch = 1, dspNow = 1;
+        double dsp = songPosition;
+        long dspNowTicks = TimeSpan.TicksPerSecond;
+        long nowTicks = EpochTicks + dspNowTicks;
         __TICK_MAPPING__
         long tick = EpochTicks + rel;
         Queue.Add((tick, vk, pressed));
@@ -1245,9 +1261,10 @@ static void CheckEventClockJitter() {
         && read.Data.HitSnapshots.Count == 1 && read.Data.CursorTrack.Count == 1,
         "RFIX11R 加密回放倒计时回退 90.1 微秒时保留顺序、按键与命中 " + read.Error);
     var snapshot = owner.SnapshotForSave();
-    Check(snapshot.KeyEvents[1].SongPosition == first && snapshot.KeyEvents[0].SongPosition == first
-        && snapshot.KeyEvents[1].KeyCode == 8 && owner.KeyEvents[1].SongPosition == late,
-        "RFIX11S 新录制写盘前按采集顺序校正轻微回退，保留录制原始值");
+    Check(snapshot.KeyEvents[1].SongPosition == late && snapshot.KeyEvents[0].SongPosition == first
+        && snapshot.KeyEvents[1].KeyCode == 8 && owner.KeyEvents[1].SongPosition == late
+        && !ReferenceEquals(owner.KeyEvents[1], snapshot.KeyEvents[1]),
+        "RFIX11S 新录制保存快照独立保留微秒回退的原始时间");
     // 旧录制可能跨帧回退数毫秒，也可能在歌曲时钟重置后才恢复。
     const double peak = 15.1050791194737;
     const double backstep = 15.101756419473702;
@@ -1256,11 +1273,10 @@ static void CheckEventClockJitter() {
     owner.KeyEvents[2].SongPosition = peak - 39.70632;
     owner.KeyEvents.Add(new KeyEvent { SongPosition = peak + 1, KeyCode = 84, IsPressed = true });
     var legacy = ReplayReadOperation.Start(Encode(), "legacy.psprp").GetAwaiter().GetResult();
-    var reversed = owner.SnapshotForSave();
     bool MatchesKeys(List<KeyEvent> keys) => keys?.Count == 4 && keys[0].SongPosition == peak
         && keys[1].SongPosition == peak && keys[2].SongPosition == peak && keys[3].SongPosition == peak + 1
         && keys[1].KeyCode == 8 && keys[1].IsPressed && keys[2].KeyCode == 8 && !keys[2].IsPressed;
-    Check(MatchesKeys(legacy.Data?.KeyEvents) && MatchesKeys(reversed.KeyEvents)
+    Check(MatchesKeys(legacy.Data?.KeyEvents)
         && legacy.Data.KeyEvents[1].RecordedSongPosition == backstep
         && legacy.Data.KeyEvents[2].RecordedSongPosition == peak - 39.70632
         && owner.KeyEvents[1].SongPosition == backstep && owner.KeyEvents[2].SongPosition == peak - 39.70632,
@@ -1269,11 +1285,18 @@ static void CheckEventClockJitter() {
     owner.CursorTrack[0].SongPosition = -0.5;
     owner.CursorTrack.Add(new CursorSample { SongPosition = -0.68775, X = 0.25f, Y = 0.75f });
     owner.CursorTrack.Add(new CursorSample { SongPosition = 0.25, X = 0.75f, Y = 0.25f });
-    var track = owner.SnapshotForSave().CursorTrack;
-    Check(track.Count == 3 && track[0].SongPosition == -0.5 && track[1].SongPosition == -0.5
+    var save = new ReplaySaveOperation(owner.SnapshotForSave(), Root, "safe", true, false, false, null);
+    save.Start();
+    if (!Wait(() => save.IsCompleted) || !save.Success) throw new IOException("保存回退录制失败 " + save.Error);
+    var reopened = ReplayReadOperation.Start(save.SavedPath).GetAwaiter().GetResult();
+    var saved = reopened.Data == null ? null : DecodeSaved(save.SavedPath);
+    var track = saved?.CursorTrack;
+    Check(track?.Count == 3 && track[0].SongPosition == -0.5 && track[1].SongPosition == -0.68775
         && track[1].X == 0.25f && track[1].Y == 0.75f && track[2].SongPosition == 0.25
-        && owner.CursorTrack[1].SongPosition == -0.68775,
-        "RFIX11C 新录制只在保存快照校正光标回退，保留负时间与坐标");
+        && owner.CursorTrack[1].SongPosition == -0.68775 && saved.KeyEvents[1].SongPosition == backstep
+        && saved.KeyEvents[2].SongPosition == peak - 39.70632 && MatchesKeys(reopened.Data.KeyEvents)
+        && reopened.Data.CursorTrack[1].SongPosition == -0.5,
+        "RFIX11C 新录制落盘保留按键和光标原始时间，重新加载时校正调度时间 " + reopened.Error);
 
     string legacyPath = Path.Combine(Root, "legacy.sprp");
     File.WriteAllBytes(legacyPath, ReplayCrypto.EncryptCore(Encode()));

@@ -551,7 +551,7 @@ static class ManagedInput
     __HOTKEY_MEMBERS__
 }
 static class KeyViewerBridge { public static int CachedNativeVk(KeyCode key) => (int)key - 170; }
-static class AsyncInputInjector { public static bool Injectable, Healthy = true; public static List<ushort> Injected = new List<ushort>(); public static bool Inject(ushort key, bool pressed, double time, out long ticks) { Injected.Add(key); ticks=100; return true; } }
+static class AsyncInputInjector { public static bool Injectable, Healthy = true; public static List<ushort> Injected = new List<ushort>(); public static bool Inject(ushort key, bool pressed, double time, out long ticks, double? recordedTime) { Injected.Add(key); ticks=100; return true; } }
 class Patch_MirrorEchoSuppressor { }
 namespace PatchShared { static class SpectrePatchHub { public static bool IsApplied(Type type) => true; } }
 static class KeyboardSimulation { public struct INPUT { public ushort Key; } public static List<ushort> Sent = new List<ushort>(); public static INPUT MakeInput(byte key, bool pressed, bool extended) => new INPUT { Key = key }; public static void SendInputs(List<INPUT> inputs) { foreach (var input in inputs) Sent.Add(input.Key); } }

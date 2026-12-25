@@ -651,9 +651,9 @@ internal static class ReplayDecoder
         replayData.SpVersion = m.SpVersion;
 
         // 偏好写回直接重编码 Replay。只在转成播放数据时校正时间，保留文件里的原始采样。
-        replayData.KeyEvents = ReplayData.CopyKeyEvents(replay.KeyEvents);
+        replayData.KeyEvents = ReplayData.PlaybackKeys(replay.KeyEvents);
         replayData.HitSnapshots = replay.HitSnapshots;
-        replayData.CursorTrack = ReplayData.CopyCursorTrack(replay.CursorTrack);
+        replayData.CursorTrack = ReplayData.PlaybackCursor(replay.CursorTrack);
         replayData.KeybdAudio = replay.KeybdAudio;
         replayData.KeybdPrefs = replay.KeybdPrefs;
         return replayData;
