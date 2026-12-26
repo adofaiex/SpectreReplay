@@ -318,6 +318,7 @@ $followupExpected = @{
     'MUT-RFIX13-OVERLAP' = 'RFIX13M'; 'MUT-RFIX13-RESET' = 'RFIX13C'
     'MUT-RFIX13-LATE' = 'RFIX13L'; 'MUT-RFIX13-SEEK' = 'RFIX13S'; 'MUT-RFIX13-CHECKPOINT' = 'RFIX13P'
     'MUT-RFIX13-PULSE' = 'RFIX13K'
+    'MUT-RFIX13-ZERO' = 'RFIX13Z'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -7118,6 +7119,11 @@ switch ($Which) {
     'MUT-RFIX13-SEEK' {
         Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
         ReplaceAfter 'Features/Replay/Runtime/ReplayPlayer.cs' 'private static void RebuildHeldInputs' 'ev.SongPosition < _gameplayStart || ManagedInput.Countdown.Owns(ev.KeyCode)' 'ManagedInput.Countdown.Owns(ev.KeyCode)'
+    }
+    'MUT-RFIX13-ZERO' {
+        # 恢复倒计时按下帧的默认零值，首次 Clear 前第 0 帧会误亮。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'int[] DownFrame = CreateFrameStamps();' 'int[] DownFrame = new int[256];'
     }
     'MUT-RFIX13-PULSE' {
         Backup 'Features/Replay/Runtime/KeyViewerBridge.cs'

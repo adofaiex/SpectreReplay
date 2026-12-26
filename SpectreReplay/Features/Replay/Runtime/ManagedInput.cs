@@ -40,9 +40,18 @@ internal static class ManagedInput
     private static readonly ushort[] SourceVk = new ushort[256];
     private static readonly int[] HeldSourceCount = new int[256];
     // 帧戳：值为「事件发生在哪一帧」。int.MaxValue = 从未发生。
-    private static readonly int[] PressedFrame = new int[256];
+    private static readonly int[] PressedFrame = CreateFrameStamps();
     private static readonly int[] PressCountFrame = new int[256];
-    private static readonly int[] ReleasedFrame = new int[256];
+    private static readonly int[] ReleasedFrame = CreateFrameStamps();
+
+    private static int[] CreateFrameStamps()
+    {
+        // 首次查询可能早于 Clear()，帧号 0 也可以有真实按键。
+        var frames = new int[256];
+        Array.Fill(frames, int.MaxValue);
+        return frames;
+    }
+
     private struct TickEvent
     {
         internal ushort Vk;
@@ -105,7 +114,7 @@ internal static class ManagedInput
     {
         private static readonly ushort[] Target = new ushort[256];
         private static readonly int[] HoldCount = new int[256];
-        private static readonly int[] DownFrame = new int[256];
+        private static readonly int[] DownFrame = CreateFrameStamps();
 
         internal static bool Owns(ushort source) => source < Target.Length && Target[source] != 0;
         internal static bool IsHeld(ushort vk) => vk < HoldCount.Length && HoldCount[vk] > 0;

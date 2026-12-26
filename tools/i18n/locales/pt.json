@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Permite usar F9 para salvar a tentativa atual manualmente, inclusive no meio de um treino.",
     "record.cancelsave.tip": "Descarta com uma tecla a tentativa pendente de salvar. Se desativar isto, a tecla abaixo não faz nada.",
     "record.asyncinput.tip": "Lê as teclas da entrada assíncrona do jogo para timestamps mais precisos. A opção de entrada assíncrona do jogo precisa estar ativada primeiro, ou isto não fará nada.",
-    "record.keybd.record.tip": "Grava o som das teclas com o microfone. Desativar descarta o áudio atual. Reativar inicia uma nova gravação.",
+    "record.keybd.record.tip": "O microfone grava o som das teclas e pode captar conversas próximas. Com a sincronização do Steam Cloud ativa, a gravação é enviada com o replay. Desativar a gravação descarta o áudio atual. Reativá-la inicia uma nova gravação.",
     "record.keybd.volume.tip": "Volume do som de teclado durante a reprodução. 0 = mudo.",
     "record.keybd.offset.tip": "Calibra o som de teclado como um todo: negativo se estiver adiantado, positivo se atrasado, em milissegundos.",
     "record.savekey.tip": "Atalho para salvar esta tentativa, F9 por padrão. Clique nele e pressione qualquer tecla para reatribuir.",

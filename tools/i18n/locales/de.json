@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Ermöglicht F9 zum manuellen Speichern des aktuellen Durchlaufs, auch mitten im Üben.",
     "record.cancelsave.tip": "Verwirft mit einer Taste das ausstehende Speichern des aktuellen Durchlaufs. Ist die Option aus, tut die Taste unten nichts.",
     "record.asyncinput.tip": "Liest Tasten aus der asynchronen Eingabe des Spiels für genauere Zeitstempel. Die Option für asynchrone Eingabe im Spiel muss zuerst aktiviert sein, sonst bewirkt dies stillschweigend nichts.",
-    "record.keybd.record.tip": "Nimmt Tastengeräusche über das Mikrofon auf. Ausschalten verwirft die aktuelle Tonaufnahme. Erneutes Einschalten startet eine neue.",
+    "record.keybd.record.tip": "Das Mikrofon nimmt Tastengeräusche und möglicherweise Gespräche in der Nähe auf. Bei aktiver Steam-Cloud-Synchronisierung wird die Aufnahme mit dem Replay hochgeladen. Beim Ausschalten wird die laufende Aufnahme verworfen. Erneutes Einschalten startet eine neue.",
     "record.keybd.volume.tip": "Lautstärke des Tastaturklangs während der Wiedergabe. 0 = stumm.",
     "record.keybd.offset.tip": "Kalibriert den Tastaturklang als Ganzes: negativ, wenn er zu früh kommt, positiv, wenn er zu spät kommt, in Millisekunden.",
     "record.savekey.tip": "Tastenkürzel zum Speichern dieses Durchlaufs, standardmäßig F9. Klicke darauf und drücke eine beliebige Taste, um es neu zu belegen.",

@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Włącz F9 do ręcznego zapisu bieżącej próby, także próby w trakcie ćwiczenia.",
     "record.cancelsave.tip": "Odrzuca skrótem oczekujący zapis bieżącej próby. Po wyłączeniu skrót poniżej nic nie robi.",
     "record.asyncinput.tip": "Czytaj klawisze z asynchronicznego wejścia gry dla dokładniejszych znaczników czasu. Najpierw trzeba włączyć tę opcję w ustawieniach gry, inaczej nic się nie stanie.",
-    "record.keybd.record.tip": "Nagrywa dźwięk klawiszy przez mikrofon. Wyłączenie odrzuca bieżące nagranie, a ponowne włączenie rozpoczyna nowe.",
+    "record.keybd.record.tip": "Mikrofon nagrywa dźwięki klawiszy i może też wychwycić rozmowy w pobliżu. Przy włączonej synchronizacji ze Steam Cloud nagranie jest przesyłane razem z powtórką. Wyłączenie nagrywania usuwa bieżące nagranie, a ponowne włączenie rozpoczyna nowe.",
     "record.keybd.volume.tip": "Głośność dźwięku klawiatury podczas odtwarzania. 0 = wyciszone.",
     "record.keybd.offset.tip": "Kalibruje dźwięk klawiatury całościowo: ujemne, jeśli jest za wczesny, dodatnie, jeśli za późny, w milisekundach.",
     "record.savekey.tip": "Skrót do zapisania tej próby, domyślnie F9. Kliknij go, a potem naciśnij dowolny klawisz, aby przypisać na nowo.",

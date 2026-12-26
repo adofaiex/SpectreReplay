@@ -549,7 +549,7 @@
     "record.manualsave.tip": "允許按 F9 手動保存目前這一局——練到一半也能存。",
     "record.cancelsave.tip": "用快捷鍵放棄目前這一局待存的回放。關掉這一項，下面那個快捷鍵就整條失效。",
     "record.asyncinput.tip": "從遊戲的非同步輸入系統取按鍵，時間戳更準。需要先在遊戲設定裡開啟非同步輸入，否則勾了也不生效。",
-    "record.keybd.record.tip": "使用麥克風錄製鍵盤音。途中關閉會捨棄這段錄音，再開啟時會重新起錄。",
+    "record.keybd.record.tip": "麥克風會錄下鍵盤音，也可能錄到周圍的談話聲。開啟 Steam 雲端同步後，錄音會隨回放上傳。途中關閉錄音會捨棄目前的錄音，再次開啟時重新錄製。",
     "record.keybd.volume.tip": "鍵盤音在回放裡的音量。0 = 靜音。",
     "record.keybd.offset.tip": "校準鍵盤音整體的早晚偏移：偏早就往負調，偏晚往正調，單位毫秒。",
     "record.savekey.tip": "手動保存本局的快捷鍵，預設 F9。點一下它再按任意鍵即可改綁。",

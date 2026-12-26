@@ -2248,8 +2248,8 @@
  },
  {
   "key": "record.keybd.record.tip",
-  "zh": "使用麦克风录制键盘音。中途关闭会丢弃当前录音，再开启时会重新起录。",
-  "en": "Use the microphone to record key sounds. Turning this off discards the current recording. Turning it back on starts a new one."
+  "zh": "麦克风会录下键盘音，也可能录到周围的说话声。开启 Steam 云同步后，录音会随回放上传。中途关闭录音会丢弃当前录音，再开启时重新录制。",
+  "en": "The microphone records keystrokes and may pick up nearby conversations. With Steam Cloud sync on, the recording uploads with the replay. Turning recording off discards the current take. Turning it back on starts a new one."
  },
  {
   "key": "record.keybd.volume.tip",

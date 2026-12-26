@@ -315,6 +315,7 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
             + "\n" + string.Join("\n", new[] { "Note", "TrackSource", "Clear", "Restore", "ClearNativeEvents", "SnapshotHeld", "IsHeldVk", "Count", "Append", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "TryGetNativeTickPresses", "MatchesNativeTick", "MarkNativeKeysForCleanup", "ClearFailedNativeKeys", "ToNativeVk" }.Select(n => Method(managed,n)))
             + "\n" + Method(managed, "MarkNativeKeyForCleanup")
             + "\n" + Method(managed, "OrderInjectionTick")
+            + "\n" + Method(managed, "CreateFrameStamps")
             + "\n" + Method(managed, "WasPressedThisFrame")
             + "\n" + Method(managed, "IsGameplayHeld")
             + "\n" + managed.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "Countdown")
@@ -343,6 +344,21 @@ using Key = KeyEvent;
 public static class Fixture {
 __CHECKS__
 public static string[] Run(){
+ // 首次查询可能早于首次播放和 Clear()，第 0 帧也允许真实按键。
+ int previousFrame = Time.frameCount;
+ Time.frameCount = 0;
+ bool idle = !ManagedInput.WasPressedThisFrame(81) && !KeyViewerBridge.Query(KeyCode.Q)
+     && ManagedInput.Count(ButtonState.WentDown) == 0 && ManagedInput.Count(ButtonState.WentUp) == 0;
+ ManagedInput.Countdown.Track(81, 81, true, out _);
+ ManagedInput.Countdown.Track(81, 81, false, out _);
+ ManagedInput.Note(87, true, 87, out _, out _);
+ Check(idle && ManagedInput.WasPressedThisFrame(81) && KeyViewerBridge.Query(KeyCode.Q)
+     && ManagedInput.WasPressedThisFrame(87) && ManagedInput.Count(ButtonState.WentDown) == 1
+     && ManagedInput.Count(ButtonState.WentUp) == 0,
+     "RFIX13Z 首次清理前第 0 帧只报告真实按键，预备短按只驱动键显");
+ Time.frameCount = previousFrame;
+ ManagedInput.Clear();
+ Edges.Reset();
  foreach(ushort mapped in new ushort[]{0,27,70}){
   ManagedInput.Clear(); CurrKeyState=new byte[256]; Settings.Hotkey=0;
   Feed(true,65,65,true); Settings.Hotkey=70; Feed(false,65,mapped,false);
