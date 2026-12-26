@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using UnityFileDialog;
 using UnityEngine;
 
 namespace SpectreReplay.Ui
@@ -744,26 +743,29 @@ namespace SpectreReplay.Ui
                             && enabled && i != current) onChange(i);
                     }
                 }
-                else if (Gui.DropdownTrigger(modernShown, menuW, anim) && enabled)
-                    _openRow = isOpen ? -1 : modernSeq;
-                GUILayout.EndHorizontal();
-                if (!inline && anim > 0.001f && enabled)
+                else
                 {
-                    GUILayout.Space(Mathf.Round(6f * anim));
-                    GUILayout.BeginHorizontal();
-                    GUILayout.FlexibleSpace();
-                    Gui.BeginDropdownMenu(menuW, anim);
-                    for (int i = 0; i < options.Length; i++)
+                    // 按钮与选项共用右列，左侧说明换行时只影响整行高度。
+                    GUILayout.BeginVertical(GUILayout.Width(menuW));
+                    if (Gui.DropdownTrigger(modernShown, menuW, anim) && enabled)
+                        _openRow = isOpen ? -1 : modernSeq;
+                    if (anim > 0.001f && enabled)
                     {
-                        if (Gui.DropdownOption(options[i], i == current, anim) && isOpen && enabled)
+                        GUILayout.Space(Mathf.Round(6f * anim));
+                        Gui.BeginDropdownMenu(menuW, anim);
+                        for (int i = 0; i < options.Length; i++)
                         {
-                            _openRow = -1;
-                            if (i != current) onChange(i);
+                            if (Gui.DropdownOption(options[i], i == current, anim) && isOpen)
+                            {
+                                _openRow = -1;
+                                if (i != current) onChange(i);
+                            }
                         }
+                        Gui.EndDropdownMenu();
                     }
-                    Gui.EndDropdownMenu();
-                    GUILayout.EndHorizontal();
+                    GUILayout.EndVertical();
                 }
+                GUILayout.EndHorizontal();
                 Gui.EndModernRow();
                 return;
             }
@@ -1324,7 +1326,7 @@ namespace SpectreReplay.Ui
             _pickOutDirPending = false;
             try
             {
-                // 与保存目录同理：FileBrowser.PickFolder 是**阻塞式原生模态框**，
+                // 与保存目录同理：FolderPicker.PickFolder 是**阻塞式原生模态框**，
                 // 在 IMGUI 的 Layout/Repaint 趟里直接弹会让事件队列配对错位。
                 QueueOutDirPick();
             }
@@ -1357,7 +1359,7 @@ namespace SpectreReplay.Ui
             {
                 string start = string.IsNullOrEmpty(Settings.RenderOutputDir)
                     ? Settings.SavePath : Settings.RenderOutputDir;
-                string dir = FileBrowser.PickFolder(start, null, null, Loc.T("render.outdir.pick"));
+                string dir = FolderPicker.PickFolder(start, Loc.T("render.outdir.pick"));
                 if (string.IsNullOrEmpty(dir) || version != _outDirPickVersion || !Settings.RenderOn)
                 {
                     return;   // 玩家取消或恢复配置/关闭功能已作废本次请求：保持原样

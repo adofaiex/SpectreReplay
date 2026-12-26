@@ -138,7 +138,9 @@ internal static class KeyViewerBridge
         // Held[] 存的是映射后的键码，这里不能再查 Settings.key_code_convert，
         // 否则同一张表被当成反向表用，映射过的那颗键会顶着原键码亮。
         ushort index = ToNativeVk(code);
-        if (index != 0 && ManagedInput.IsHeldVk(index)) __result = true;
+        // 同帧按下又松开的预备键也应闪亮一帧，供只轮询 GetKey 的键显读取。
+        if (index != 0 && (ManagedInput.IsHeldVk(index) || ManagedInput.Countdown.WasPressed(index)))
+            __result = true;
     }
 
     // ── KeyCode → 原生 VK 静态缓存 ───────────────────────────────

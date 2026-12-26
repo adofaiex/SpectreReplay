@@ -631,12 +631,23 @@ namespace SpectreReplay.Ui
             Gui.FillRounded(area, Scrim, Gui.PanelRadius);
             var caption = new Rect(Gap * 2f, Gap, area.width - TitleHeight - Gap * 4f, TitleHeight);
             var close = new Rect(area.xMax - TitleHeight - Gap, Gap, TitleHeight, TitleHeight);
-            var grip = ResizeGrip(area);
             GUI.Label(caption, Loc.Brand, _caption);
             if (GUI.Button(close, "×", Gui.QuietButtonStyle)) Close();
-            for (int i = 0; i < 3; i++)
-                Gui.Fill(new Rect(grip.xMax - 5f - i * 3f, grip.yMax - 4f, 2f, 2f + i * 3f), Quiet);
+            if (Event.current.type != EventType.Repaint) return;
 
+            // 从圆角内侧向左上排六个点，整个缩放热区仍由 ResizeGrip 决定。
+            var grip = ResizeGrip(area);
+            const float dot = 2.5f, step = 5f;
+            float inset = Gui.PanelRadius * 0.5f + dot;
+            Color color = Quiet;
+            for (int row = 0; row < 3; row++)
+            {
+                for (int column = 0; column < 3 - row; column++)
+                {
+                    var mark = new Rect(grip.xMax - inset - column * step, grip.yMax - inset - row * step, dot, dot);
+                    Gui.FillRounded(mark, color, dot * 0.5f);
+                }
+            }
         }
 
         private void DrawWindowShadow(float opacity)

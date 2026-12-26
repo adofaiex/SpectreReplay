@@ -231,6 +231,8 @@ namespace UiPreview
                 return RenderWindowCheck.Run();
             if (args.Length == 1 && args[0] == "--shipping-ui")
                 return ShippingUiCheck.Run();
+            if (args.Length == 1 && args[0] == "--replay-input")
+                return ShippingReplayCheck.RunInput();
             if (args.Length == 1 && args[0] == "--replay-fixes")
                 return ReplayFixCheck.Run() + ShippingReplayCheck.Run() + RenderFeatureCheck.Run() + AudioRepairCheck.Run();
             if (args.Length == 1 && args[0] == "--render-pipeline")

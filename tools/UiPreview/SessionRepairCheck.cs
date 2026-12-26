@@ -32,7 +32,7 @@ internal static class SessionRepairCheck
             var inputMembers = managed.Members.Where(m => m is FieldDeclarationSyntax f &&
                 (f.Declaration.Variables.Any(v => new[] { "Held", "SourceHeld", "SourceVk", "HeldSourceCount", "PressedFrame", "PressCountFrame", "ReleasedFrame", "_heldCount", "_loggedFirstInjection", "_takeoverFrame", "_takeover", "InjectedEvents", "NativeFallbackTicks", "CollisionPressSource", "_nativeTickContext", "NativeHeld", "NativeHeldTick", "FailedNativeReleases", "PhysicalKeySnapshot" }.Contains(v.Identifier.ValueText))))
                 .Select(m => m.ToString());
-            var inputMethods = new[] { "Note", "TrackSource", "Clear", "SnapshotHeld", "IsHeldVk", "Count", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "ClearNativeEvents", "ClearFailedNativeKeys", "TryGetNativeTickPresses", "MatchesNativeTick" }
+            var inputMethods = new[] { "CreateFrameStamps", "Note", "TrackSource", "Clear", "SnapshotHeld", "IsHeldVk", "Count", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "ClearNativeEvents", "ClearFailedNativeKeys", "TryGetNativeTickPresses", "MatchesNativeTick" }
                 .Select(name => managed.Members.OfType<MethodDeclarationSyntax>()
                     .Single(m => m.Identifier.ValueText == name).ToString());
             var asyncState = Parse(projectDir, "State/SpectreState.cs");
@@ -60,7 +60,8 @@ internal static class SessionRepairCheck
                 .Replace("__API_HAS__", hasLoaded.ToString().Replace("SpectreState.", "", StringComparison.Ordinal), StringComparison.Ordinal)
                 .Replace("__API_INFO__", info.ToString().Replace("SpectreState.", "", StringComparison.Ordinal), StringComparison.Ordinal)
                 .Replace("__INPUT_FIELDS__", string.Join("\n", inputMembers) + "\n" + string.Join("\n", managed.Members.OfType<StructDeclarationSyntax>().Where(s => s.Identifier.ValueText == "TickEvent")), StringComparison.Ordinal)
-                .Replace("__INPUT_METHODS__", string.Join("\n", inputMethods), StringComparison.Ordinal)
+                .Replace("__INPUT_METHODS__", string.Join("\n", inputMethods) + "\n"
+                    + managed.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "Countdown"), StringComparison.Ordinal)
                 .Replace("__ASYNC_TOGGLE__", asyncToggle.ToString(), StringComparison.Ordinal)
                 .Replace("__CLOUD_APPLY__", cloudApply.ToString(), StringComparison.Ordinal)
                 .Replace("__RECORD_TOGGLE__", "private static void RecordToggle(bool v) "

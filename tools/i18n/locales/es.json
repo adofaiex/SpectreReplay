@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Permite guardar la partida actual manualmente con F9, incluso a mitad de un entrenamiento.",
     "record.cancelsave.tip": "Descarta con una tecla la partida pendiente de guardar. Si lo desactivas, la tecla de abajo no hace nada.",
     "record.asyncinput.tip": "Lee las teclas de la entrada asíncrona del juego para tener marcas de tiempo más precisas. Primero debe estar activada la opción de entrada asíncrona del juego, o esto no hará nada.",
-    "record.keybd.record.tip": "Graba las pulsaciones con el micrófono. Si desactivas esta opción, se descarta la grabación actual. Al reactivarla empieza una nueva.",
+    "record.keybd.record.tip": "El micrófono graba las pulsaciones y puede captar conversaciones cercanas. Si activas la sincronización con Steam Cloud, la grabación se sube con la repetición. Al desactivar la grabación se descarta la toma actual. Al reactivarla empieza una nueva.",
     "record.keybd.volume.tip": "Volumen del sonido de teclado durante la reproducción. 0 = silenciado.",
     "record.keybd.offset.tip": "Calibra el sonido de teclado en conjunto: negativo si suena pronto, positivo si suena tarde, en milisegundos.",
     "record.savekey.tip": "Atajo para guardar esta partida; F9 por defecto. Haz clic en él y pulsa cualquier tecla para reasignarlo.",

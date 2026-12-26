@@ -312,6 +312,13 @@ $followupExpected = @{
     'MUT-RFIX05-RETRY' = 'RFIX05K'; 'MUT-RFIX05-RESTORE' = 'RFIX05C'; 'MUT-RFIX05-ASYNC' = 'RFIX05A'; 'MUT-RFIX05-SAVE-CLEANUP' = 'RFIX05S'
     'MUT-RFIX04-CANCEL' = 'RFIX04V'
     'MUT-RFIX09-RESUME' = 'RFIX09R'; 'MUT-KBD-WAV-BUDGET' = 'KBD-WAV-BUDGET'
+    'MUT-RFIX12-WEAK' = 'RFIX12W'; 'MUT-RFIX12-SILENT' = 'RFIX12S'
+    'MUT-RFIX12-LONG' = 'RFIX12L'
+    'MUT-RFIX13-DISPLAY' = 'RFIX13D'; 'MUT-RFIX13-RELEASE' = 'RFIX13U'
+    'MUT-RFIX13-OVERLAP' = 'RFIX13M'; 'MUT-RFIX13-RESET' = 'RFIX13C'
+    'MUT-RFIX13-LATE' = 'RFIX13L'; 'MUT-RFIX13-SEEK' = 'RFIX13S'; 'MUT-RFIX13-CHECKPOINT' = 'RFIX13P'
+    'MUT-RFIX13-PULSE' = 'RFIX13K'
+    'MUT-RFIX13-ZERO' = 'RFIX13Z'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -373,6 +380,14 @@ $followupExpected = @{
     'MUT-AP15' = 'AP15'; 'MUT-AP16' = 'AP10'
     'MUT-AP17' = 'AP12'
     'MUT-RB09' = 'RB09'; 'MUT-RB10' = 'RB10'; 'MUT-RB11' = 'RB11'
+    'MUT-U6' = 'UI-FOLDER-SAVE'; 'MUT-U7' = 'UI-FOLDER-OUTPUT'
+    'MUT-UI-RF-FOLDER-UFB' = 'UI-FOLDER-SAVE|UI-FOLDER-OUTPUT'
+    'MUT-UI-RF-FOLDER-START' = 'UI-FOLDER-SAVE|UI-FOLDER-OUTPUT'
+    'MUT-UI-RF-FOLDER-STALE' = 'UI-FOLDER-STALE'
+    'MUT-UI-RF-FOLDER-CANCEL' = 'UI-FOLDER-CANCEL'
+    'MUT-UI-RF-FOLDER-FILE' = 'UI-FOLDER-FILE'
+    'MUT-UI-RF-FOLDER-MODE' = 'UI-FOLDER-MODE'
+    'MUT-UI-RF-FOLDER-OTHER' = 'UI-FOLDER-OTHER'
     'MUT-UI-RF-RENDER' = 'UI-RF-RENDER'; 'MUT-UI-RF-RENDER-PAINT' = 'UI-RF-RENDER'
     'MUT-UI-RF-SECTION' = 'UI-RENDER-SECTIONS'
     'MUT-UI-RF-TYPING' = 'UI-RF-TYPING'
@@ -383,6 +398,8 @@ $followupExpected = @{
     'MUT-UI-RF-HOTKEY-CAPTURE' = 'UI-RF-HOTKEY-CAPTURE'
     'MUT-UI-RF-MENU-HOVER' = 'UI-MENU-HOVER-ROUND'
     'MUT-UI-RF-ROW-GLASS' = 'UI-ROW-GLASS'
+    'MUT-UI-RF-DROPDOWN-ANCHOR' = 'UI-DROPDOWN-ANCHOR'
+    'MUT-UI-RF-WINDOW-GRIP' = 'UI-WINDOW-GRIP'
     'MUT-UI-RF-REPLAY-PERF' = 'UI-REPLAY-LIST-PERF'
     'MUT-UI-RF-INK' = 'UI-RF-INK'; 'MUT-UI-RF-SCROLL' = 'UI-RF-SCROLL'
     'MUT-UI-RF-OPEN' = 'UI-WINDOW-STEP'; 'MUT-UI-RF-CLOSE' = 'SU25'
@@ -417,7 +434,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
         '^MUT-(CURSOR-LEGACY|KEY-TIME)$' { 'all'; break }
-        '^MUT-(SG08|UIR10|BD22|U36|U37|U39|KBD-WAV-BUDGET)$' { 'all'; break }
+        '^MUT-(SG08|UIR10|BD22|U6|U7|U36|U37|U39|KBD-WAV-BUDGET)$' { 'all'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -772,23 +789,14 @@ switch ($Which) {
         SetLines 'State\SpectreState.cs' $ls
     }
     'MUT-U6' {
-        # ④：把阻塞式原生选择框**搬回画控件的方法体里**（不再 Defer）。
-        #    这是本行最容易被写成的形态——"点了就弹框"读起来最直观。
-        #    但它是在 IMGUI 的 Layout/Repaint 那一趟中途钻进原生模态窗，
-        #    事件队列配对会错位。判据 ④ 必须因此变红。
-        #    做法：把 Defer 调用换成直接调用，同时保证 PickFolder 仍出现在
-        #    **画控件的方法体**里（判据靠"宿主方法名"识别，所以必须搬进去）。
-        Backup 'Pages\Pages.cs'
-        ReplaceExact 'Pages\Pages.cs' '                MainThread.Defer(PickSaveDirDeferred);' '                FileBrowser.PickFolder(SaveDirText(), null, null, null);'
+        # ④：在 IMGUI 同步弹出回放目录选择框。
+        Backup 'Pages/RecordPage.cs'
+        ReplaceExact 'Pages/RecordPage.cs' 'MainThread.Defer(() => PickSaveDirDeferred(version));' 'PickSaveDirDeferred(version);'
     }
     'MUT-U7' {
-        # ④b：同一形态的**第二个调用点**（渲染输出目录的选择框在 OnGui.RowInput 里）。
-        #     做法与 U6 相同：把 Defer 换成直接调用，让 PickFolder 落在
-        #     **画控件的方法体**（RowInput）里。
-        #     这条单独存在，是因为 U6 只覆盖 Pages.cs——判据 ④ 只查一个文件的话，
-        #     后加的那个调用点根本不会被拦（这正是"修了 A 处忘了 B 处"的形态）。
-        Backup 'Ui\OnGui.cs'
-        ReplaceExact 'Ui\OnGui.cs' '                MainThread.Defer(PickOutDirDeferred);' '                FileBrowser.PickFolder(Settings.SavePath, null, null, null);'
+        # ④b：渲染输出目录的入口同样需要延迟到 Update。
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' 'MainThread.Defer(() => PickOutDirDeferred(version));' 'PickOutDirDeferred(version);'
     }
     'MUT-U8' {
         # ⑤：把输入框底色改回**比卡片更暗**——就是 2026-10-12 用户报「键控还是黑的」
@@ -5186,6 +5194,34 @@ switch ($Which) {
         Backup 'Ui/OnGui.cs'
         ReplaceExact 'Ui/OnGui.cs' 'if (!onlyPending || Settings.ConfigSavePending || !File.Exists(Path.Combine(Main.Loader.Path, "Configs.json")))' 'if (true)'
     }
+    'MUT-UI-RF-FOLDER-UFB' {
+        Backup 'Ui/FolderPicker.cs'
+        ReplaceExact 'Ui/FolderPicker.cs' '? WindowsDialog.Pick(initial, title)' '? FileBrowser.PickFolder(initial, null, null, title)'
+    }
+    'MUT-UI-RF-FOLDER-START' {
+        Backup 'Ui/FolderPicker.cs'
+        ReplaceExact 'Ui/FolderPicker.cs' 'string initial = ExistingDirectory(start);' 'string initial = start;'
+    }
+    'MUT-UI-RF-FOLDER-STALE' {
+        Backup 'Pages/RecordPage.cs'
+        ReplaceExact 'Pages/RecordPage.cs' 'if (string.IsNullOrEmpty(dir) || version != _saveDirPickVersion || is_recording)' 'if (string.IsNullOrEmpty(dir) || version != _saveDirPickVersion)'
+    }
+    'MUT-UI-RF-FOLDER-CANCEL' {
+        Backup 'Ui/FolderPicker.cs'
+        ReplaceExact 'Ui/FolderPicker.cs' 'if (string.IsNullOrWhiteSpace(selected)) return null;' 'if (string.IsNullOrWhiteSpace(selected)) return initial;'
+    }
+    'MUT-UI-RF-FOLDER-FILE' {
+        Backup 'Ui/FolderPicker.cs'
+        ReplaceExact 'Ui/FolderPicker.cs' 'if (!Directory.Exists(selected))' 'if (!Directory.Exists(selected) && !File.Exists(selected))'
+    }
+    'MUT-UI-RF-FOLDER-MODE' {
+        Backup 'Ui/FolderPicker.cs'
+        ReplaceExact 'Ui/FolderPicker.cs' 'options | PickFolders | ForceFileSystem' 'options | ForceFileSystem'
+    }
+    'MUT-UI-RF-FOLDER-OTHER' {
+        Backup 'Ui/FolderPicker.cs'
+        ReplaceExact 'Ui/FolderPicker.cs' ': FileBrowser.PickFolder(initial, null, null, title);' ': WindowsDialog.Pick(initial, title);'
+    }
     'MUT-UI-RF-RENDER' {
         Backup 'Pages/RenderPage.cs'
         ReplaceExact 'Pages/RenderPage.cs' '                if (Features.VideoRender.VideoRender.TryStartRender(
@@ -5231,6 +5267,32 @@ switch ($Which) {
     'MUT-UI-RF-ROW-GLASS' {
         Backup 'Ui/Gui.cs'
         ReplaceExact 'Ui/Gui.cs' 'row.a *= 0.58f;' 'row.a *= 1f;'
+    }
+    'MUT-UI-RF-DROPDOWN-ANCHOR' {
+        # 将列表移回整行说明下方，长说明再次把选项推离按钮。
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' '                    if (anim > 0.001f && enabled)' '                    GUILayout.EndVertical();
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    GUILayout.FlexibleSpace();
+                    GUILayout.BeginVertical(GUILayout.Width(menuW));
+                    if (anim > 0.001f && enabled)'
+    }
+    'MUT-UI-RF-WINDOW-GRIP' {
+        # 恢复原来的三笔竖线，长线会伸出下边界。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '            const float dot = 2.5f, step = 5f;
+            float inset = Gui.PanelRadius * 0.5f + dot;
+            Color color = Quiet;
+            for (int row = 0; row < 3; row++)
+            {
+                for (int column = 0; column < 3 - row; column++)
+                {
+                    var mark = new Rect(grip.xMax - inset - column * step, grip.yMax - inset - row * step, dot, dot);
+                    Gui.FillRounded(mark, color, dot * 0.5f);
+                }
+            }' '            for (int i = 0; i < 3; i++)
+                Gui.Fill(new Rect(grip.xMax - 5f - i * 3f, grip.yMax - 4f, 2f, 2f + i * 3f), Quiet);'
     }
     'MUT-UI-RF-REPLAY-PERF' {
         Backup 'Ui/Gui.cs'
@@ -6768,7 +6830,7 @@ switch ($Which) {
     }
     'MUT-HELDVIEW' {
         Backup 'Features/Replay/Runtime/ManagedInput.cs'
-        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'includePendingReleases && FailedNativeReleases[vk]' 'FailedNativeReleases[vk]'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'FailedNativeReleases[vk] : IsHeldVk(vk);' 'FailedNativeReleases[vk] : IsHeldVk(vk) || FailedNativeReleases[vk];'
     }
     'MUT-HELDRETRY' {
         Backup 'Features/Replay/Runtime/ManagedInput.cs'
@@ -7019,6 +7081,58 @@ switch ($Which) {
         Backup 'Features/Replay/Runtime/ReplaySaveOperation.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplaySaveOperation.cs' 'if (!data.KeybdSoundStop.DiscardOwnedFile(owned)) CleanupFailed = true;' 'if (VerifyWav(File.ReadAllBytes(owned), data.KeybdSoundStop.Hash)) data.KeybdSoundStop.DiscardOwnedFile(owned);'
     }
+    'MUT-RFIX12-WEAK' {
+        # RFIX12W 恢复逐样本固定噪声门，轻敲在加密回放保存后会消失。
+        Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
+        ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' 'short[] pcm = ToPcm16(samples);' 'for (int i = 0; i < samples.Length; i++) if (Math.Abs(samples[i]) < 0.0013f) samples[i] = 0f; short[] pcm = ToPcm16(samples);'
+    }
+    'MUT-RFIX12-SILENT' {
+        # RFIX12S 跳过全零块压缩，纯静音应检出异常增大的负载。
+        Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
+        ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' 'if (IsAllZero(pcm, sampleIndex, count))' 'if (count == 0 && IsAllZero(pcm, sampleIndex, count))'
+    }
+    'MUT-RFIX12-LONG' {
+        Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
+        ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' 'CompactBackground(pcm, ref payload, payloadBudget);' '{ }'
+    }
+    'MUT-RFIX13-DISPLAY' {
+        # 退回旧开局逻辑，游标直接跳过预备段。
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceAfter 'Features/Replay/Runtime/ReplayPlayer.cs' '_pendingCountdownEnd = KeyEventIndex;' 'KeyEventIndex = 0;' ''
+    }
+    'MUT-RFIX13-RELEASE' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceAfter 'Features/Replay/Runtime/ReplayPlayer.cs' 'private static void PumpInput(double songPosition' ' || ManagedInput.Countdown.Owns(ev.KeyCode)' ''
+    }
+    'MUT-RFIX13-OVERLAP' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'displayChanged = aggregateChanged && !ManagedInput.Countdown.IsHeld(aggregateVk);' 'displayChanged = aggregateChanged;'
+    }
+    'MUT-RFIX13-RESET' {
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'Countdown.Clear();' ''
+    }
+    'MUT-RFIX13-LATE' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'if (songPosition >= _gameplayStart) KeyEventIndex = _pendingCountdownEnd;' ''
+    }
+    'MUT-RFIX13-SEEK' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceAfter 'Features/Replay/Runtime/ReplayPlayer.cs' 'private static void RebuildHeldInputs' 'ev.SongPosition < _gameplayStart || ManagedInput.Countdown.Owns(ev.KeyCode)' 'ManagedInput.Countdown.Owns(ev.KeyCode)'
+    }
+    'MUT-RFIX13-ZERO' {
+        # 恢复倒计时按下帧的默认零值，首次 Clear 前第 0 帧会误亮。
+        Backup 'Features/Replay/Runtime/ManagedInput.cs'
+        ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' 'int[] DownFrame = CreateFrameStamps();' 'int[] DownFrame = new int[256];'
+    }
+    'MUT-RFIX13-PULSE' {
+        Backup 'Features/Replay/Runtime/KeyViewerBridge.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeyViewerBridge.cs' ' || ManagedInput.Countdown.WasPressed(index)' ''
+    }
+    'MUT-RFIX13-CHECKPOINT' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'listFloors[startTile].entryTimeAfterExtraBeats' 'listFloors[startTile].entryTime'
+    }
     'MUT-KBD-WAV-BUDGET' {
         Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
         ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' 'ResampledCount(fmt.FrameCount, fmt.SampleRate, targetRate)' 'ResampledCount(ReadMono(wavFile, fmt).Length, fmt.SampleRate, targetRate)'
@@ -7242,6 +7356,7 @@ if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
 }
 $runArgs = @('--no-build', '-c', 'Release')
 if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
+elseif ($Which -match '^MUT-RFIX13-' -or $Which -eq 'MUT-HELDVIEW') { $runArgs += @('--', '--replay-input') }
 elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
 elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
 elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }

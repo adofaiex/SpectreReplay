@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Activează F9 pentru a salva manual încercarea curentă, inclusiv una de antrenament la mijloc.",
     "record.cancelsave.tip": "Aruncă printr-o tastă salvarea în așteptare a încercării curente. Dacă dezactivezi asta, tasta de mai jos nu face nimic.",
     "record.asyncinput.tip": "Citește tastele din intrarea asincronă a jocului pentru momente mai precise. Opțiunea de intrare asincronă a jocului trebuie activată mai întâi, altfel nu face nimic.",
-    "record.keybd.record.tip": "Înregistrează sunetul tastelor cu microfonul. Dezactivarea șterge înregistrarea audio curentă. Reactivarea începe una nouă.",
+    "record.keybd.record.tip": "Microfonul înregistrează sunetul tastelor și poate capta conversațiile din jur. Dacă sincronizarea cu Steam Cloud este activă, înregistrarea se încarcă odată cu reluarea. Dezactivarea înregistrării șterge înregistrarea curentă. Reactivarea începe una nouă.",
     "record.keybd.volume.tip": "Volumul sunetului de tastatură în timpul redării. 0 = fără sunet.",
     "record.keybd.offset.tip": "Calibrează sunetul de tastatură în ansamblu: negativ dacă e devreme, pozitiv dacă e târziu, în milisecunde.",
     "record.savekey.tip": "Scurtătură pentru salvarea acestei încercări, implicit F9. Clic pe ea, apoi apasă orice tastă pentru realocare.",

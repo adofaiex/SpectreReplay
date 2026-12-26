@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Cho phép F9 lưu thủ công lượt hiện tại, kể cả lượt luyện tập giữa chừng.",
     "record.cancelsave.tip": "Huỷ bản lưu đang chờ của lượt hiện tại bằng phím tắt. Tắt mục này thì phím tắt bên dưới không làm gì.",
     "record.asyncinput.tip": "Đọc phím từ đầu vào bất đồng bộ của game để có mốc thời gian chính xác hơn. Phải bật tùy chọn này trong cài đặt game trước, nếu không sẽ không có tác dụng.",
-    "record.keybd.record.tip": "Ghi âm tiếng gõ phím bằng micrô. Tắt sẽ bỏ đoạn âm thanh hiện tại. Bật lại sẽ bắt đầu đoạn mới.",
+    "record.keybd.record.tip": "Micrô ghi âm tiếng gõ phím và có thể thu cả tiếng trò chuyện xung quanh. Khi bật đồng bộ Steam Cloud, bản ghi âm sẽ được tải lên cùng bản phát lại. Tắt ghi âm sẽ bỏ bản ghi hiện tại. Bật lại sẽ bắt đầu bản ghi mới.",
     "record.keybd.volume.tip": "Âm lượng âm thanh bàn phím khi phát lại. 0 = tắt tiếng.",
     "record.keybd.offset.tip": "Hiệu chỉnh âm thanh bàn phím toàn bộ: âm nếu sớm, dương nếu muộn, tính bằng mili giây.",
     "record.savekey.tip": "Phím tắt để lưu lượt này, mặc định là F9. Nhấn vào nó rồi nhấn phím bất kỳ để gán lại.",

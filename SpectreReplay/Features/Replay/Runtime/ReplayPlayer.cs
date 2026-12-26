@@ -20,6 +20,8 @@ internal static class ReplayPlayer
     private static bool _mirrorUsedThisPlayback;
     // 首键注入偏差日志的武装位：Start 与 FastForward 各自重新武装
     private static bool _pendingFirstKeyLog = true;
+    private static double _gameplayStart = double.NegativeInfinity;
+    private static int _pendingCountdownEnd;
     // 推进兜底的一次性日志武装位：只在每次回放的第一处兜底打一行（铁律：不许静默
     // 跳过——不兜底就是卡死，兜底了也必须能在日志里看见，否则玩家只会看到"这次又
     // 卡住了"，我们把这条路径改坏也没人发现）。
@@ -43,6 +45,8 @@ internal static class ReplayPlayer
             // 见 scrConductor.cs:352-376），用曲中位置去对齐等于直接跳到文件末尾。
             // 检查点/中途开局的对齐由 Patch_Lifecycle 调 FastForward 负责。
             KeyEventIndex = 0;
+            _gameplayStart = double.NegativeInfinity;
+            _pendingCountdownEnd = 0;
             _pendingFirstKeyLog = true;
             _pendingAdvanceClampLog = true;
             _pendingAdvanceStallLog = true;
@@ -199,6 +203,12 @@ internal static class ReplayPlayer
     {
         if (data == null) return;
 
+        _pendingCountdownEnd = 0;
+        int startTile = data.StartTile ?? 0;
+        _gameplayStart = ADOBase.lm != null && startTile >= 0 && startTile < ADOBase.lm.listFloors.Count
+            ? ADOBase.lm.listFloors[startTile].entryTimeAfterExtraBeats
+            : double.NegativeInfinity;
+
         // 兜底保持 0（从头播），不要落到 Count。
         // PlayIndex = Count 会让 Patch_Playback 的完成判定
         // `PlayIndex >= Count && KeyEventIndex >= Count` 在**开始那一帧**成立，
@@ -254,15 +264,15 @@ internal static class ReplayPlayer
                 + " keyIndex=" + KeyEventIndex + "/" + data.KeyEvents.Count);
         }
 
-        // **开局对齐不许把判定开始前的按键重建成按住态。** 录像的倒计时
-        // （负时间）段是玩家暖手的真实输入，判定未开时游戏本来就不认；
-        // 游标已锚到判定开始，若重建仍从 0 走 Restore，判定开启那一刻仍
-        // 按着的暖手键（实测 Nostalgia：118 条倒计时事件，Q/2/=/Back/Del
-        // 净按住到开局后 2~120ms）会从第一帧起就以「按住」出现在键游——
-        // 正是「刚开始播放就有按键被按下」的来源。开局对齐跳过整段前缀；
-        // 时间轴 seek 等中途跳转保持全前缀恢复，跨游标的长按仍要靠它续上。
+        // 开局先清空键显，避免在第一帧把倒计时结束时的按住态提前点亮。
         int restoreFrom = runStartAlignment ? KeyEventIndex : 0;
         RebuildHeldInputs(restoreFrom);
+        // 仅从录像本身的起点回放预备段。中途检查点前面的事件属于已跳过的玩法。
+        if (runStartAlignment && targetFloor == startTile && KeyEventIndex > 0)
+        {
+            _pendingCountdownEnd = KeyEventIndex;
+            KeyEventIndex = 0;
+        }
         _pendingFirstKeyLog = true;
 
     }
@@ -331,8 +341,11 @@ internal static class ReplayPlayer
                     : (ushort)0;
                 // Hotkeys were recorded in older replays; Restore does not write
                 // a frame stamp, so restoring them would leave them stuck down.
-                if (num == 0 || num == 27 || ManagedInput.IsModHotkey(num)) continue;
-                ManagedInput.Restore(num, ev.IsPressed, ev.KeyCode);
+                if (ev.IsPressed && (num == 0 || num == 27 || ManagedInput.IsModHotkey(num))) continue;
+                if (ev.SongPosition < _gameplayStart || ManagedInput.Countdown.Owns(ev.KeyCode))
+                    ManagedInput.Countdown.Track(ev.KeyCode, num, ev.IsPressed, out _, restore: true);
+                else
+                    ManagedInput.Restore(num, ev.IsPressed, ev.KeyCode);
             }
         }
 
@@ -356,7 +369,7 @@ internal static class ReplayPlayer
         // that remain held after the rebuild.
         for (int vk = 1; vk < CurrKeyState.Length; vk++)
         {
-            if (_mirrorUsedThisPlayback && ManagedInput.IsHeldVk((ushort)vk)) CurrKeyState[vk] = 128;
+            if (_mirrorUsedThisPlayback && ManagedInput.IsGameplayHeld((ushort)vk)) CurrKeyState[vk] = 128;
         }
     }
 
@@ -530,21 +543,17 @@ internal static class ReplayPlayer
         // 时钟是否就绪由调用方的 CurrentSongPosition 判定（ready=false 已在上层返回），
         // 这里拿到的一定是同一时刻算出的真实歌曲位置。
 
+        // 时钟就绪时已过首拍（如关闭倒计时），沿用原先的开局锚点，避免补播整个前缀。
+        if (_pendingCountdownEnd > 0)
+        {
+            if (songPosition >= _gameplayStart) KeyEventIndex = _pendingCountdownEnd;
+            _pendingCountdownEnd = 0;
+            if (KeyEventIndex >= data.KeyEvents.Count) return;
+        }
+
         // 无待办事件时提前返回，避免空 List 分配
         if (songPosition < data.KeyEvents[KeyEventIndex].SongPosition)
             return;
-
-        // 首键注入偏差（与 FastForward 对齐日志配对）：正=比录制时间晚打，
-        // 负=早打。Start 与每次 FastForward 都重新武装一次。
-        if (_pendingFirstKeyLog)
-        {
-            _pendingFirstKeyLog = false;
-            double keyTime = data.KeyEvents[KeyEventIndex].SongPosition;
-            Debug.Log("[SpectreReplay] 回放首键注入：键时间 " + keyTime.ToString("0.000")
-                + "s，当前位置 " + songPosition.ToString("0.000")
-                + "s，偏差 " + ((songPosition - keyTime) * 1000.0).ToString("F0")
-                + "ms（正=晚打，负=早打）");
-        }
 
         const int MaxEventsPerFrame = 64;
         int pumped = 0;
@@ -588,11 +597,29 @@ internal static class ReplayPlayer
                 // 不过滤修饰键：原版 holdKeys 由 RDInput.GetMainHeldKeys 填充，
                 // Shift/Ctrl/Alt 同样算「按住」；若在此滤掉，录音里只按住修饰键的长条
                 // 会在回放时被判成松手。Esc(27) 与 0（未映射/无效）仍排除。
-                sourceChanged = ManagedInput.Note(num, ev.IsPressed, ev.KeyCode,
-                    out aggregateChanged, out aggregateVk);
+                bool displayChanged;
+                if (ev.SongPosition < _gameplayStart || ManagedInput.Countdown.Owns(ev.KeyCode))
+                {
+                    displayChanged = ManagedInput.Countdown.Track(ev.KeyCode, num, ev.IsPressed, out aggregateVk);
+                }
+                else
+                {
+                    sourceChanged = ManagedInput.Note(num, ev.IsPressed, ev.KeyCode,
+                        out aggregateChanged, out aggregateVk);
+                    displayChanged = aggregateChanged && !ManagedInput.Countdown.IsHeld(aggregateVk);
+                    if (_pendingFirstKeyLog && sourceChanged)
+                    {
+                        _pendingFirstKeyLog = false;
+                        double keyTime = ev.SongPosition;
+                        Debug.Log("[SpectreReplay] 回放首键注入：键时间 " + keyTime.ToString("0.000")
+                            + "s，当前位置 " + songPosition.ToString("0.000")
+                            + "s，偏差 " + ((songPosition - keyTime) * 1000.0).ToString("F0")
+                            + "ms（正=晚打，负=早打）");
+                    }
+                }
                 // Quartz, ReplayInput, and the other KeyViewer consumers expose a
                 // target-key state, so only the aggregate 0↔1 edge is broadcast.
-                if (aggregateChanged)
+                if (displayChanged)
                 {
                     Features.VideoRender.RenderOverlayCapture.QuartzKey(aggregateVk, ev.IsPressed);
                     QuartzLiveBridge.Edge(aggregateVk, ev.IsPressed);
@@ -611,7 +638,7 @@ internal static class ReplayPlayer
                         {
                             bool heldBefore = !aggregateChanged || !ev.IsPressed;
                             ManagedInput.AssociateInjectedEvent(ev.KeyCode, aggregateVk, ev.IsPressed,
-                                heldBefore, ManagedInput.IsHeldVk(aggregateVk), eventTicks);
+                                heldBefore, ManagedInput.IsGameplayHeld(aggregateVk), eventTicks);
                         }
                     }
                     catch (Exception ex) { Debug.LogException(ex); }

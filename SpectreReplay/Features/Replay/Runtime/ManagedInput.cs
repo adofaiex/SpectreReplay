@@ -40,9 +40,18 @@ internal static class ManagedInput
     private static readonly ushort[] SourceVk = new ushort[256];
     private static readonly int[] HeldSourceCount = new int[256];
     // 帧戳：值为「事件发生在哪一帧」。int.MaxValue = 从未发生。
-    private static readonly int[] PressedFrame = new int[256];
+    private static readonly int[] PressedFrame = CreateFrameStamps();
     private static readonly int[] PressCountFrame = new int[256];
-    private static readonly int[] ReleasedFrame = new int[256];
+    private static readonly int[] ReleasedFrame = CreateFrameStamps();
+
+    private static int[] CreateFrameStamps()
+    {
+        // 首次查询可能早于 Clear()，帧号 0 也可以有真实按键。
+        var frames = new int[256];
+        Array.Fill(frames, int.MaxValue);
+        return frames;
+    }
+
     private struct TickEvent
     {
         internal ushort Vk;
@@ -89,13 +98,58 @@ internal static class ManagedInput
     /// 供 <see cref="KeyViewerBridge"/> 把回放按键暴露给按键显示类模组。
     /// 只读、不改任何状态——显示层查询必须是纯查询，否则会和判定链抢同一个状态。
     /// </remarks>
-    internal static bool IsHeldVk(ushort vk) => vk < Held.Length && Held[vk];
+    internal static bool IsHeldVk(ushort vk) => vk < Held.Length && (Held[vk] || Countdown.IsHeld(vk));
+
+    internal static bool IsGameplayHeld(ushort vk) => vk < Held.Length && Held[vk];
 
     /// <summary>
     /// 指定虚拟键码是否在**本帧**产生了按下沿（供只轮询按键状态的显示模组）。
     /// </summary>
     internal static bool WasPressedThisFrame(ushort vk)
-        => vk < PressedFrame.Length && PressedFrame[vk] == Time.frameCount;
+        => vk < PressedFrame.Length && (PressedFrame[vk] == Time.frameCount || Countdown.WasPressed(vk));
+
+    // 倒计时只驱动键显。判定、原生队列和系统镜像继续只读玩法输入。
+    // 按来源记住按下时的映射，首拍后才到的 UP 也要释放原目标。
+    internal static class Countdown
+    {
+        private static readonly ushort[] Target = new ushort[256];
+        private static readonly int[] HoldCount = new int[256];
+        private static readonly int[] DownFrame = CreateFrameStamps();
+
+        internal static bool Owns(ushort source) => source < Target.Length && Target[source] != 0;
+        internal static bool IsHeld(ushort vk) => vk < HoldCount.Length && HoldCount[vk] > 0;
+        internal static bool WasPressed(ushort vk) => vk < DownFrame.Length && DownFrame[vk] == Time.frameCount;
+
+        internal static bool Track(ushort source, ushort mapped, bool pressed, out ushort vk, bool restore = false)
+        {
+            vk = mapped;
+            if (source >= Target.Length || Owns(source) == pressed) return false;
+            if (pressed)
+            {
+                if (vk == 0 || vk >= HoldCount.Length) return false;
+                Target[source] = vk;
+                if (!restore) DownFrame[vk] = Time.frameCount;
+                if (++HoldCount[vk] > 1) return false;
+            }
+            else
+            {
+                vk = Target[source];
+                Target[source] = 0;
+                if (--HoldCount[vk] > 0) return false;
+            }
+
+            if (restore || Held[vk]) return false;
+            API.SpectreAPI.RaiseReplayKeyChanged(vk, pressed);
+            return true;
+        }
+
+        internal static void Clear()
+        {
+            Array.Clear(Target, 0, Target.Length);
+            Array.Clear(HoldCount, 0, HoldCount.Length);
+            Array.Fill(DownFrame, int.MaxValue);
+        }
+    }
 
     private static int _takeoverFrame = -1;
     private static bool _takeover;
@@ -211,7 +265,7 @@ internal static class ManagedInput
                 + (pressed ? "按下" : "抬起") + $"，帧 {frame}）");
         }
 
-        if (aggregateChanged)
+        if (aggregateChanged && !Countdown.IsHeld(aggregateVk))
             API.SpectreAPI.RaiseReplayKeyChanged(aggregateVk, aggregatePressed);
         return true;
     }
@@ -427,12 +481,15 @@ internal static class ManagedInput
         return vk == _hotVkSave || vk == _hotVkCancel || vk == _hotVkStop;
     }
 
-    /// <summary>只有停止时补发抬起才包含待清理键，显示和 API 只读实际按住状态。</summary>
+    /// <summary>停止时只给玩法键和待清理键补发原生 UP。显示和 API 合并倒计时按住态。</summary>
     internal static List<ushort> SnapshotHeld(bool includePendingReleases = false)
     {
         var list = new List<ushort>();
-        for (int vk = 0; vk < Held.Length; vk++)
-            if (Held[vk] || (includePendingReleases && FailedNativeReleases[vk])) list.Add((ushort)vk);
+        for (ushort vk = 0; vk < Held.Length; vk++)
+        {
+            bool held = includePendingReleases ? Held[vk] || FailedNativeReleases[vk] : IsHeldVk(vk);
+            if (held) list.Add(vk);
+        }
         return list;
     }
 
@@ -440,6 +497,7 @@ internal static class ManagedInput
     internal static void Clear()
     {
         List<ushort> released = SnapshotHeld();
+        Countdown.Clear();
         _takeoverFrame = -1;
         _takeover = false;
         ClearNativeEvents();
@@ -465,7 +523,7 @@ internal static class ManagedInput
     internal static void BroadcastHeld()
     {
         for (ushort vk = 0; vk < Held.Length; vk++)
-            if (Held[vk]) API.SpectreAPI.RaiseReplayKeyChanged(vk, true);
+            if (IsHeldVk(vk)) API.SpectreAPI.RaiseReplayKeyChanged(vk, true);
     }
 
     /// <summary>把本帧满足 <paramref name="state"/> 的回放键追加进 <paramref name="keys"/>，返回追加数。</summary>

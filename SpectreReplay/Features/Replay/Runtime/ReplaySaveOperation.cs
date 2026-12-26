@@ -112,10 +112,10 @@ internal sealed class ReplaySaveOperation
                     else
                     {
                         int quality = compact ? KeybdAudioCodec.QualityExtreme : KeybdAudioCodec.QualityBalanced;
-                        var blob = KeybdAudioCodec.Encode(wav, quality, out _);
+                        var blob = KeybdAudioCodec.Encode(wav, quality, out _, MaxEmbedPayloadBytes);
                         if (quality != KeybdAudioCodec.QualityExtreme && blob.Payload != null
                             && blob.Payload.Length > MaxEmbedPayloadBytes)
-                            blob = KeybdAudioCodec.Encode(wav, KeybdAudioCodec.QualityExtreme, out _);
+                            blob = KeybdAudioCodec.Encode(wav, KeybdAudioCodec.QualityExtreme, out _, MaxEmbedPayloadBytes);
                         if (blob.HasData && blob.Payload.Length <= MaxEmbedPayloadBytes) data.KeybdAudio = blob;
                     }
                 }

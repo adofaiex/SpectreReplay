@@ -7,11 +7,9 @@ namespace SpectreReplay.Features.Replay;
 ///
 /// <para><b>为什么要单独做一层压缩，而不是把 wav 原样塞进回放。</b>
 /// 键盘音是麦克风实录：mono 16bit 44.1kHz 约 88KB/s，一段 9 分钟的回放
-/// 就能带 48MB 音频，比整份回放数据大两个数量级。而键盘音真正有效的
-/// 内容只有「按下的一瞬间」——绝大部分时间轴是静音。所以这里做三件事：
-/// 降采样（砍掉键盘声根本不需要的高频）、静音门（把静音压成整片 0）、
-/// 4bit ADPCM（同一段波形的熵再降一半），再给纯静音块打标记——整块 1024
-/// 个零样本只占 4 字节，长静音因此在外层 Brotli 里近乎不花字节。</para>
+/// 就能带 48MB 音频，比整份回放数据大两个数量级。这里先降采样，再用
+/// 4bit ADPCM 编码。1024 个零样本只占 4 字节。超出内嵌预算时才尝试压缩平稳底噪。
+/// 低增益麦克风录到的整段敲击都可能低于固定噪声门，逐样本置零会永久丢失声音。</para>
 ///
 /// <para><b>为什么不复用 <c>WavLoader</c>。</b>它的 ParseHeader 是 private，
 /// 而且解析结果直接喂给 <c>UnityEngine.AudioClip</c>；编解码器则要能在
@@ -47,13 +45,6 @@ internal static class KeybdAudioCodec
     internal const int QualityHigh = 2;
 
     // ── 实现参数 ───────────────────────────────────────────────────────
-
-    /// <summary>
-    /// 静音门阈值，约 -58 dBFS。取这个值是为了「压掉房间底噪、留住呼吸声」：
-    /// 麦克风实录的空场底噪通常在 -60 dBFS 附近，低于它的样本基本是噪声，
-    /// 但再往上调就会切掉敲击尾部自然的衰减。
-    /// </summary>
-    private const float SilenceGate = 0.0013f;
 
     /// <summary>采样率合理性上限。44.1k/48k/96k/192k 都远低于它，但畸形文件可以写 int.MaxValue。</summary>
     private const int MaxSampleRate = 768000;
@@ -113,7 +104,7 @@ internal static class KeybdAudioCodec
     /// 把一份 WAV 文件字节编码成压缩块。失败返回 <c>default</c> 并通过
     /// <paramref name="error"/> 给出中文短句；**任何情况下都不抛异常**。
     /// </summary>
-    internal static KeybdAudioBlob Encode(byte[] wavFile, int quality, out string error)
+    internal static KeybdAudioBlob Encode(byte[] wavFile, int quality, out string error, int payloadBudget = int.MaxValue)
     {
         error = null;
 
@@ -141,7 +132,6 @@ internal static class KeybdAudioCodec
         {
             float[] samples = ReadMono(wavFile, fmt);
             samples = Resample(samples, fmt.SampleRate, targetRate, out int rate);
-            GateSilence(samples);
             if (samples.Length == 0)
             {
                 error = "音频过短，降采样后没有任何样本";
@@ -150,6 +140,8 @@ internal static class KeybdAudioCodec
 
             short[] pcm = ToPcm16(samples);
             byte[] payload = EncodeAdpcm(pcm);
+            if (payload.Length > payloadBudget)
+                CompactBackground(pcm, ref payload, payloadBudget);
             return new KeybdAudioBlob
             {
                 Codec = CodecAdpcm,
@@ -178,7 +170,6 @@ internal static class KeybdAudioCodec
                     error = "音频过长";
                     return default;
                 }
-                GateSilence(mono);
                 if (mono.Length == 0)
                 {
                     error = "音频为空";
@@ -527,7 +518,7 @@ internal static class KeybdAudioCodec
             float v = BitConverter.ToSingle(wav, offset);
 
             // 浮点 WAV 里真的会出现 NaN/Inf（某些 DAW 的导出缺陷）。
-            // 它们会一路污染重采样和静音门，必须在这里掐掉。
+            // 它们会一路污染重采样和量化，必须在这里掐掉。
             if (float.IsNaN(v))
                 return 0f;
 
@@ -697,23 +688,6 @@ internal static class KeybdAudioCodec
         }
     }
 
-    /// <summary>
-    /// 静音门。低于阈值的样本直接写 0，长段静音就变成一整片 0x00，
-    /// 外层 Brotli 只需几个字节就能表达。
-    /// </summary>
-    private static void GateSilence(float[] samples)
-    {
-        for (int i = 0; i < samples.Length; i++)
-        {
-            float v = samples[i];
-
-            // 用两个反向比较而不是 Math.Abs：NaN 与任何数比较都是 false，
-            // 这个写法顺手把 NaN 也一起清零；Math.Abs(NaN) 是 NaN，会漏过去。
-            if (!(v >= SilenceGate) && !(v <= -SilenceGate))
-                samples[i] = 0f;
-        }
-    }
-
     private static short[] ToPcm16(float[] samples)
     {
         short[] pcm = new short[samples.Length];
@@ -750,8 +724,8 @@ internal static class KeybdAudioCodec
     /// bit0 = 整块静音（<c>AdpcmFlagSilent</c>），bit1 = nibble 数为奇数
     /// （<c>AdpcmFlagOddNibbles</c>）。</para>
     ///
-    /// <para><b>整块静音只写 4 字节。</b>键盘音 95% 以上的时间轴是静音，
-    /// 而 ADPCM 对「已经是 0」的输入仍会吐出一串 nibble（步长要慢慢收敛）。
+    /// <para><b>整块静音只写 4 字节。</b>ADPCM 对「已经是 0」的输入仍会吐出
+    /// 一串 nibble（步长要慢慢收敛）。
     /// 静音块标记让这一段既精确等于 0、又把负载从 516 字节压到 4 字节。
     /// 这一点对「长段静音在外层 Brotli 里近乎为零」是决定性的：连续静音
     /// 变成一串完全相同的 4 字节块，比一串随步长衰减的 nibble 好压得多。</para>
@@ -875,7 +849,57 @@ internal static class KeybdAudioCodec
         return payload;
     }
 
-    /// <summary>整块是否全为 0（静音门之后的长静音就是这样）。</summary>
+    private static void CompactBackground(short[] pcm, ref byte[] payload, int budget)
+    {
+        int blocks = pcm.Length / AdpcmBlockSamples;
+        var background = new bool[blocks];
+        bool hasForeground = false;
+        for (int block = 0; block < blocks; block++)
+        {
+            int start = block * AdpcmBlockSamples;
+            if (IsAllZero(pcm, start, AdpcmBlockSamples)) continue;
+            background[block] = IsSteadyBackground(pcm, start);
+            if (!background[block]) hasForeground = true;
+        }
+        if (!hasForeground) return;
+
+        int required = payload.Length - budget;
+        for (int block = 1; block < blocks - 1; block++)
+        {
+            if (!background[block - 1] || !background[block] || !background[block + 1]) continue;
+            Array.Clear(pcm, block * AdpcmBlockSamples, AdpcmBlockSamples);
+            required -= AdpcmBlockSamples / 2;
+            if (required <= 0)
+            {
+                payload = EncodeAdpcm(pcm);
+                return;
+            }
+        }
+    }
+
+    private static bool IsSteadyBackground(short[] pcm, int start)
+    {
+        const int window = 64;
+        int minEnergy = int.MaxValue;
+        int maxEnergy = 0;
+        int peak = 0;
+        for (int offset = 0; offset < AdpcmBlockSamples; offset += window)
+        {
+            int energy = 0;
+            for (int index = start + offset; index < start + offset + window; index++)
+            {
+                int magnitude = Math.Abs((int)pcm[index]);
+                if (magnitude > 16) return false;
+                peak = Math.Max(peak, magnitude);
+                energy += magnitude * magnitude;
+            }
+            minEnergy = Math.Min(minEnergy, energy);
+            maxEnergy = Math.Max(maxEnergy, energy);
+        }
+        return maxEnergy <= 2 * minEnergy && peak * peak * window <= 4 * minEnergy;
+    }
+
+    /// <summary>只压缩量化后全为零的静音块。</summary>
     private static bool IsAllZero(short[] pcm, int start, int count)
     {
         for (int i = 0; i < count; i++)

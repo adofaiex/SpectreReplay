@@ -131,6 +131,8 @@ public static class LifecycleFixture
     static object __instance = new object();
     static ReplayData data = new ReplayData();
     static int KeyEventIndex, recordedFrames;
+    static int _pendingCountdownEnd;
+    static double _gameplayStart = double.NegativeInfinity;
     static bool _pendingFirstKeyLog, _loggedMirrorFallback, _mirrorUsedThisPlayback;
     static byte[] CurrKeyState = new byte[256];
     static readonly List<KeyboardSimulation.INPUT> _inputBuffer = new List<KeyboardSimulation.INPUT>();
@@ -546,7 +548,17 @@ static class ManagedInput
     public static List<ushort> Noted = new List<ushort>();
     public static bool Note(ushort key, bool pressed, ushort source, out bool aggregateChanged, out ushort aggregateVk)
     { Noted.Add(key); aggregateChanged = true; aggregateVk = key; return true; }
-    public static bool IsHeldVk(ushort key) => false;
+    public static bool IsGameplayHeld(ushort key) => false;
+    public static class Countdown
+    {
+        public static bool Owns(ushort source) => false;
+        public static bool IsHeld(ushort key) => false;
+        public static bool Track(ushort source, ushort mapped, bool pressed, out ushort key)
+        {
+            key = mapped;
+            throw new InvalidOperationException("Gameplay fixture reached countdown input");
+        }
+    }
     public static void AssociateInjectedEvent(ushort source, ushort key, bool pressed, bool heldBefore, bool heldAfter, long ticks) { }
     __HOTKEY_MEMBERS__
 }

@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Zapne F9 pro ruční uložení aktuálního běhu, včetně tréninkového pokusu uprostřed.",
     "record.cancelsave.tip": "Zahodí klávesovou zkratkou čekající uložení aktuálního běhu. Když to vypneš, zkratka níže nic nedělá.",
     "record.asyncinput.tip": "Čte klávesy z asynchronního vstupu hry pro přesnější časová razítka. Nejprve je nutné zapnout tuto možnost v nastavení hry, jinak se nic nestane.",
-    "record.keybd.record.tip": "Nahrává zvuk kláves mikrofonem. Vypnutím zahodíte současný zvukový záznam, opětovným zapnutím začnete nový.",
+    "record.keybd.record.tip": "Mikrofon nahrává zvuky kláves a může zachytit i okolní hovory. Při zapnuté synchronizaci se službou Steam Cloud se nahrávka nahraje spolu se záznamem hry. Vypnutím nahrávání zahodíte aktuální nahrávku, opětovným zapnutím začnete novou.",
     "record.keybd.volume.tip": "Hlasitost zvuku klávesnice při přehrávání. 0 = ztišeno.",
     "record.keybd.offset.tip": "Kalibruje zvuk klávesnice jako celek: záporné, pokud je brzy, kladné, pokud pozdě, v milisekundách.",
     "record.savekey.tip": "Zkratka pro uložení tohoto běhu, ve výchozím stavu F9. Klikněte na ni a stiskněte libovolnou klávesu pro nové přiřazení.",

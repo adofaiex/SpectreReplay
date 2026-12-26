@@ -549,7 +549,7 @@
     "record.manualsave.tip": "Permet d'utiliser F9 pour sauvegarder manuellement la partie en cours, y compris en plein entraînement.",
     "record.cancelsave.tip": "Permet d'annuler avec un raccourci la sauvegarde en attente de la partie en cours. Si tu désactives cette option, le raccourci ci-dessous ne fait rien.",
     "record.asyncinput.tip": "Lit les touches depuis l'entrée asynchrone du jeu pour des horodatages plus précis. L'option d'entrée asynchrone du jeu doit d'abord être activée, sinon cela ne fait rien.",
-    "record.keybd.record.tip": "Enregistre les frappes au micro. Désactiver cette option efface la prise en cours. La réactiver lance une nouvelle prise.",
+    "record.keybd.record.tip": "Le micro enregistre les frappes et peut capter les conversations à proximité. Si la synchronisation Steam Cloud est activée, l’enregistrement est envoyé avec le replay. Désactiver l’enregistrement efface la prise en cours. Le réactiver lance une nouvelle prise.",
     "record.keybd.volume.tip": "Volume du son du clavier pendant la lecture. 0 = coupé.",
     "record.keybd.offset.tip": "Calibre le son du clavier dans son ensemble : négatif s'il est en avance, positif s'il est en retard, en millisecondes.",
     "record.savekey.tip": "Raccourci pour sauvegarder cette partie, F9 par défaut. Cliquez dessus puis appuyez sur n'importe quelle touche pour le réassigner.",

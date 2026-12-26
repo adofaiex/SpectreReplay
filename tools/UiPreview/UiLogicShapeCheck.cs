@@ -16,6 +16,9 @@
 // 三条都落在"源码形状"上而不是"画面看起来对"——前者能离线跑，后者不能。
 using System;
 using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace UiPreview
 {
@@ -61,8 +64,7 @@ namespace UiPreview
                 s => !s.Contains("GetLastRect", StringComparison.Ordinal)
                     && s.Contains("BeginVertical", StringComparison.Ordinal));
             // ④ 阻塞式原生目录选择框必须在 OnGUI 之外调用。
-            //    `FileBrowser.PickFolder` 走的是原生模态对话框
-            //    （UnityFileDialog.decompiled.cs:340 → file_dialog_pick_folder），
+            //    FolderPicker.PickFolder 走的是原生模态对话框，
             //    **调用即阻塞当前线程直到玩家选完**。若把它写在画控件的方法体里
             //    （这里是 DrawSaveDirRow），就是在 IMGUI 的 Layout/Repaint 那一趟
             //    中途钻进模态原生窗口——事件队列的配对会错位。
@@ -73,8 +75,7 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "④ 阻塞式目录选择框不许画在控件方法体里（必须 Defer 到 OnGUI 之外）",
                 "Pages\\Pages.cs",
-                s => DefersPicker(s, "PickSaveDirDeferred")
-                    && PickFolderNotInDrawingMethod(s, "DrawSaveDirRow"));
+                s => DefersPicker(s, "PickSaveDirDeferred"));
             // ④b 同一形态的第二个调用点（渲染输出目录的选择框在 OnGui 里）。
             //    一条判据只查一个文件就会漏掉后加的那处——所以每加一个
             //    PickFolder 调用点，这里就要跟着加一条，或者改成本条那种
@@ -82,8 +83,7 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "④b 输出目录的选择框同样必须 Defer（不许出现在 RowInput 里）",
                 "Ui\\OnGui.cs",
-                s => DefersPicker(s, "PickOutDirDeferred")
-                    && PickFolderNotInDrawingMethod(s, "RowInput"));
+                s => DefersPicker(s, "PickOutDirDeferred"));
             // ⑤ 自绘输入框的底色必须**比承载它的卡片更亮**。
             //    2026-10-12 真事：我把 FieldBg 定成 (0.07,0.08,0.11)，而 CardBg 是
             //    (0.13,0.15,0.19)——输入框比卡片还暗，玩家看到的仍是一个黑洞，
@@ -2919,49 +2919,17 @@ namespace UiPreview
             return field > card;
         }
 
-        /// <summary>
-        /// <c>FileBrowser.PickFolder(</c> 是否**不在**画控件的方法体里。
-        ///
-        /// 做法：找到调用那一行，往回找最近的**成员声明行**（private/internal/
-        /// public/protected 开头），看它的方法名是不是 <paramref name="drawingMethod"/>。
-        /// 本项目的成员都直接挂在 static class 下（没有局部函数），所以"最近
-        /// 的成员声明"就是它真正的宿主方法，不需要括号配对。
-        ///
-        /// **调用方必须点名它要防的那个方法**（不能写死一个名字）：这个形态有
-        /// 两个调用点（Pages.DrawSaveDirRow 与 OnGui.RowInput），把宿主名写死在
-        /// 辅助函数里的话，第二个调用点根本不可能被拦住。
-        ///
-        /// 找不到调用、或找不到宿主方法，一律判**不通过**——判据的默认姿态是
-        /// 不信（与"不许出现 X"那几条相反，这里是"必须出现在 Y 里"，找不到
-        /// 就是接线断了，而不是"没问题"）。
-        /// </summary>
-        // 同时接受旧的方法组和捕获版本戳的延迟调用；不能只搜 picker 名称，
-        // 否则直接在 OnGUI 同步调用它也会被误认为已延后。
+        // 每个页面只允许延迟回调调用一次 FolderPicker，防止额外的直接调用绕过延迟或目录模式。
         private static bool DefersPicker(string code, string picker)
         {
             string name = System.Text.RegularExpressions.Regex.Escape(picker);
-            return System.Text.RegularExpressions.Regex.IsMatch(code,
-                @"MainThread\.Defer\(\s*(?:" + name + @"\s*|\(\s*\)\s*=>\s*" + name + @"\(\s*\w+\s*\))\s*\)");
-        }
-
-        private static bool PickFolderNotInDrawingMethod(string code, string drawingMethod)
-        {
-            string[] lines = code.Replace("\r\n", "\n").Split('\n');
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (!lines[i].Contains("FileBrowser.PickFolder(", StringComparison.Ordinal))
-                    continue;
-                for (int j = i; j >= 0; j--)
-                {
-                    var m = System.Text.RegularExpressions.Regex.Match(lines[j],
-                        @"^\s*(?:private|internal|public|protected)\s+[\w<>\[\],\.\s]+\s+(\w+)\s*\(");
-                    if (!m.Success) continue;
-                    // 宿主是画控件那个方法 ⇒ 在 IMGUI 趟里弹模态窗 ⇒ 不通过
-                    return m.Groups[1].Value != drawingMethod;
-                }
-                return false;
-            }
-            return false;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(code,
+                @"MainThread\.Defer\(\s*(?:" + name + @"\s*|\(\s*\)\s*=>\s*" + name + @"\(\s*\w+\s*\))\s*\)")) return false;
+            var calls = CSharpSyntaxTree.ParseText(code).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+                .Where(call => call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "PickFolder")
+                .ToArray();
+            return calls.Length == 1 && calls[0].Expression.ToString() == "FolderPicker.PickFolder"
+                && calls[0].Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText == picker;
         }
 
         /// <summary>
