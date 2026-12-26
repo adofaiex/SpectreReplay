@@ -60,7 +60,8 @@ internal static class SessionRepairCheck
                 .Replace("__API_HAS__", hasLoaded.ToString().Replace("SpectreState.", "", StringComparison.Ordinal), StringComparison.Ordinal)
                 .Replace("__API_INFO__", info.ToString().Replace("SpectreState.", "", StringComparison.Ordinal), StringComparison.Ordinal)
                 .Replace("__INPUT_FIELDS__", string.Join("\n", inputMembers) + "\n" + string.Join("\n", managed.Members.OfType<StructDeclarationSyntax>().Where(s => s.Identifier.ValueText == "TickEvent")), StringComparison.Ordinal)
-                .Replace("__INPUT_METHODS__", string.Join("\n", inputMethods), StringComparison.Ordinal)
+                .Replace("__INPUT_METHODS__", string.Join("\n", inputMethods) + "\n"
+                    + managed.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "Countdown"), StringComparison.Ordinal)
                 .Replace("__ASYNC_TOGGLE__", asyncToggle.ToString(), StringComparison.Ordinal)
                 .Replace("__CLOUD_APPLY__", cloudApply.ToString(), StringComparison.Ordinal)
                 .Replace("__RECORD_TOGGLE__", "private static void RecordToggle(bool v) "

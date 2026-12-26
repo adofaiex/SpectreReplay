@@ -123,9 +123,8 @@ public static class Settings
     /// <para>开：负载体积减半，音质略降（实测 SNR 18.4 dB，扫频段 19.7 dB）；
     /// 关：默认「均衡」档（16 kHz / 约 8 KB/s，SNR 19.7 dB）。</para>
     ///
-    /// <para><b>默认 false。</b>体积差在真实录音上只有约 13%（键盘音大部分是静音，
-    /// 静音块本来就只占 4 字节），而音质的损失是全局的——默认给均衡档更合适，
-    /// 特别在意回放体积的玩家自己切。</para>
+    /// <para><b>默认 false。</b>实际体积取决于全零静音块的占比。持续有底噪的录音
+    /// 更接近上述速率，特别在意回放体积的玩家可以切换到极限档。</para>
     /// </summary>
     public static bool KeybdSoundCompact = false;
 

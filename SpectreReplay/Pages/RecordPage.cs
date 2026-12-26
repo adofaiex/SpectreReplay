@@ -7,7 +7,6 @@ using SpectreReplay.Features.EffectRemover;
 using SpectreReplay.Features.Replay;
 using SpectreReplay.Features.VideoRender;
 using SpectreReplay.Ui;
-using UnityFileDialog;
 using UnityEngine;
 using static SpectreReplay.Settings;
 using static SpectreReplay.SpectreState;
@@ -467,12 +466,11 @@ namespace SpectreReplay.Pages
         /// <summary>在 OnGUI 之外跑原生选择框，拿到结果再写设置。</summary>
         private static void PickSaveDirDeferred(int version)
         {
-            if (version != _saveDirPickVersion) return;
+            if (version != _saveDirPickVersion || is_recording) return;
             try
             {
-                string dir = FileBrowser.PickFolder(
-                    SaveDirText(), null, null, Loc.T("record.savedir.pick"));
-                if (string.IsNullOrEmpty(dir) || version != _saveDirPickVersion)
+                string dir = FolderPicker.PickFolder(SaveDirText(), Loc.T("record.savedir.pick"));
+                if (string.IsNullOrEmpty(dir) || version != _saveDirPickVersion || is_recording)
                 {
                     return;   // 玩家取消或配置恢复/切页已作废请求
                 }

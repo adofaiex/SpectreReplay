@@ -15,6 +15,13 @@ internal static class ShippingReplayCheck
 {
     private static string root;
     private static int failures;
+    internal static int RunInput()
+    {
+        root = Driver.ProjectDir;
+        failures = 0;
+        Test("F11", InputFixture());
+        return failures;
+    }
     internal static int Run() => Run(Driver.ProjectDir);
     internal static int Run(string projectDir)
     {
@@ -107,7 +114,7 @@ namespace SpectreReplay.Features.Replay {
  static class ReplayConstants {public const string ExtensionNoEncrypt=".psprp",Extension=".sprp";}
  static class KeybdAudioCodec {
     public const int QualityExtreme=0,QualityBalanced=1;
-    public static Blob Encode(byte[] b,int q,out string error){error=null;return default;}
+    public static Blob Encode(byte[] b,int q,out string error,int payloadBudget){error=null;return default;}
     public static bool TryDecodeToSamples(Blob blob,out float[] samples,out int rate,out string error)=>throw new InvalidOperationException();
  }
 }
@@ -308,6 +315,10 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
             + "\n" + string.Join("\n", new[] { "Note", "TrackSource", "Clear", "Restore", "ClearNativeEvents", "SnapshotHeld", "IsHeldVk", "Count", "Append", "AssociateInjectedEvent", "BeginNativeTick", "EndNativeTick", "TryGetNativeTickPresses", "MatchesNativeTick", "MarkNativeKeysForCleanup", "ClearFailedNativeKeys", "ToNativeVk" }.Select(n => Method(managed,n)))
             + "\n" + Method(managed, "MarkNativeKeyForCleanup")
             + "\n" + Method(managed, "OrderInjectionTick")
+            + "\n" + Method(managed, "WasPressedThisFrame")
+            + "\n" + Method(managed, "IsGameplayHeld")
+            + "\n" + managed.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "Countdown")
+            + "\n" + Method(managed, "BroadcastHeld")
             + "\n" + string.Join("\n", managed.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == "Matches" || m.Identifier.ValueText == "Any"));
         var injector = Type("Features/Replay/Runtime/AsyncInputInjector.cs", "AsyncInputInjector");
         var inject = injector.Members.OfType<MethodDeclarationSyntax>()
@@ -315,9 +326,13 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
         var tickMapping = inject.DescendantNodes().OfType<TryStatementSyntax>().First().Block.Statements
             .SkipWhile(s => !s.ToString().StartsWith("const double maxAgeSeconds", StringComparison.Ordinal))
             .TakeWhile(s => !s.ToString().StartsWith("object box =", StringComparison.Ordinal));
-        var pump = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer").Members.OfType<MethodDeclarationSyntax>()
+        var player = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer");
+        var pump = player.Members.OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText=="PumpInput" && m.ParameterList.Parameters.Count==2);
-        string loop=pump.DescendantNodes().OfType<WhileStatementSyntax>().Single().ToString();
+        var viewer = Type("Features/Replay/Runtime/KeyViewerBridge.cs", "KeyViewerBridge");
+        string playback = string.Join("\n", player.Members.OfType<FieldDeclarationSyntax>())
+            + "\n" + Method(player, "FastForward") + "\n" + Method(player, "RebuildHeldInputs")
+            + "\n" + Method(player, "SeekToTime") + "\n" + pump;
         string clearKeys = Type("Features/Replay/Patches/Patch_InputInjection.cs", "Patch_RDInput")
             .Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "ClearKeys_Postfix")
             .WithAttributeLists(default).ToString();
@@ -565,8 +580,135 @@ public static string[] Run(){
  ManagedInput.ClearFailedNativeKeys();
  Check(missedListenerDownPreserved&&!AsyncInputManager.keyMask.Contains(new AsyncKeyCode(81,SkyHook.KeyLabel.Unknown)),
   "F14n 监听器漏掉在途实体按下时用当前键盘快照保护按住状态");
+ CheckCountdown();
  return Lines.ToArray();}
-static Data data=new();static int KeyEventIndex;static bool _mirrorUsedThisPlayback;
+
+// 预备段 79 次按下、75 次松开。四个跨首拍的键只贡献显示边沿。
+static void CheckCountdown() {
+    data = new Data();
+    for (ushort vk = 0; vk < 256; vk++) Settings.key_code_convert[vk] = vk;
+    Settings.Hotkey = 120;
+    for (int i = 0; i < 75; i++) {
+        data.KeyEvents.Add(new Key { KeyCode = 51, IsPressed = true, SongPosition = -1.75 + i * 0.02 });
+        data.KeyEvents.Add(new Key { KeyCode = 51, IsPressed = false, SongPosition = -1.74 + i * 0.02 });
+    }
+    for (ushort vk = 51; vk <= 54; vk++)
+        data.KeyEvents.Add(new Key { KeyCode = vk, IsPressed = true, SongPosition = -0.1 });
+    for (ushort vk = 51; vk <= 54; vk++)
+        data.KeyEvents.Add(new Key { KeyCode = vk, IsPressed = false, SongPosition = 0.0004207 + (vk - 51) * 0.01 });
+    data.KeyEvents.Add(new Key { KeyCode = 80, IsPressed = true, SongPosition = 0.04 });
+    foreach (bool asyncInput in new[] { false, true }) {
+        AsyncInputInjector.Reset();
+        FastForward(0, runStartAlignment: true);
+        Edges.Reset();
+        Pump(asyncInput, true, -2);
+        bool onTime = ManagedInput.SnapshotHeld().Count == 0 && Edges.Live.Count == 0;
+        foreach (var frame in data.KeyEvents.Take(154).GroupBy(e => e.SongPosition)) {
+            Time.frameCount++;
+            Pump(asyncInput, true, frame.Key);
+            Pump(asyncInput, true, frame.Key);
+            foreach (var ev in frame)
+                onTime &= ManagedInput.IsHeldVk(ev.KeyCode) == ev.IsPressed
+                    && ManagedInput.WasPressedThisFrame(ev.KeyCode) == ev.IsPressed;
+            onTime &= ManagedInput.Count(ButtonState.WentDown) == 0 && ManagedInput.Count(ButtonState.IsDown) == 0
+                && ManagedInput.Count(ButtonState.WentUp) == 0 && AsyncInputInjector.Queue.Count == 0
+                && KeyboardSimulation.Sent == 0;
+        }
+        var expected = data.KeyEvents.Take(154).Select(e => (e.KeyCode, e.IsPressed));
+        Check(onTime && Edges.Match(expected) && ManagedInput.SnapshotHeld().SequenceEqual(new ushort[]{51,52,53,54})
+            && ManagedInput.SnapshotHeld(true).Count == 0, "RFIX13D 倒计时 154 条边沿按时显示，判定和镜像隔离 async=" + asyncInput);
+        bool released = true;
+        foreach (var ev in data.KeyEvents.Skip(154).Take(4)) {
+            Time.frameCount++;
+            Pump(asyncInput, true, ev.SongPosition);
+            released &= !ManagedInput.IsHeldVk(ev.KeyCode) && ManagedInput.Count(ButtonState.WentUp) == 0;
+        }
+        Time.frameCount++;
+        Pump(asyncInput, true, 0.04);
+        Check(released && Edges.Match(data.KeyEvents.Select(e => (e.KeyCode, e.IsPressed)))
+            && ManagedInput.SnapshotHeld().SequenceEqual(new ushort[]{80}) && ManagedInput.Count(ButtonState.WentDown) == 1
+            && AsyncInputInjector.Queue.Count == (asyncInput ? 1 : 0) && KeyboardSimulation.Sent == 1,
+            "RFIX13U 跨首拍四键按时松开，首个正式按键只注入一次 async=" + asyncInput);
+    }
+    data.KeyEvents = new() {
+        new Key { KeyCode = 120, IsPressed = true, SongPosition = -0.8 },
+        new Key { KeyCode = 27, IsPressed = true, SongPosition = -0.7 },
+        new Key { KeyCode = 65, IsPressed = true, SongPosition = -0.6 },
+        new Key { KeyCode = 66, IsPressed = true, SongPosition = 0 },
+        new Key { KeyCode = 65, IsPressed = false, SongPosition = 0.1 },
+        new Key { KeyCode = 66, IsPressed = false, SongPosition = 0.2 }
+    };
+    Settings.key_code_convert[65] = Settings.key_code_convert[66] = 67;
+    FastForward(0, true);
+    AsyncInputInjector.Reset();
+    Edges.Reset();
+    Pump(true, true, -0.5);
+    bool overlap = ManagedInput.IsHeldVk(67) && ManagedInput.SnapshotHeld().Count == 1;
+    Settings.key_code_convert[65] = 0;
+    Pump(true, true, 0);
+    Pump(true, true, 0.1);
+    overlap &= ManagedInput.IsHeldVk(67) && ManagedInput.Count(ButtonState.IsDown) == 1;
+    Pump(true, true, 0.2);
+    Check(overlap && Edges.Match(new (ushort,bool)[]{(67,true),(67,false)}) && AsyncInputInjector.Queue.Count == 2
+        && !ManagedInput.IsHeldVk(67) && KeyboardSimulation.Sent == 2,
+        "RFIX13M 显示合并暖手键与首拍同映射键，热键过滤、改绑释放与判定独立");
+    Settings.key_code_convert[65] = 65;
+    FastForward(0, true);
+    Pump(true, true, -0.5);
+    bool lit = ManagedInput.IsHeldVk(65);
+    FastForward(1, true);
+    Edges.Reset();
+    Pump(true, true, 0.8);
+    Check(lit && KeyEventIndex == data.KeyEvents.Count && Edges.Live.Count == 0 && ManagedInput.SnapshotHeld().Count == 0,
+        "RFIX13C 中途检查点开局清除倒计时显示，跳过此前的历史按键");
+    FastForward(0, true);
+    Edges.Reset();
+    Pump(true, true, 0);
+    Check(Edges.Match(new (ushort,bool)[]{(67,true)}) && ManagedInput.SnapshotHeld().SequenceEqual(new ushort[]{67}),
+        "RFIX13L 首帧已到判定起点时跳过错过的预备段");
+    Time.frameCount++;
+    bool sought = SeekToTime(-0.3);
+    Check(sought && ManagedInput.IsHeldVk(65) && !ManagedInput.WasPressedThisFrame(65)
+        && ManagedInput.SnapshotHeld(true).Count == 0 && ManagedInput.Count(ButtonState.IsDown) == 0,
+        "RFIX13S 跳转至倒计时仅恢复显示按住态");
+    data.StartTile = 1;
+    data.KeyEvents = new() {
+        new Key { KeyCode = 80, IsPressed = true, SongPosition = 0.7 },
+        new Key { KeyCode = 80, IsPressed = false, SongPosition = 0.9 },
+        new Key { KeyCode = 81, IsPressed = true, SongPosition = 1 }
+    };
+    FastForward(1, true);
+    AsyncInputInjector.Reset();
+    Edges.Reset();
+    Pump(true, true, 0.7);
+    bool preview = ManagedInput.IsHeldVk(80) && ManagedInput.Count(ButtonState.IsDown) == 0;
+    Pump(true, true, 1);
+    Check(preview && Edges.Match(data.KeyEvents.Select(e => (e.KeyCode,e.IsPressed)))
+        && AsyncInputInjector.Queue.Count == 1 && AsyncInputInjector.Queue[0].Vk == 81 && KeyboardSimulation.Sent == 1,
+        "RFIX13P 从检查点录制的正时间前导按键只供显示");
+    data.StartTile = 0;
+    data.KeyEvents = new() {
+        new Key { KeyCode = 81, IsPressed = true, SongPosition = -0.508 },
+        new Key { KeyCode = 81, IsPressed = false, SongPosition = -0.503 },
+        new Key { KeyCode = 87, IsPressed = true, SongPosition = 0 }
+    };
+    FastForward(0, true);
+    AsyncInputInjector.Reset();
+    Edges.Reset();
+    Time.frameCount++;
+    Pump(true, true, -0.51);
+    bool early = KeyViewerBridge.Query(KeyCode.Q);
+    Time.frameCount++;
+    Pump(true, true, -0.50);
+    bool pulse = KeyViewerBridge.Query(KeyCode.Q) && !ManagedInput.IsHeldVk(81)
+        && ManagedInput.Count(ButtonState.WentDown) == 0 && ManagedInput.Count(ButtonState.WentUp) == 0;
+    Time.frameCount++;
+    Pump(true, true, -0.49);
+    Check(!early && pulse && !KeyViewerBridge.Query(KeyCode.Q) && AsyncInputInjector.Queue.Count == 0
+        && KeyboardSimulation.Sent == 0 && Edges.Match(new (ushort,bool)[]{(81,true),(81,false)}),
+        "RFIX13K 键显轮询能看到同帧按下松开的预备短按，下一帧熄灭");
+}
+static Data data=new();static int KeyEventIndex, PlayIndex;
 static byte[] CurrKeyState=new byte[256];
 static bool is_playing=true;
 static bool IsBlockedKey(ushort k)=>k==16||k==17||k==18||k==27;
@@ -575,16 +717,28 @@ static void Feed(bool down,ushort source,ushort map,bool sendInput,bool asyncInj
  Settings.key_code_convert[source]=map;data.KeyEvents=new(){new Key{KeyCode=source,IsPressed=down}};KeyEventIndex=0;
  Pump(asyncInject,sendInput);
 }
-static void Pump(bool asyncInject=true,bool sendInput=true){var inputs=new List<KeyboardSimulation.INPUT>();double songPosition=2;int pumped=0;const int MaxEventsPerFrame=64;__LOOP__}
+static void Pump(bool asyncInject=true, bool sendInput=true, double time=2) {
+    AsyncInputInjector.Injectable = asyncInject;
+    ManagedInput.Mirror = sendInput;
+    PumpInput(time, new scrConductor());
 }
-static class ManagedInput { __MEMBERS__ public static bool IsModHotkey(ushort k)=>k==Settings.Hotkey; }
+__PLAYBACK__
+}
+static class ManagedInput { __MEMBERS__ public static bool Mirror; public static bool Active => is_playing; public static bool IsModHotkey(ushort k)=>k==Settings.Hotkey; }
 static class Patch_RDInput { __CLEAR_KEYS__ }
 __KEY_EVENT__
-class Data{public List<Key> KeyEvents=new();}
+class Data{public List<Key> KeyEvents=new();public int? StartTile=0;public List<Hit> HitSnapshots=new();}
+class Hit{public int CurrentFloorID;}
+class scrConductor { public object song = new(); }
+class Floor { public double entryTime, entryTimeAfterExtraBeats; }
+class Level { public List<Floor> listFloors = new(){new(), new(){entryTime=0.5, entryTimeAfterExtraBeats=1}}; }
+static class ADOBase { public static Level lm = new(); }
+class Patch_MirrorEchoSuppressor { }
+namespace PatchShared { static class SpectrePatchHub { public static bool IsApplied(Type type) => true; } }
 static class Settings{public static ushort[] key_code_convert=new ushort[256];public static ushort Hotkey;}
 struct AnyKeyCode{public readonly AsyncKeyCode Value;public AnyKeyCode(AsyncKeyCode k)=>Value=k;}
 struct AsyncKeyCode{public readonly ushort Vk;public readonly SkyHook.KeyLabel Label;public AsyncKeyCode(ushort vk,SkyHook.KeyLabel label=SkyHook.KeyLabel.Unknown){Vk=vk;Label=label;}}
-static class KeyboardSimulation{public struct INPUT{} public static INPUT MakeInput(byte k,bool p,bool e)=>new();}
+static class KeyboardSimulation{public static int Sent; public struct INPUT{} public static INPUT MakeInput(byte k,bool p,bool e)=>new(); public static void SendInputs(List<INPUT> inputs)=>Sent+=inputs.Count;}
 static class AsyncInputInjector {
     public static bool Healthy=true, Usable=true, Injectable=true, PhysicalAvailable=true;
     public static ushort FailVk;
@@ -630,19 +784,34 @@ static class AsyncInputInjector {
     }
 }
 static class AsyncInputManager{public static readonly HashSet<AsyncKeyCode> keyMask=new(),keyDownMask=new(),keyUpMask=new(),frameDependentKeyMask=new(),frameDependentKeyDownMask=new(),frameDependentKeyUpMask=new();}
-static class QuartzLiveBridge{public static void Edge(ushort k,bool p){} }
-static class ReplayInputBridge{public static void Edge(ushort k,bool p){} }
-namespace Features.VideoRender{static class RenderOverlayCapture{public static void QuartzKey(ushort k,bool p){}}}
-namespace API{static class SpectreAPI{public static void RaiseReplayKeyChanged(ushort k,bool p){}}}
+static class Edges {
+    internal static List<(ushort,bool)> Live=new(), Replay=new(), Render=new(), Public=new();
+    internal static void Reset() { Live.Clear(); Replay.Clear(); Render.Clear(); Public.Clear(); KeyboardSimulation.Sent=0; }
+    internal static bool Match(IEnumerable<(ushort,bool)> expected) => Live.SequenceEqual(expected)
+        && Replay.SequenceEqual(expected) && Render.SequenceEqual(expected) && Public.SequenceEqual(expected);
+}
+static class QuartzLiveBridge{public static void Edge(ushort k,bool p)=>Edges.Live.Add((k,p)); public static void ResetLive(){} public static void SeedHeld(){} }
+static class ReplayInputBridge{public static void Edge(ushort k,bool p)=>Edges.Replay.Add((k,p)); public static void Reseed(){} }
+namespace Features.VideoRender{static class RenderOverlayCapture{public static void QuartzKey(ushort k,bool p)=>Edges.Render.Add((k,p)); public static void ResetQuartzKeys(){} }}
+namespace API{static class SpectreAPI{public static void RaiseReplayKeyChanged(ushort k,bool p)=>Edges.Public.Add((k,p));}}
 enum ButtonState{WentDown,WentUp,IsDown,IsUp}
 enum InputAction{Restart,Cancel,Back,Quit,Left,Right,Up,Down,LeftAlt,RightAlt,FaceUp,FaceLeft,Action1,Action2,Confirm,UpAlt,DownAlt}
 enum KeyCode{Q,W,R,Escape,LeftArrow,RightArrow,UpArrow,DownArrow,LeftShift,RightShift,S,A}
-static class KeyViewerBridge{public static int CachedNativeVk(KeyCode k)=>k switch{KeyCode.Q=>81,KeyCode.W=>87,_=>(int)k};}
+static class KeyViewerBridge {
+    public static int CachedNativeVk(KeyCode k) => k switch { KeyCode.Q => 81, KeyCode.W => 87, _ => (int)k };
+    public static bool Query(KeyCode code) {
+        bool result = false;
+        GetKeyPostfix(ref result, code);
+        return result;
+    }
+    __VIEWER__
+}
 static class RDInputType_Keyboard{public static readonly KeyCode[] LeftKeys={KeyCode.Q};public static readonly KeyCode[] RightKeys={KeyCode.W};public static readonly KeyCode[] ConfirmKeys={KeyCode.Q};}
 namespace SpectreReplay{static class SpectreState{public static bool is_playing=true;}}
 namespace SkyHook{enum KeyLabel{Unknown}}
-namespace UnityEngine{static class Time{public static int frameCount=7;}static class Debug{public static void Log(string s){}public static void LogException(Exception e){}}}
-""".Replace("__CHECKS__",Checks).Replace("__MEMBERS__",members).Replace("__LOOP__",loop)
+namespace UnityEngine{static class Time{public static int frameCount=7;}static class Debug{public static void Log(string s){}public static void LogWarning(string s){} public static void LogException(Exception e){}}}
+""".Replace("__CHECKS__",Checks).Replace("__MEMBERS__",members).Replace("__PLAYBACK__",playback)
+            .Replace("__VIEWER__", Method(viewer, "ToNativeVk") + "\n" + Method(viewer, "GetKeyPostfix"))
             .Replace("__KEY_EVENT__", Type("Features/Replay/Data/keyEvent.cs", "KeyEvent").ToString())
             .Replace("__TICK_MAPPING__", string.Join("\n", tickMapping))
             .Replace("__CLEAR_KEYS__",clearKeys);
@@ -1313,6 +1482,98 @@ static void CheckEventClockJitter() {
     Check(preserved && MatchesKeys(loaded.Data?.KeyEvents) && loaded.Data.CursorTrack[1].SongPosition == -0.5,
         "RFIX11W 加密旧回放写回键盘音偏好后保留文件中原始按键与光标时间 " + loaded.Error);
 }
+static void CheckQuietRecording(bool compact, bool silent) {
+    const int sourceRate = 44100;
+    int expectedRate = compact ? 8000 : 16000;
+    byte[] wav = new byte[44 + sourceRate * 2];
+    Array.Copy(Wav(1), wav, 44);
+    BitConverter.GetBytes(wav.Length - 8).CopyTo(wav, 4);
+    BitConverter.GetBytes(sourceRate).CopyTo(wav, 24);
+    BitConverter.GetBytes(sourceRate * 2).CopyTo(wav, 28);
+    BitConverter.GetBytes(wav.Length - 44).CopyTo(wav, 40);
+    // 两次轻敲中间保留空白，第二次与一次较响的敲击同处一块，避免只救整段静音的特例。
+    void Tap(int start, int peak) {
+        for (int i = 0; i < 650; i++) {
+            double value = peak * Math.Sin(i * 2 * Math.PI * 1100 / sourceRate) * Math.Exp(-i / 225.0);
+            BitConverter.GetBytes((short)Math.Round(value)).CopyTo(wav, 44 + (start + i) * 2);
+        }
+    }
+    if (!silent) {
+        Tap(sourceRate / 4, 25);
+        Tap(sourceRate * 3 / 4, 25);
+        Tap(sourceRate * 3 / 4 - sourceRate / 40, 4000);
+    }
+
+    string name = (silent ? "silence-" : "quiet-") + expectedRate;
+    var owner = StoppedRecording(name, wav);
+    var op = new ReplaySaveOperation(owner.SnapshotForSave(), Root, "safe", false, true, compact, null);
+    op.Start();
+    if (!Wait(() => op.IsCompleted)) throw new TimeoutException(name);
+    var loaded = op.Success ? ReplayReadOperation.Start(op.SavedPath).GetAwaiter().GetResult().Data : null;
+    var blob = loaded?.KeybdAudio ?? default;
+    bool decoded = KeybdAudioCodec.TryDecodeToSamples(blob, out var pcm, out int rate, out string error);
+    bool valid = decoded && rate == expectedRate && pcm.Length == expectedRate && !op.AudioFailed
+        && op.WavPath == null && loaded.KeybdSoundHash == Hash(wav) && loaded.KeybdSoundStartTick == 0.75;
+    if (silent) {
+        Check(valid && pcm.All(sample => sample == 0f) && blob.Payload.Length == ((rate + 1023) / 1024) * 4,
+            $"RFIX12S 纯静音按块压缩且解码全零，{expectedRate} Hz，负载={blob.Payload?.Length} {error}");
+        return;
+    }
+    float Peak(int start) => valid ? pcm.Skip(start).Take(rate / 50).Max(v => Math.Abs(v)) * 32768f : 0;
+    float quiet = Peak(rate / 4), mixed = Peak(rate * 3 / 4), loud = Peak(rate * 3 / 4 - rate / 40);
+    Check(valid && quiet >= 15 && quiet <= 30 && mixed >= 15 && mixed <= 30 && loud >= 2700 && loud <= 4300
+        && pcm.Skip(rate / 2).Take(rate / 10).All(sample => sample == 0f),
+        $"RFIX12W 加密回放保存再读保留轻敲和正常敲击，{expectedRate} Hz，PCM 峰值={quiet}/{mixed}/{loud} {error}");
+}
+static void CheckQuietLongRecording(bool compact) {
+    const int sourceRate = 44100;
+    int minutes = compact ? 18 : 9;
+    int expectedRate = compact ? 8000 : 16000;
+    // 持续低电平背景会让两档都产生 864 万样本。每块都写数据时超出 4 MiB，
+    // 18 分钟原 WAV 还超过云端的 48 MiB 上限。轻敲分布在开头、中间、末尾。
+    var wav = LongWav(minutes, sourceRate);
+    var input = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(wav.AsSpan(44));
+    for (int i = 0; i < input.Length; i++) input[i] = (short)((i / 100 % 2 == 0) ? 10 : -10);
+    const int tapsPerSecond = 20;
+    int[] tapSlots = Enumerable.Range(tapsPerSecond, tapsPerSecond)
+        .Append(minutes * 30 * tapsPerSecond).Append((minutes * 60 - 1) * tapsPerSecond).ToArray();
+    foreach (int slot in tapSlots) {
+        int start = slot * (sourceRate / tapsPerSecond);
+        for (int i = 0; i < 650; i++) {
+            double tap = 25 * Math.Sin(i * 2 * Math.PI * 1100 / sourceRate) * Math.Exp(-i / 225.0);
+            input[start + i] += (short)Math.Round(tap);
+        }
+    }
+    string name = "quiet-long-" + minutes;
+    var owner = StoppedRecording(name, wav);
+    var op = new ReplaySaveOperation(owner.SnapshotForSave(), Root, "safe", false, true, compact, null);
+    op.Start();
+    if (!Wait(() => op.IsCompleted, timeoutSeconds: 90)) throw new TimeoutException(name);
+    bool oldSync = Settings.CloudSyncOn;
+    Settings.CloudSyncOn = true;
+    SteamCloud.Body = null;
+    try {
+        bool uploaded = op.Success && CloudReplay.OnReplaySaved(op.SavedPath, op.WavPath, op.SavedReplay, op.SavedBytes);
+        var loaded = op.Success ? ReplayReadOperation.Start(op.SavedPath).GetAwaiter().GetResult().Data : null;
+        var blob = loaded?.KeybdAudio ?? default;
+        bool decoded = KeybdAudioCodec.TryDecodeToSamples(blob, out var pcm, out int rate, out string error);
+        var peaks = decoded && pcm.Length == rate * minutes * 60
+            ? tapSlots.Select(slot => pcm.Skip(slot * (rate / tapsPerSecond)).Take(rate / 50)
+                .Max(sample => Math.Abs(sample)) * 32768f).ToArray()
+            : Array.Empty<float>();
+        int preserved = peaks.Count(peak => peak > 15 && peak < 45);
+        bool taps = rate == expectedRate && preserved == tapSlots.Length;
+        bool sameBytes = SteamCloud.Body != null && SteamCloud.Body.SequenceEqual(File.ReadAllBytes(op.SavedPath));
+        Check(taps && blob.Payload.Length <= 4 * 1024 * 1024 && op.WavPath == null && !op.AudioFailed
+            && loaded.KeybdSoundHash == Hash(wav) && loaded.KeybdSoundStartTick == 0.75 && uploaded && sameBytes
+            && SteamCloud.BodyName == "replays/" + Path.GetFileName(op.SavedPath),
+            $"RFIX12L {minutes} 分钟持续底噪和轻敲保留原档内嵌并上传，采样率={rate}，轻敲={preserved}/{tapSlots.Length}，峰值={string.Join("/", peaks)}，负载={blob.Payload?.Length}，旁挂={op.WavPath != null}，上传={uploaded}，字节一致={sameBytes} {error}");
+    } finally {
+        Settings.CloudSyncOn = oldSync;
+        SteamCloud.Body = null;
+        SteamCloud.BodyName = null;
+    }
+}
 static void CheckLongRecording(int minutes) {
     const int rate = 44100;
     byte[] audio = LongWav(minutes, rate);
@@ -1823,6 +2084,11 @@ static string[] RunCases(){
      CheckReplacedRecording(true);
      CheckReplacedRecording(false);
      CheckEventClockJitter();
+     foreach (bool compact in new[] { false, true }) {
+         CheckQuietRecording(compact, silent: false);
+         CheckQuietRecording(compact, silent: true);
+         CheckQuietLongRecording(compact);
+     }
      CheckBlockedPreferenceBackup();
      CheckReadOnlyEdit(true);
      CheckReadOnlyEdit(false);

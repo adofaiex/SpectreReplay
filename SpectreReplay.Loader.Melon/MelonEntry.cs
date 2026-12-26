@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using SpectreReplay.Loader;
 
-[assembly: MelonInfo(typeof(SpectreReplay.Loader.Melon.SpectreReplayMelon), "Spectre Replay", "0.3.12", "HitMargin")]
+[assembly: MelonInfo(typeof(SpectreReplay.Loader.Melon.SpectreReplayMelon), "Spectre Replay", "0.3.13", "HitMargin")]
 [assembly: MelonGame("7th Beat Games", "A Dance of Fire and Ice")]
 
 namespace SpectreReplay.Loader.Melon

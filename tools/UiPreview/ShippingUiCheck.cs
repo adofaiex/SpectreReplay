@@ -34,6 +34,33 @@ internal static class ShippingUiCheck
         }
         Execute(() =>
         {
+            var output = Class("Ui/OnGui.cs", "OnGui").Members.OfType<MethodDeclarationSyntax>()
+                .Where(m => m.Identifier.ValueText is "QueueOutDirPick" or "PickOutDirDeferred");
+            var picker = Class("Ui/FolderPicker.cs", "FolderPicker");
+            var native = picker.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "WindowsDialog");
+            // 只替换弹窗，保留真实分流、路径校验和传给 IFileDialog.SetOptions 的位掩码。
+            var flags = native.Members.OfType<FieldDeclarationSyntax>().Where(f => f.Declaration.Type.ToString() == "uint");
+            var setOptions = native.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(call =>
+                call.Expression is InvocationExpressionSyntax { Expression: GenericNameSyntax name }
+                    && name.TypeArgumentList.Arguments.SingleOrDefault()?.ToString() == "SetOptions");
+            return RunFixture(FolderFixture
+                .Replace("__PICKER__", string.Join("\n", picker.Members.OfType<MethodDeclarationSyntax>()))
+                .Replace("__FLAGS__", string.Join("\n", flags))
+                .Replace("__OPTIONS__", setOptions.ArgumentList.Arguments.Last().Expression.ToString())
+                .Replace("__SAVE_QUEUE__", Method("Pages/RecordPage.cs", "DrawPickSaveDirDeferred").ToString())
+                .Replace("__SAVE_PICK__", Method("Pages/RecordPage.cs", "PickSaveDirDeferred").ToString())
+                .Replace("__OUTPUT__", string.Join("\n", output)));
+        }, new[] {
+            "UI-FOLDER-SAVE 回放目录按钮延迟打开文件夹选择器，保存一次并刷新列表",
+            "UI-FOLDER-OUTPUT 渲染目录按钮延迟选择文件夹，正确同步设置与编辑框",
+            "UI-FOLDER-STALE 恢复配置、关闭渲染或开始录制后丢弃过期结果",
+            "UI-FOLDER-CANCEL 两个选择框取消时保留配置、编辑状态和回放列表",
+            "UI-FOLDER-FILE 拒绝文件和不存在的目录并记录警告",
+            "UI-FOLDER-MODE Windows 设置文件夹模式并保留原有选项",
+            "UI-FOLDER-OTHER 其他平台沿用游戏目录选择器"
+        });
+        Execute(() =>
+        {
             string[] fields = { "_outDir", "_outDirLoaded", "_outDirBaseline", "_pickOutDirPending", "_outDirPickVersion", "_openRow", "_openSeq", "_capturing", "_tab", "_subSel", "Menu", "TabKeys", "SubTabKeys", "_fields", "_fieldCommitters", "_fieldValues", "_sliderDrafts", "FieldW", "InlineLabelW", "LabelW" };
             string[] methods = { "GetField", "SyncField", "TryParse", "NumberOf", "UnitOf", "CommitText", "RefreshAfterConfigRestore", "CancelPendingInteraction", "HandleEscape", "CancelText", "RegisterSliderField", "DrawSliderField", "RowSlider", "ModernSlider", "RowDropdown", "RowInput", "QueueOutDirPick", "PickOutDirDeferred", "SetSubTab", "OnShow", "RefreshForModernWindow" };
             var members = Class("Ui/OnGui.cs", "OnGui").Members.Where(m =>
@@ -64,7 +91,8 @@ internal static class ShippingUiCheck
             "SU28 两种布局Dim下已展开下拉/输出目录不回调，也不排原生对话框",
             "SU30 UMM 仅点击启动一次，恢复选中页的连续重绘不能再打开设置",
             "UI-RF-DRAFT 独立窗退场中打开 UMM 不覆盖尚未落盘的输出目录",
-            "UI-RF-SLIDER 点同一行滑轨时新位置优先，点原位置也清除旧草稿"
+            "UI-RF-SLIDER 点同一行滑轨时新位置优先，点原位置也清除旧草稿",
+            "UI-DROPDOWN-ANCHOR 画面来源选项紧跟同宽按钮，说明换行不拉开间距，选择后收起"
         });
         Execute(() =>
         {
@@ -106,21 +134,25 @@ internal static class ShippingUiCheck
         }, new[] { "UI-RF-DISCLOSURE 展开箭头整枚绘制并沿用侧栏的缩放与滚动裁剪变换" });
         Execute(() =>
         {
-            string[] names = { "FloatingRect", "BlockScreen", "PrepareWindowLayout", "ResizeGrip", "HandleWindowGesture",
+            string[] names = { "FloatingRect", "BlockScreen", "PrepareWindowLayout", "ResizeGrip", "DrawFloatingChrome", "HandleWindowGesture",
                 "MoveWindowGesture", "EndWindowGesture", "LogWindowGestureDiagnostic", "LogWindowOpened", "LogRootPointerEvent", "OnApplicationFocus", "OnGUI", "DrawFadingWindow", "DrawWindow", "DrawWindowShadow", "WindowShadowStyle" };
             string[] fields = { "Gap", "DefaultWindowWidth", "MinimumWindowWidth", "WindowMargin", "WindowGestureDiagnosticLimit", "_windowed", "_windowShadowStyle",
                 "_windowGestureControl", "_windowGestureDiagnosticCount", "_scale", "_layoutScreenWidth", "_layoutScreenHeight", "_gestureMouse", "_resizeStart", "_windowRect", "_panelRect", "_heading" };
             var members = Class("Ui/ModernSettingsWindow.cs", "ModernSettingsWindow").Members.Where(member =>
                 member is MethodDeclarationSyntax method && names.Contains(method.Identifier.ValueText)
                 || member is FieldDeclarationSyntax field && field.Declaration.Variables.Any(variable => fields.Contains(variable.Identifier.ValueText)));
-            return RunFixture(FloatingWindowFixture.Replace("__MEMBERS__", string.Join("\n", members), StringComparison.Ordinal));
+            var radii = Class("Ui/Gui.cs", "Gui").Members.OfType<FieldDeclarationSyntax>()
+                .Single(field => field.Declaration.Variables.Any(v => v.Identifier.ValueText == "PanelRadius"));
+            return RunFixture(FloatingWindowFixture.Replace("__MEMBERS__", string.Join("\n", members), StringComparison.Ordinal)
+                .Replace("__RADII__", radii.ToString(), StringComparison.Ordinal));
         }, new[] {
             "UI-WINDOW-BOUNDS 保存的窗口在小屏、超宽屏及非法坐标下仍留在屏幕内",
             "UI-WINDOW-GESTURE 拖动缩放即时生效，松手或失焦释放捕获且只保存一次",
             "UI-WINDOW-BLOCK 窗口模式只挡窗口范围，全屏模式覆盖整屏",
             "UI-WINDOW-POINTER 两种手势经窗口回调使用局部坐标，多种缩放倍率命中准确且排除关闭和正文",
             "UI-WINDOW-LAYOUT 切换窗口模式仍完成本次Layout，下一次Repaint有对应布局且拖动不误触正文",
-            "UI-WINDOW-INPUT-CAPTURE 旧窗手势先于正文处理，拖动和缩放按下捕获鼠标、松手及失焦归还"
+            "UI-WINDOW-INPUT-CAPTURE 旧窗手势先于正文处理，拖动和缩放按下捕获鼠标、松手及失焦归还",
+            "UI-WINDOW-GRIP 缩放标记完整落在右下圆角内，点击标记可以开始缩放"
         });
         Execute(() =>
         {
@@ -389,6 +421,153 @@ public class Fixture
         return (bool[])Assembly.Load(image.ToArray()).GetType("Fixture").GetMethod("Run").Invoke(null, null);
     }
 
+    private const string FolderFixture = """
+using System;
+using System.IO;
+using UnityFileDialog;
+using static Settings;
+public static class Fixture
+{
+    static bool _pickSaveDirPending, is_recording;
+    static int _saveDirPickVersion, _outDirPickVersion, _replayCacheTick;
+    static object _replayCache = new();
+    static string _outDirBaseline = "";
+    static Field _outDir = new();
+    static string SaveDirText() => SavePath;
+    static void SaveNow() => Settings.CommitSafe();
+    __SAVE_QUEUE__
+    __SAVE_PICK__
+    __OUTPUT__
+    static void QueueSave()
+    {
+        _pickSaveDirPending = true;
+        DrawPickSaveDirDeferred();
+    }
+    public static bool[] Run()
+    {
+        string file = typeof(object).Assembly.Location;
+        string folder = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        SavePath = file;
+        FolderPicker.Result = folder;
+        QueueSave();
+        bool save = MainThread.Pending != null && FolderPicker.Calls == 0;
+        MainThread.Run();
+        save &= FolderPicker.Calls == 1 && FolderPicker.Start == Path.GetDirectoryName(file) && FolderPicker.Title == "record.savedir.pick"
+            && SavePath == folder && Commits == 1 && _replayCache == null && _replayCacheTick == int.MinValue;
+
+        SavePath = Path.Combine(folder, Guid.NewGuid().ToString("N"), "replays");
+        FolderPicker.Calls = Commits = 0;
+        QueueOutDirPick();
+        bool output = MainThread.Pending != null && FolderPicker.Calls == 0;
+        MainThread.Run();
+        output &= FolderPicker.Calls == 1 && FolderPicker.Start == folder && FolderPicker.Title == "render.outdir.pick"
+            && RenderOutputDir == folder && Commits == 1 && _outDir.Text == folder && _outDirBaseline == folder && !_outDir.Editing;
+
+        object cache = new();
+        void ResetState()
+        {
+            FolderPicker.Calls = Debug.Warnings = Commits = 0;
+            SavePath = RenderOutputDir = Path.GetDirectoryName(file);
+            _replayCache = cache;
+            _replayCacheTick = 5;
+            _outDir.Text = "draft";
+            _outDir.Editing = true;
+            _outDirBaseline = "baseline";
+        }
+        bool Unchanged() => Commits == 0 && SavePath == Path.GetDirectoryName(file) && RenderOutputDir == SavePath
+            && _replayCache == cache && _replayCacheTick == 5 && _outDir.Text == "draft" && _outDir.Editing && _outDirBaseline == "baseline";
+        ResetState();
+        FolderPicker.DuringPick = () => _outDirPickVersion++;
+        QueueOutDirPick();
+        MainThread.Run();
+        FolderPicker.DuringPick = () => RenderOn = false;
+        QueueOutDirPick();
+        MainThread.Run();
+        RenderOn = true;
+        FolderPicker.DuringPick = () => _saveDirPickVersion++;
+        QueueSave();
+        MainThread.Run();
+        FolderPicker.DuringPick = () => is_recording = true;
+        QueueSave();
+        MainThread.Run();
+        QueueSave();
+        MainThread.Run();
+        bool stale = is_recording && FolderPicker.Calls == 4 && Unchanged();
+        is_recording = false;
+        FolderPicker.DuringPick = null;
+        bool TryBoth(string result, int warnings)
+        {
+            ResetState();
+            FolderPicker.Result = result;
+            QueueSave();
+            MainThread.Run();
+            QueueOutDirPick();
+            MainThread.Run();
+            return FolderPicker.Calls == 2 && Debug.Warnings == warnings && Unchanged();
+        }
+        bool cancel = TryBoth(null, 0) && TryBoth("", 0) && TryBoth("  ", 0);
+        bool invalid = TryBoth(file, 2) && TryBoth(Path.Combine(folder, Guid.NewGuid().ToString("N")), 2);
+        const uint required = 0x1000 | 0x20 | 0x40 | 0x8 | 0x800;
+        bool mode = (FolderPicker.Options & required) == required;
+        ResetState();
+        Environment.OSVersion = new(PlatformID.Unix, new Version(1, 0));
+        FileBrowser.Result = folder;
+        QueueSave();
+        MainThread.Run();
+        bool other = FolderPicker.Calls == 0 && SavePath == folder && Commits == 1;
+        return new[] { save, output, stale, cancel, invalid, mode, other };
+    }
+}
+class Field { public string Text; public bool Editing = true; }
+static class Settings
+{
+    public static bool RenderOn = true;
+    public static string SavePath, RenderOutputDir = "";
+    public static int Commits;
+    public static void CommitSafe() => Commits++;
+}
+static class FolderPicker
+{
+    public static int Calls;
+    public static uint Options;
+    public static string Start, Title, Result;
+    public static Action DuringPick;
+    __PICKER__
+    static class WindowsDialog
+    {
+        __FLAGS__
+        public static string Pick(string start, string title)
+        {
+            uint options = 0x1000;
+            Options = __OPTIONS__;
+            Calls++;
+            Start = start;
+            Title = title;
+            DuringPick?.Invoke();
+            return Result;
+        }
+    }
+}
+static class Environment { public static OperatingSystem OSVersion = new(PlatformID.Win32NT, new Version(10, 0)); }
+namespace UnityFileDialog
+{
+    static class FileBrowser
+    {
+        public static string Result = typeof(object).Assembly.Location;
+        public static string PickFolder(string start, string filter, string[] extensions, string title) => Result;
+    }
+}
+static class Gui { public static bool IsDim; }
+static class Debug { public static int Warnings; public static void LogWarning(string message) => Warnings++; }
+static class Loc { public static string T(string key) => key; }
+static class MainThread
+{
+    public static Action Pending;
+    public static void Defer(Action action) => Pending = action;
+    public static void Run() { var task = Pending; Pending = null; task?.Invoke(); }
+}
+""";
+
     private const string FloatingWindowFixture = """
 using System;
 using System.Collections.Generic;
@@ -399,14 +578,15 @@ public class Fixture
     float _show=1;
     int Layouts, Repaints, BodyMouseEvents;
     object _glass, _textFont;
-    static readonly object Scrim=new(), Ink=new(), Quiet=new();
+    static readonly Color Scrim=new(), Ink=new(), Quiet=new();
     void CaptureBackdrop() { }
     void FinishEscape(bool consumed) { }
     GUISkin WindowSkin(GUISkin skin) => skin;
     void WarmVisibleGlyphs(HashSet<uint> glyphs) { }
     static GUIStyle TextStyle(int size,object color,FontStyle weight=FontStyle.Normal) => new();
     static void SetSubTabTextColor(GUIStyle style,object color) { }
-    void DrawFloatingChrome(Rect area) { }
+    void DrawWindowGlass(Rect area) { }
+    static void Close() { }
     void DrawNavigation(Rect area) { }
     void DrawBody(Rect area)
     {
@@ -481,6 +661,28 @@ public class Fixture
         return f.Layouts==1 && f.Repaints==1 && f._windowed && f.BodyMouseEvents==0
             && Near(Settings.WindowX,150) && Near(Settings.WindowY,130);
     }
+    static bool GripInsideWindow()
+    {
+        var f = Create(1920, 1080);
+        var area = new Rect(0, 0, f._panelRect.width, f._panelRect.height);
+        Event.current = new Event { type = EventType.Repaint };
+        Gui.Marks.Clear();
+        f.DrawFloatingChrome(area);
+        if (Gui.Marks.Count == 0) return false;
+        foreach (var mark in Gui.Marks)
+        {
+            // 右下角矩形最靠外的一点也必须留在圆弧内。
+            float dx = Math.Max(0, mark.xMax - (area.xMax - Gui.PanelRadius));
+            float dy = Math.Max(0, mark.yMax - (area.yMax - Gui.PanelRadius));
+            if (dx * dx + dy * dy > Gui.PanelRadius * Gui.PanelRadius
+                || mark.width <= 0 || mark.height <= 0 || !ResizeGrip(area).Contains(new Vector2(mark.x, mark.y))) return false;
+            Pointer(f, EventType.MouseDown, f._panelRect.x + mark.x + mark.width / 2,
+                f._panelRect.y + mark.y + mark.height / 2);
+            if (!f._resizeWindow || f._windowGestureControl == 0) return false;
+            f.OnApplicationFocus(false);
+        }
+        return true;
+    }
     static bool EventCapture()
     {
         bool ok=true;
@@ -553,7 +755,7 @@ public class Fixture
         bool blocker = UiInputBlock.Last == new Rect(80,80,624,400);
         f._windowed = false; f.BlockScreen();
         blocker &= UiInputBlock.Last == new Rect(0,0,Screen.width,Screen.height);
-        return new[] {bounds,gestures,blocker,PointerGestures(),LayoutPasses(),EventCapture()};
+        return new[] {bounds,gestures,blocker,PointerGestures(),LayoutPasses(),EventCapture(),GripInsideWindow()};
     }
 }
 record struct Rect(float x,float y,float width,float height) {
@@ -599,12 +801,14 @@ class GUIStyle {
     public void Draw(Rect rect,bool hover,bool active,bool on,bool focus) { }
 }
 static class GUIContent {public static object none;}
-static class Loc {public static HashSet<uint> LayoutGlyphs;}
+static class Loc {public static HashSet<uint> LayoutGlyphs; public const string Brand="Spectre Replay";}
 static class GUI {
     public static bool enabled=true, InWindow;
     public static GUISkin skin=new();
     public static Color color;
     public static Matrix4x4 matrix=new(1);
+    public static void Label(Rect area,string text,GUIStyle style) { }
+    public static bool Button(Rect area,string text,GUIStyle style) => false;
     public static void DrawTexture(Rect area,object texture,ScaleMode mode,bool alpha) { }
     public static void Window(int id,Rect area,Action<int> draw,object label,GUIStyle style)
     {
@@ -617,10 +821,20 @@ static class GUI {
     }
 }
 static class Gui {
+    __RADII__
+    public static GUIStyle QuietButtonStyle = new();
+    public static readonly List<Rect> Marks = new();
     public static Rect? ViewportOverride;
     public static float WindowOpacity;
     public static Color Tint;
-    public static void Fill(Rect area,object color) { }
+    public static void Fill(Rect area,object color)
+    {
+        if (Event.current.type == EventType.Repaint) Marks.Add(area);
+    }
+    public static void FillRounded(Rect area,object color,float radius)
+    {
+        if (radius != PanelRadius) Fill(area, color);
+    }
 }
 static class RoundedTex { public static object Shadow() => new(); }
 static class VideoRender {public static bool CapturesWholeScreen;}
@@ -1109,7 +1323,7 @@ using OnGui = Fixture;
 public static class Fixture
 {
     __MEMBERS__
-    static void DrawModernTextStack(string key) { }
+    static void DrawModernTextStack(string key) => GUILayout.AddHeight(GUILayout.DescriptionHeight);
     static void RowGap() { }
     static object _unused;
     static void InvokeOptional(string method) => typeof(Fixture).GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, null);
@@ -1124,6 +1338,33 @@ public static class Fixture
     static void FlushConfig(bool onlyPending) => CommitText();
     static TextField Field(string key) => GetField(key);
     static string Fmt(float value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    static bool DropdownAnchor()
+    {
+        Gui.ModernMode = true;
+        Gui.IsDim = false;
+        Gui.ModernDropdownListW = 220;
+        string[] options = { "纯净相机（不含界面）", "游戏画面（含界面）" };
+        foreach (float height in new[] { 24f, 81f, 135f })
+        {
+            int selected = 1, changes = 0;
+            void Draw(params bool[] clicks)
+            {
+                _openSeq = 0;
+                GUILayout.DescriptionHeight = height;
+                GUILayout.Hits = new Queue<bool>(clicks);
+                RowDropdown("render.surface", options, selected, i => { selected = i; changes++; });
+            }
+            _openRow = -1;
+            Draw(true);
+            if (_openRow != 0 || changes != 0) return false;
+            Draw(false, true, false);
+            float gap = Gui.MenuTop - Gui.ButtonBottom;
+            if (gap < 0 || gap > 6 || Gui.MenuWidth != Gui.ButtonWidth || Gui.MenuWidth <= 0
+                || GUILayout.RowHeight < Math.Max(height, Gui.MenuTop + 2 * 28)
+                || selected != 0 || changes != 1 || _openRow != -1) return false;
+        }
+        return true;
+    }
     public static bool[] Run()
     {
         PatchShared.SpectrePatchHub.ApplyFailureCount = 1; PatchFailures = 1;
@@ -1200,10 +1441,10 @@ public static class Fixture
         Gui.ModernMode = true; Gui.IsDim = false; TextField.Commit = false; GUILayout.Click = true;
         Settings.RenderOn = true; RowInput("out");
         Settings.RenderOutputDir = "B"; InvokeOptional("RefreshAfterConfigRestore");
-        int picks = FileBrowser.Calls; MainThread.RunPending();
-        restore &= FileBrowser.Calls == picks && Settings.RenderOutputDir == "B";
+        int picks = FolderPicker.Calls; MainThread.RunPending();
+        restore &= FolderPicker.Calls == picks && Settings.RenderOutputDir == "B";
         Settings.RenderOn = true; RowInput("out"); Settings.RenderOn = false;
-        MainThread.RunPending(); dim &= FileBrowser.Calls == picks;
+        MainThread.RunPending(); dim &= FolderPicker.Calls == picks;
         _visible = true; GUILayout.Click = false;
         OnUmmOpen(); MainThread.RunPending();
         bool launcher = ModernSettingsWindow.Opens == 0;
@@ -1217,13 +1458,13 @@ public static class Fixture
         OnShow();
         FinishClose();
         bool preservesDraft = Settings.RenderOutputDir == "draft";
-        return new[] { live, restore, navigation, sliders, dim, launcher && ModernSettingsWindow.Opens == 1, preservesDraft, trackWins };
+        return new[] { live, restore, navigation, sliders, dim, launcher && ModernSettingsWindow.Opens == 1, preservesDraft, trackWins, DropdownAnchor() };
     }
 }
 static class Settings { public static string RenderOutputDir = "", SavePath = ""; public static bool RenderOn = true; public static void CommitSafe() { } }
 static class Loc { public static string T(string key) => key; public static void RefreshLanguage() { } }
 static class MainThread { public static int Queued; static List<Action> Pending = new(); public static void Defer(Action action) { Queued++; Pending.Add(action); } public static void RunPending() { var actions=Pending.ToArray(); Pending.Clear(); foreach(var action in actions) action(); } }
-static class FileBrowser { public static int Calls; public static string PickFolder(string a, object b, object c, string d) { Calls++; return "A-choice"; } }
+static class FolderPicker { public static int Calls; public static string PickFolder(string start, string title) { Calls++; return "A-choice"; } }
 static class Debug { public static void LogWarning(string text) { } }
 static class Input { public static bool GetKeyDown(KeyCode code) => true; }
 static class UiInputBlock { public static void Clear() { } }
@@ -1243,15 +1484,30 @@ static class Gui
     public static void Text(Rect r,string s,object color,object style) { }
     public static object DimCol, SmallStyle;
     public static void Tip(Rect r,string s) { }
-    public static void BeginModernRow() { }
+    public static void BeginModernRow() => GUILayout.BeginRow();
     public static bool FitsInlineOptions(string[] options) => false;
     public static float StepDropdownAnim(string key, bool open) => open ? 1f : 0f;
     public static float DropdownWidth(string[] options) => ModernDropdownListW;
-    public static bool DropdownTrigger(string text, float width, float anim) => GUILayout.NextHit();
-    public static void BeginDropdownMenu(float width, float anim) { }
-    public static bool DropdownOption(string text, bool selected, float anim) => GUILayout.NextHit();
+    public static float ButtonWidth, ButtonBottom, MenuWidth, MenuTop;
+    public static bool DropdownTrigger(string text, float width, float anim)
+    {
+        ButtonWidth = width;
+        ButtonBottom = GUILayout.Top + 32;
+        GUILayout.AddHeight(32);
+        return GUILayout.NextHit();
+    }
+    public static void BeginDropdownMenu(float width, float anim)
+    {
+        MenuWidth = width;
+        MenuTop = GUILayout.Top;
+    }
+    public static bool DropdownOption(string text, bool selected, float anim)
+    {
+        GUILayout.AddHeight(28);
+        return GUILayout.NextHit();
+    }
     public static void EndDropdownMenu() { }
-    public static void EndModernRow() { }
+    public static void EndModernRow() => GUILayout.EndRow();
     public static float ButtonW(string text,GUIStyle style,float w) => w;
 }
 static class GUILayout
@@ -1259,10 +1515,35 @@ static class GUILayout
     public static bool Click;
     public static Queue<bool> Hits = new(); public static bool NextHit() => Hits.Count > 0 ? Hits.Dequeue() : Click;
     public static object Width(float f)=>null; public static object Height(float f)=>null; public static object ExpandWidth(bool b)=>null;
-    public static void BeginHorizontal() { } public static void EndHorizontal() { } public static void BeginVertical(params object[] args) { } public static void EndVertical() { }
+    // IMGUI 同行取最高子列，纵向按内容累加。只在测量下拉行时收集布局。
+    static readonly Stack<(bool Horizontal, float Start, float Height)> Groups = new();
+    public static float DescriptionHeight, RowHeight;
+    public static float Top => Groups.Count == 0 ? 0 : Groups.Peek().Start + (Groups.Peek().Horizontal ? 0 : Groups.Peek().Height);
+    public static void BeginRow()
+    {
+        if (DescriptionHeight > 0) BeginVertical();
+    }
+    public static void EndRow()
+    {
+        if (Groups.Count == 0) return;
+        RowHeight = Groups.Pop().Height;
+        if (Groups.Count != 0) throw new InvalidOperationException("Unbalanced dropdown layout");
+    }
+    public static void AddHeight(float h)
+    {
+        if (Groups.Count == 0) return;
+        var group = Groups.Pop();
+        group.Height = group.Horizontal ? Math.Max(group.Height, h) : group.Height + h;
+        Groups.Push(group);
+    }
+    public static void BeginHorizontal() => Groups.Push((true, Top, 0));
+    public static void BeginVertical(params object[] args) => Groups.Push((false, Top, 0));
+    public static void EndHorizontal() => AddHeight(Groups.Pop().Height);
+    public static void EndVertical() => AddHeight(Groups.Pop().Height);
     public static void Label(string s,GUIStyle style,params object[] args) { }
     public static bool Button(string s,GUIStyle style,params object[] args) => NextHit();
-    public static void Space(float f) { } public static void FlexibleSpace() { }
+    public static void Space(float f) { if (Groups.Count > 0 && !Groups.Peek().Horizontal) AddHeight(f); }
+    public static void FlexibleSpace() { }
 }
 static class GUILayoutUtility { public static Rect GetRect(float a,float b,params object[] args) => new(0,0,a,b); }
 static class GUI { public static bool Button(Rect r,string s,GUIStyle style) => GUILayout.NextHit(); }
