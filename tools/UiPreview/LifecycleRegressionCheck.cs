@@ -42,6 +42,8 @@ internal static class LifecycleRegressionCheck
                 .DescendantNodes().OfType<IfStatementSyntax>().Single(i =>
                     i.Condition.ToString().Contains("ADOBase.editor.floors != null", StringComparison.Ordinal)).ToString();
             var renderStatements = render.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Phases").Body.Statements;
+            var playbackFailure = renderStatements.OfType<IfStatementSyntax>()
+                .Single(branch => branch.Condition.ToString() == "!playbackLive");
             string captureClock = string.Join("\n", renderStatements.SkipWhile(s =>
                 !s.ToString().StartsWith("LogTiming(\"pool\"", StringComparison.Ordinal)).Skip(1).TakeWhile(s =>
                 !s.ToString().StartsWith("LogTiming(\"startmusic-released\"", StringComparison.Ordinal)));
@@ -59,6 +61,9 @@ internal static class LifecycleRegressionCheck
                 .Replace("__RENDER_WAIT__", Source(Method("Features/VideoRender/Pipeline/VideoRenderJob.cs", "VideoRenderJob", "AwaitReplayAlive")
                     .AddModifiers(SyntaxFactory.Token(SyntaxKind.StaticKeyword).WithTrailingTrivia(SyntaxFactory.Space))), StringComparison.Ordinal)
                 .Replace("__PREPARE_BRANCH__", prepareBranch, StringComparison.Ordinal)
+                .Replace("__RESOLVE_START__", Source(render.Members.OfType<MethodDeclarationSyntax>()
+                    .Single(m => m.Identifier.ValueText == "ResolveRequestedStartFloor")), StringComparison.Ordinal)
+                .Replace("__PLAYBACK_FAILURE__", playbackFailure.ToString(), StringComparison.Ordinal)
                 .Replace("__CPU_RETRY_LEVEL__", string.Join("\n", render.Members.OfType<MethodDeclarationSyntax>()
                     .Where(m => m.Identifier.ValueText is "RestartLevelForCpuRetry" or "ClearCpuRetryStart" or "DisposeCpuRetryRestartWaits")
                     .Select(m => m.Modifiers.Any(SyntaxKind.StaticKeyword) ? Source(m) : StaticSource(m))), StringComparison.Ordinal)
@@ -157,7 +162,9 @@ public static class LifecycleFixture
     }
     static void BeginCaptureClock(int fps) { __CAPTURE_CLOCK__ }
     static int requestedStartFloor;
+    __RESOLVE_START__
     static IEnumerator PrepareLevel() { __PREPARE_BRANCH__ yield break; }
+    static IEnumerator ReportPlaybackFailure() { __PLAYBACK_FAILURE__ yield break; }
     __CPU_RETRY_LEVEL__
     static bool isCpuRetry;
     static bool cpuRetryStartSignalSet;
@@ -252,6 +259,7 @@ public static class LifecycleFixture
         Accuracy();
         Mirroring();
         RenderManualStart();
+        RenderPartialReplay();
         RenderCpuRetry();
         RenderClockLifecycle();
         return results.ToArray();
@@ -409,6 +417,45 @@ public static class LifecycleFixture
             "LC31 等待期间换回放，即便新回放已起跑也取消而不接管新对象");
     }
 
+    static void RenderPartialReplay()
+    {
+        var editor = ADOBase.editor = new scnEditor();
+        while (editor.floors.Count < 1100)
+            editor.floors.Add(new Floor(editor.floors.Count));
+        var replay = SpectreState.data = new ReplayData { StartTile = 1013, EndTile = 1067 };
+        int StartAt(int? selection)
+        {
+            editor.selectedFloors.Clear();
+            if (selection.HasValue) editor.SelectFloor(editor.floors[selection.Value], false);
+            GCS.checkpointNum = 1060;
+            requestedStartFloor = ResolveRequestedStartFloor();
+            PrepareLevel().MoveNext();
+            return GCS.checkpointNum;
+        }
+        bool partial = StartAt(null) == 1013 && StartAt(0) == 1013 && StartAt(1068) == 1013
+            && StartAt(1013) == 1013 && StartAt(1042) == 1042 && StartAt(1067) == 1067;
+        replay.StartTile = 0;
+        replay.EndTile = 1099;
+        Check(partial && StartAt(null) == 0 && StartAt(1042) == 1042,
+            "LC32 区间回放首次渲染自动定位起点，保留范围内选砖和全曲选砖");
+
+        var rejected = RenderWait(States.Checkpoint);
+        Patch_StartRewind.LastReject = "start floor 1013";
+        Warnings.Clear();
+        bool stopped = !rejected.MoveNext();
+        ReportPlaybackFailure().MoveNext();
+        bool reason = Warnings.Count == 1 && Warnings[0] == "failed:start floor 1013";
+        var timeout = RenderWait();
+        bool waiting = timeout.MoveNext();
+        System.Diagnostics.Stopwatch.Latest.ElapsedMilliseconds = 10000;
+        bool expired = !timeout.MoveNext();
+        ReportPlaybackFailure().MoveNext();
+        Check(stopped && reason && waiting && expired && Warnings.Count == 2
+            && Warnings[1].Contains("rendervideo.wait_timeout") && Warnings[1].Contains("rendervideo.replay_not_taken"),
+            "LC33 起点校验拒播直接显示原因，真实等待超时仍有超时提示");
+        ADOBase.editor = null;
+    }
+
     static void RenderCpuRetry()
     {
         // ── 场景 A：自定义关卡 ResetCustomLevel 原地复位，就绪后才置位跳等待 ──
@@ -516,15 +563,43 @@ public static class LifecycleFixture
     }
 }
 
-class ReplayData { public List<KeyEvent> KeyEvents = new List<KeyEvent>(); public double? KeybdSoundStartTick; public string SceneName; public int? CheckpointsUsed; public double? PercentXacc; }
+class ReplayData { public List<KeyEvent> KeyEvents = new List<KeyEvent>(); public double? KeybdSoundStartTick; public string SceneName; public int? CheckpointsUsed, StartTile, EndTile; public double? PercentXacc; }
 __KEY_EVENT__
 class Info { public int[] JudgmentCounts = new int[1]; public double PercentXacc, Xacc, CrossXacc, CrossAccuracy; }
 static class KeySoundPlayer { public static void Pump(double position, scrConductor conductor) { } }
 class scrConductor { public object song = new object(); public double songposition_minusi; public bool hasSongStarted; public int countdownTicks = 4; public float countdownSpeedMultiplier = 1; public double crotchetAtStart = 0.5; }
-namespace System.Diagnostics { class Stopwatch { public long ElapsedMilliseconds; public TimeSpan Elapsed => TimeSpan.FromMilliseconds(ElapsedMilliseconds); public static Stopwatch StartNew() => new Stopwatch(); } }
+namespace System.Diagnostics
+{
+    class Stopwatch
+    {
+        public long ElapsedMilliseconds;
+        public TimeSpan Elapsed => TimeSpan.FromMilliseconds(ElapsedMilliseconds);
+        public static Stopwatch Latest;
+        public static Stopwatch StartNew() => Latest = new Stopwatch();
+    }
+}
 static class ADOBase { public static scrConductor conductor; public static bool isScnGame; public static scnGame customLevel; public static LevelMaker lm; public static scnEditor editor; public static bool isLevelEditor => editor != null; }
 class LevelMaker { public List<object> listFloors; }
-class scnEditor { public int PlayCalls; public List<object> floors = new List<object> { new object(), new object() }; public void SelectFloor(object floor, bool cameraJump) { } public void Play() { PlayCalls++; } }
+static class Main { public static void Log(string value) { } }
+record Floor(int seqID);
+class scnEditor
+{
+    public int PlayCalls;
+    public List<Floor> floors = new() { new Floor(0), new Floor(1) };
+    public List<Floor> selectedFloors = new();
+    public bool SelectionIsSingle() => selectedFloors.Count == 1;
+    public void SelectFloor(Floor floor, bool cameraJump)
+    {
+        selectedFloors.Clear();
+        selectedFloors.Add(floor);
+    }
+    public void Play()
+    {
+        PlayCalls++;
+        GCS.checkpointNum = SelectionIsSingle() ? selectedFloors[0].seqID : 0;
+        selectedFloors.Clear();
+    }
+}
 static class Application { public static bool isFocused = true, runInBackground; public static int targetFrameRate; }
 static class QualitySettings { public static int vSyncCount; }
 static class Time { public static int captureFramerate; public static double RealTime; public static double unscaledTime => UnscaledDeltaPin.Installed ? UnscaledDeltaPin.Base : RealTime; }

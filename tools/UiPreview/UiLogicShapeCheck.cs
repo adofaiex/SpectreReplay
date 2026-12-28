@@ -1146,7 +1146,7 @@ namespace UiPreview
                 "㉜ 指针要在像素交付路径上画且位置随 Grab 采样(交付时现读会甩尾)",
                 "Features\\VideoRender\\Pipeline\\VideoFrameSource.cs",
                 s => CursorInkedIntoFrame(s));
-            // ㉝ 渲染起点必须取**玩家点渲染时选中的砖块**，不许回退录像的 data.StartTile。
+            // ㉝ 渲染优先采用录制范围内的选砖。无有效选砖的区间回放由 LC32 验证。
             //
             //    2026-10-21 现场：在第 N 块点「渲染」，成片却从第 0 块开始——必须在
             //    选中的地板上先手动播一次、退出，再渲染才正确。成因是起点取的是
@@ -1159,10 +1159,10 @@ namespace UiPreview
             //    ② 解析只认 editor.selectedFloors[0].seqID（与 scnEditor.Play() 的
             //       SelectionIsSingle 分支同式），**不许读 GCS.checkpointNum**——那是
             //       Play() 写入的「上次播过哪里」，首次打开关卡时是 0，正是本 bug 的形态；
-            //    ③ Phases 里不许再出现 StartTile：出现即回退；
+            //    ③ Phases 不能用 StartTile 覆盖已解析好的选砖；
             //    ④ 起点要真的送进 Play()：Clamp → SelectFloor → checkpointNum → Play 的顺序。
             fail += Check(projectRoot,
-                "㉝ 渲染起点必须取玩家当前选区(不许回退录像的 data.StartTile)",
+                "㉝ 渲染起点优先使用录制范围内的当前选砖，重开前冻结选区",
                 "Features\\VideoRender\\Pipeline\\VideoRenderJob.cs",
                 s => RenderStartFloorComesFromSelection(s));
             // ㉞ 检查点开局（= 从中间砖块渲染）必须在 States.Checkpoint 放行。
@@ -2325,7 +2325,7 @@ namespace UiPreview
         }
 
         /// <summary>
-        /// 渲染起点是不是**玩家当前的选择**，而不是录像里记的起点。
+        /// 检查编辑器选区能否传递到实际播放。区间边界由 LC32 实测。
         ///
         /// 四段缺一不可，任何一段塌掉都会退回「从第 0 块开始」这个现场：
         /// ① 抓取时机：<c>requestedStartFloor = ResolveRequestedStartFloor()</c> 必须
@@ -2349,7 +2349,7 @@ namespace UiPreview
             int restart = phases.IndexOf("SwitchToPlayMode", StringComparison.Ordinal);
             if (capture < 0 || restart < 0 || capture > restart) return false;
 
-            // ③ 不许回退录像起点
+            // ③ Phases 不得覆盖解析后的起点
             if (phases.Contains("StartTile", StringComparison.Ordinal)) return false;
 
             // ② 来源必须是当前选区，且不读残留的 checkpointNum

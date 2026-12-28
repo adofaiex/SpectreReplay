@@ -114,7 +114,8 @@ internal static class RenderRepairCheck
         var boundaries = new JobBoundaryRewriter();
         string methods = string.Join("\n", new[]
         {
-            "StartFinalizeOnWorker", "DisposePreStartCandidate", "TearDown", "DeferCleanupAfterWorker", "ReleasePendingFrame", "ClearCpuRetryStart", "DisposeCpuRetryRestartWaits"
+            "RequestCancel", "CancelForSceneExit", "StartFinalizeOnWorker", "DisposePreStartCandidate",
+            "TearDown", "DeferCleanupAfterWorker", "ReleasePendingFrame", "ClearCpuRetryStart", "DisposeCpuRetryRestartWaits"
         }.Select(name => boundaries.Visit(Method(name)).ToFullString()));
         string setup = string.Join("\n", phases.Skip(first).Take(last - first + 1)
             .Select(statement => boundaries.Visit(statement).ToFullString()));
@@ -343,7 +344,7 @@ public sealed partial class JobSubject
     private double muxAudioOffsetSec = -0.375, drainSeconds, muxSeconds;
     private bool preserveWorkspace;
     private void SaveRecoveryRecord(string wav, double offset) { }
-    private bool finalizingReplay, consumeReplay, wasPlayModeBeforeRender;
+    private bool finalizingReplay, consumeReplay, wasPlayModeBeforeRender, suppressExitPlaytest;
     private object sourceReplay, gameObject;
     private string controlJobId;
     private SpectreAPI.RenderEndStatus endStatus;
@@ -394,7 +395,8 @@ public sealed partial class JobSubject
         var muxJob = Fresh();
         var mux = new VideoEncoder(); muxJob.encoder = mux;
         string expectedWav = muxJob.wavPath; double expectedOffset = muxJob.muxAudioOffsetSec;
-        mux.MuxHook = () => muxJob.cancelRequested = true;
+        muxJob.finalizingReplay = true;
+        mux.MuxHook = muxJob.RequestCancel;
         muxJob.StartFinalizeOnWorker();
         muxJob.wavPath = "changed.wav"; muxJob.muxAudioOffsetSec = 99;
         ControlledThread.Drain();
@@ -403,6 +405,18 @@ public sealed partial class JobSubject
             && muxJob.finalizeDone && muxJob.finalizeError is OperationCanceledException
             && muxJob.finalizeErrorFromMux,
             "RRB11 MuxCaller_CancellationAndOffset: 真实mux调用保留路径/偏移快照并观察后续取消");
+
+        var capturing = Fresh();
+        capturing.CancelForSceneExit();
+        var merging = Fresh();
+        merging.finalizingReplay = true;
+        merging.encoder = new VideoEncoder { MuxHook = merging.CancelForSceneExit };
+        merging.StartFinalizeOnWorker();
+        ControlledThread.Drain();
+        Check(r, capturing.cancelRequested && capturing.suppressExitPlaytest
+            && merging.finalizeDone && !merging.cancelRequested && merging.finalizeError == null
+            && merging.finalizedOutputPath == "out.mp4",
+            "RRB34 退出试玩会中止采集，交还游戏后再次退出仍能完成合成并返回成片路径");
 
         var frameJob = Fresh();
         var frameSource = frameJob.frames;

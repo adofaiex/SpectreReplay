@@ -422,7 +422,8 @@ $followupExpected = @{
     'MUT-RB09' = 'RB09'; 'MUT-RB10' = 'RB10'; 'MUT-RB11' = 'RB11'
     'MUT-U6' = 'UI-FOLDER-SAVE'; 'MUT-U7' = 'UI-FOLDER-OUTPUT'
     'MUT-U6S' = '④ 阻塞式目录选择框不许画在控件方法体里'
-    'MUT-RRR11' = 'RRB11'
+    'MUT-RRR11' = 'RRB11'; 'MUT-RRR34' = 'RRB34'
+    'MUT-LC32' = 'LC32'; 'MUT-LC32-SELECT' = 'LC32'; 'MUT-LC33' = 'LC33'
     'MUT-UI-RF-FOLDER-UFB' = 'UI-FOLDER-SAVE|UI-FOLDER-OUTPUT'
     'MUT-UI-RF-FOLDER-START' = 'UI-FOLDER-SAVE|UI-FOLDER-OUTPUT'
     'MUT-UI-RF-FOLDER-STALE' = 'UI-FOLDER-STALE'
@@ -484,7 +485,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
         '^MUT-(CURSOR-LEGACY|KEY-TIME)$' { 'all'; break }
-        '^MUT-(SG08|UIR10|BD22|U6|U6S|U7|U36|U37|U39|RRR11|KBD-WAV-BUDGET)$' { 'all'; break }
+        '^MUT-(SG08|UIR10|BD22|U6|U6S|U7|U36|U37|U39|RRR11|RRR34|KBD-WAV-BUDGET)$' { 'all'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -579,6 +580,21 @@ switch ($Which) {
         # LC31：等待循环丢掉对象身份闸，新回放一旦起跑就被旧作业接管。
         Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
         ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'if (!ReferenceEquals(sourceReplay, SpectreState.data))' 'if (sourceReplay == null)'
+    }
+    'MUT-LC32' {
+        # 无选区时回退到第 0 砖，区间回放会在校验时被拒播。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'int first = Math.Max(0, replay?.StartTile ?? 0);' 'int first = 0;'
+    }
+    'MUT-LC32-SELECT' {
+        # 即使选中了录制范围内的砖，也错误地强制跳回录像起点。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'if (selected >= first && selected <= last) return selected;' 'return first;'
+    }
+    'MUT-LC33' {
+        # 把校验拒播也误报成等待超时。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'NotifyFailed(playbackRejectReason ?? (' 'NotifyFailed(('
     }
     'MUT-RWC1' {
         # RWC01: accepted manual starts must close the native window.
@@ -5131,6 +5147,11 @@ switch ($Which) {
         # RR09 延迟清理忽略 Dispose 失败，worker 空闲时仍提前删除临时目录。
         Backup 'Features/VideoRender/Pipeline/EncoderPreStartOwnership.cs'
         ReplaceExact 'Features/VideoRender/Pipeline/EncoderPreStartOwnership.cs' '                    if (!disposeFailed && !active) break;' '                    if (!active) break;'
+    }
+    'MUT-RRR34' {
+        # 退出新一局试玩时取消上一份仍在合成的成片。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'if (cancelRequested || finalizingReplay) return;' 'if (cancelRequested) return;'
     }
     'MUT-RB1' {
         # RR10 恢复旧行为：队列反压等待时仍向 Unity Update 提供正 deltaTime。

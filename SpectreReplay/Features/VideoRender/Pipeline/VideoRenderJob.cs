@@ -61,8 +61,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     // 捕获起点计时：ETA 按平均交付速率外推（渲染稳态后速率相当平稳，整体均值足够）
     private System.Diagnostics.Stopwatch captureClock;
     private bool playbackLive;
-    // 回放没能接管时的具体原因（被校验拒 / 关卡已跑但回放未启动）。
-    // 有它才能把「等待回放开始超时」换成一条能指向修法的失败信息。
+    // 只记录提前拒播的原因。耗尽等待预算时再显示超时提示。
     private string playbackRejectReason;
     private double anchorSongPosition;
     private double clockSeconds;
@@ -142,7 +141,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
     /// </summary>
     internal void CancelForSceneExit()
     {
-        if (cancelRequested) return;
+        // 交还编辑器后，下一次试玩也会触发退出回调。此时成片只依赖后台编码和合成，
+        // 退出新一局不能取消上一份导出。主动中止仍由 RequestCancel 处理。
+        if (cancelRequested || finalizingReplay) return;
         cancelRequested = true;
         suppressExitPlaytest = true;
         ReleaseGameControl();
@@ -251,41 +252,29 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private int requestedStartFloor;
 
     /// <summary>
-    /// 解析「玩家想从哪里开始渲染」。
-    ///
-    /// **为什么不能读 GCS.checkpointNum。** 它只在 <c>scnEditor.Play()</c>
-    /// （scnEditor.cs:7270）里被写入，单纯点选地板不会更新它。首次打开关卡时
-    /// 它是 0，导致首次渲染从第 0 块开始；必须先在选中的地板上播一次、退出，
-    /// 渲染才正确。玩家表达意图的字段是 <c>editor.selectedFloors</c>。
-    ///
-    /// 判定与 <c>scnEditor.Play()</c>（scnEditor.cs:7237-7251）逐条照搬，
-    /// **不做任何自己的发挥**：
-    ///   - <c>SelectionIsSingle()</c> → 用 <c>selectedFloors[0].seqID</c>
-    ///   - 否则                      → 0（和 Play() 的 else 一致）
-    ///
-    /// Play() 还有第三个分支（选中装饰物时用 lastSelectedFloor.seqID），但那
-    /// 字段是 private 够不着；且玩家点渲染时选中的是装饰物的话，本来也没有
-    /// 「从哪块砖开始」的意图，落到 0 与手动播放的行为一致。
-    ///
-    /// **绝不回退 GCS.checkpointNum。** 那是 Play() 写入的「上次播过哪里」的
-    /// 残留值，不是玩家当前的选择——首次打开关卡时它为 0，正是「首次渲染从
-    /// 第 0 块开始、必须先播一次才正常」的成因。
+    /// 优先使用录制范围内的单选砖。没有有效选砖时从这份回放的第一砖开始，
+    /// 否则半途录制的回放会在起点校验时被拒播。GCS.checkpointNum 要等到
+    /// scnEditor.Play() 才更新，不能拿上一局的值代替当前选区。
     /// </summary>
     internal static int ResolveRequestedStartFloor()
     {
+        var replay = SpectreState.data;
+        int first = Math.Max(0, replay?.StartTile ?? 0);
+        int last = replay?.EndTile ?? int.MaxValue;
         try
         {
             if (ADOBase.editor != null && ADOBase.editor.SelectionIsSingle())
             {
-                return ADOBase.editor.selectedFloors[0].seqID;
+                int selected = ADOBase.editor.selectedFloors[0].seqID;
+                if (selected >= first && selected <= last) return selected;
             }
         }
         catch (Exception e)
         {
-            try { Main.Log("[SpectreReplay] ResolveRequestedStartFloor could not read the selected floor. Falling back to the game's Play() default (0): " + e.Message); } catch { }
+            try { Main.Log("[SpectreReplay] Could not read the selected floor, using replay start " + first + ": " + e.Message); } catch { }
         }
 
-        return 0;
+        return first;
     }
 
     private void Start()
@@ -390,12 +379,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         int fps = Math.Max(1, options.SimulationFps);
         int outputFps = Math.Max(1, options.Fps);
         VideoRender.RenderRange range = renderRange.Enabled ? renderRange : VideoRender.RenderRange.Full;
-        // 起点 = **编辑器里当前选中的地板**，必须在下面的重启/切模式之前抓取。
-        //
-        // 不能用 GCS.checkpointNum：它只在 scnEditor.Play()（:7270）里被写入，
-        // 单纯点选地板**不会**更新它。首次打开关卡时它是 0，于是首次渲染会
-        // 从第 0 块开始，必须「先在选中的地板上播一次、再退出」才正确。
-        // 玩家真正表达意图的字段是 editor.selectedFloors。
+        // 重开会清空选区。队列和 CPU 重试复用已冻结的起点，时间轴区间单独定位。
         requestedStartFloor = options.StartFloor ?? ResolveRequestedStartFloor();
         if (range.Enabled)
             requestedStartFloor = ResolveRangeStartFloor(range);
@@ -519,15 +503,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             : 1f;
         VideoRender.SpeedOverrideArmed = true;
 
-        // 起点由玩家决定，不强制跳到录像的 data.StartTile。
-        // 起点取玩家点渲染时所在的砖块（requestedStartFloor，已在重启前抓取）。
-        // 回放侧支持任意起点：
-        // Patch_Lifecycle 用 GCS.checkpointNum 调 ReplayPlayer.FastForward
-        // 对齐按键游标，并且已放开对应的区间校验。
-        //
-        // 注意 Play() 的起点推导（scnEditor.cs:7237-7251）：只有「已选中砖块」
-        // 才会用它的 seqID，否则走 else 落到 0——直接不传起点反而会强制回第 0 块。
-        // 所以这里必须显式选中目标砖块，而不是「什么都不做」。
+        // scnEditor.Play() 按当前选区重写检查点，必须先选中解析好的起始砖。
         if (ADOBase.editor != null && ADOBase.editor.floors != null && ADOBase.editor.floors.Count > 1)
         {
             int floor = Mathf.Clamp(requestedStartFloor, 0, ADOBase.editor.floors.Count - 1);
@@ -568,12 +544,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         if (cancelRequested) { NotifyCanceled(); yield break; }
         if (!playbackLive)
         {
-            // 有具体原因就报原因：「等待回放开始超时」这句话对玩家没有信息量，
-            // 而真正的原因（倍速不符 / 被别的 mod 阻断）直接指向修法。
-            NotifyFailed(string.IsNullOrEmpty(playbackRejectReason)
-                ? LocalizationManager.GetLocalizedText("rendervideo.wait_timeout")
-                : LocalizationManager.GetLocalizedText("rendervideo.wait_timeout")
-                    + "：" + playbackRejectReason);
+            NotifyFailed(playbackRejectReason ?? (LocalizationManager.GetLocalizedText("rendervideo.wait_timeout")
+                + "：" + LocalizationManager.GetLocalizedText("rendervideo.replay_not_taken")));
             yield break;
         }
 
@@ -1250,9 +1222,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 等后台收尾。**必须继续驱动协程而不是阻塞等待**：主线程若在这里 Join，
         // 卡顿原样回来了，只是从 ffmpeg 的等待换成了我们自己的等待。
         //
-        // 取消**不中断**已在跑的收尾：此时帧已全部写入，杀掉 ffmpeg 会留下一个
-        // 损坏的成片，比多等几秒更糟。编码器自身的 10 分钟超时会兜住真的卡死。
-        // 所以这里对 cancelRequested 不做任何事——等它自然结束后再按取消上报。
+        // 主动取消由后台线程在排空和合成时检查。等它确认是否已发布成片再上报结果。
         while (!finalizeDone)
             yield return null;
         VideoRender.Current.DrainSeconds = drainSeconds;
@@ -1668,8 +1638,6 @@ internal sealed class VideoRenderJob : MonoBehaviour
             yield return null;
         }
 
-        if (string.IsNullOrEmpty(playbackRejectReason))
-            playbackRejectReason = LocalizationManager.GetLocalizedText("rendervideo.replay_not_taken");
         var blocks = SpectreAPI.SnapshotBlocks();
         var blockText = new System.Text.StringBuilder();
         foreach (var kv in blocks)
