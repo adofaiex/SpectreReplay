@@ -52,6 +52,7 @@ internal sealed class VideoAudioTrack : IDisposable
 
     internal int SampleRate { get; }
     internal int Channels { get; }
+    internal Action<float[], int, double> MixKeySounds;
 
     internal double Seconds
         => written / 4.0 / Channels / SampleRate;
@@ -167,6 +168,7 @@ internal sealed class VideoAudioTrack : IDisposable
         }
         silentFrames = 0;
         target.CopyTo(managed);
+        MixKeySounds?.Invoke(managed, perChannel, Seconds);
         Buffer.BlockCopy(managed, 0, bytes, 0, floats * 4);
         file.Write(bytes, 0, floats * 4);
         written += floats * 4;

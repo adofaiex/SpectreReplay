@@ -456,6 +456,7 @@ namespace SpectreReplay.Features.Replay {
     public sealed class ReplayData { public List<int> HitSnapshots = new() { 1 }; public void Reset() { } }
     internal static class AsyncInputInjector { internal static void Shutdown() { } internal static void InstallExternalKeyTracking() { } }
     internal static class ManualSaveHotkey { public static void Reset() { } }
+    internal static class KeySoundPlayer { public static void Dispose() { } }
     internal static class ReplaySaveShutdown { internal static bool WantsToQuit() => true; }
     internal static class KeyViewerBridge { public static void Reset() { } }
     internal static class CheryToolsKvBridge { public static void Reset() { } }

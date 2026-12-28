@@ -808,6 +808,10 @@ public static class RenderRepairFixture_BackpressurePause
         => RunFixtureWithReferences(name, Array.Empty<string>(), sources);
 
     internal static int RunFixtureWithReferences(string name, string[] references, params string[] sources)
+        => RunFixtureWithResources(name, references, null, sources);
+
+    internal static int RunFixtureWithResources(string name, string[] references, IEnumerable<ResourceDescription> resources,
+        params string[] sources)
     {
         try
         {
@@ -821,7 +825,7 @@ public static class RenderRepairFixture_BackpressurePause
                 sources.Select(source => CSharpSyntaxTree.ParseText(source)), trusted,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using var image = new MemoryStream();
-            var emitted = compilation.Emit(image);
+            var emitted = compilation.Emit(image, manifestResources: resources);
             if (!emitted.Success)
                 throw new InvalidOperationException(string.Join("; ", emitted.Diagnostics
                     .Where(d => d.Severity == DiagnosticSeverity.Error).Take(8)));

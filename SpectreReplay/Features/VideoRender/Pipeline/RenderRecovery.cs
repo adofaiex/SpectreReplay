@@ -11,6 +11,9 @@ internal sealed class RenderRecoveryRecord
 {
     public int Version = 1;
     public string Video, Audio, Output;
+    // 兼容已写入磁盘的 V3 分轨恢复任务。新导出统一写 V2 混音。
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public string Keyboard;
     public double AudioOffset;
     public bool Complete;
     public bool Master;
@@ -56,22 +59,34 @@ internal static class RenderRecovery
         return File.Exists(path) && new FileInfo(path).Length == 1 && File.ReadAllBytes(path)[0] == 1;
     }
 
+    private static bool ValidTrackLayout(JObject json)
+    {
+        if (json["Version"]?.Type != JTokenType.Integer) return false;
+        long version = json.Value<long>("Version");
+        if (version < 1 || version > 3) return false;
+        if (version >= 2 && (json["Master"]?.Type != JTokenType.Boolean || json["GainDb"]?.Type != JTokenType.Integer))
+            return false;
+        if (version < 3) return json["Keyboard"] == null || json["Keyboard"].Type == JTokenType.Null;
+        return json["Keyboard"]?.Type == JTokenType.String && Path.IsPathRooted(json.Value<string>("Keyboard"));
+    }
+
     internal static RenderRecoveryRecord Load(string marker)
     {
         if (new FileInfo(marker).Length > 65536) throw new InvalidDataException("Recovery record too large");
         var json = JObject.Parse(File.ReadAllText(marker));
+        if (!ValidTrackLayout(json)) throw new InvalidDataException("Invalid render recovery track layout");
         var record = json.ToObject<RenderRecoveryRecord>();
         if (Main.LegacyPaths is LegacyDataPaths paths)
         {
             record.Video = paths.RelocateTrack(marker, record.Video);
             record.Audio = paths.RelocateTrack(marker, record.Audio);
+            if (record.Keyboard != null) record.Keyboard = paths.RelocateTrack(marker, record.Keyboard);
             record.Output = paths.Relocate(record.Output);
         }
-        if (json["Version"]?.Type != JTokenType.Integer || (record.Version != 1 && record.Version != 2)
+        if ((!record.Complete && !Completed(marker)) || string.IsNullOrEmpty(record.Output)
             || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)
-            || (record.Version == 2 && (json["Master"]?.Type != JTokenType.Boolean || json["GainDb"]?.Type != JTokenType.Integer))
-            || (!record.Complete && !Completed(marker)) || string.IsNullOrEmpty(record.Output)
             || !File.Exists(record.Video) || !File.Exists(record.Audio)
+            || (record.Keyboard != null && !File.Exists(record.Keyboard))
             || double.IsNaN(record.AudioOffset) || double.IsInfinity(record.AudioOffset))
             throw new InvalidDataException("Recovery record or input tracks are invalid");
         if (record.Version == 1) { record.Master = false; record.GainDb = 0; }
@@ -92,16 +107,14 @@ internal static class RenderRecovery
         {
             if (Completed(marker) || new FileInfo(marker).Length > 65536) return true;
             var json = JObject.Parse(File.ReadAllText(marker));
-            long version = json.Value<long?>("Version") ?? 0;
-            if (json["Version"]?.Type != JTokenType.Integer || (version != 1 && version != 2)
-                || (version == 2 && (json["Master"]?.Type != JTokenType.Boolean || json["GainDb"]?.Type != JTokenType.Integer))
+            if (!ValidTrackLayout(json)
                 || json["Complete"]?.Type != JTokenType.Boolean || json.Value<bool>("Complete")
                 || (json["AudioOffset"]?.Type != JTokenType.Float && json["AudioOffset"]?.Type != JTokenType.Integer)
                 || new[] { "Video", "Audio", "Output" }.Any(name => json[name]?.Type != JTokenType.String
                     || string.IsNullOrEmpty(json.Value<string>(name)) || !Path.IsPathRooted(json.Value<string>(name))))
                 return true;
             var record = json.ToObject<RenderRecoveryRecord>();
-            if (version == 1) { record.Master = false; record.GainDb = 0; }
+            if (record.Version == 1) { record.Master = false; record.GainDb = 0; }
             RenderMuxPolicy.Validate(record.AudioOffset, record.Master, record.GainDb, record.Output);
             string completion = Path.Combine(directory, Completion);
             return double.IsNaN(record.AudioOffset) || double.IsInfinity(record.AudioOffset)
@@ -113,7 +126,7 @@ internal static class RenderRecovery
 
     internal static string Arguments(RenderRecoveryRecord record, string staging)
         => RenderMuxPolicy.Arguments(record.Video, record.Audio, staging, record.AudioOffset,
-            record.Master, record.GainDb, false);
+            record.Master, record.GainDb, false, record.Keyboard);
 
     internal static string Recover(string marker, Action<string, string> mux)
     {
@@ -175,7 +188,7 @@ internal static class RenderRecovery
         ThreadPool.QueueUserWorkItem(_ => {
             try {
                 var record = Load(marker);
-                RenderDiskBudget.CheckRecovery(record.Video, record.Audio, record.Output);
+                RenderDiskBudget.CheckRecovery(record.Video, record.Audio, record.Output, record.Keyboard);
                 Result = Recover(marker, (args, _) => CancellableProcessRunner.RunAndWait(encoder, args));
                 Available = Available.Where(p => p != marker).ToArray();
             }

@@ -75,7 +75,7 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "④ 阻塞式目录选择框不许画在控件方法体里（必须 Defer 到 OnGUI 之外）",
                 "Pages\\Pages.cs",
-                s => DefersPicker(s, "PickSaveDirDeferred"));
+                s => DefersPicker(s, "PickSaveDirDeferred", "PickSoundFolderDeferred"));
             // ④b 同一形态的第二个调用点（渲染输出目录的选择框在 OnGui 里）。
             //    一条判据只查一个文件就会漏掉后加的那处——所以每加一个
             //    PickFolder 调用点，这里就要跟着加一条，或者改成本条那种
@@ -329,11 +329,15 @@ namespace UiPreview
                     && s.Contains("EventType.Repaint && !_presented", StringComparison.Ordinal)
                     && s.Contains("_pageT = Mathf.MoveTowards", StringComparison.Ordinal)
                     && s.Contains("(1f - _pageT) * 6f", StringComparison.Ordinal)
-                    && s.Contains("StartCoroutine(CaptureGlass())", StringComparison.Ordinal));
+                    && s.Contains("LiveBackdrop.Capture()", StringComparison.Ordinal));
             fail += Check(projectRoot,
-                "⑬c18 抓帧期间隐藏窗口，避免模糊自己的控件",
+                "⑬c18 只在重绘时、绘制窗口前采样，避免模糊自己的控件",
                 "Ui\\\\ModernSettingsWindow.cs",
-                s => (MethodBody(s, "OnGUI") ?? "").Contains("|| _awaitingCapture) return;", StringComparison.Ordinal));
+                s => {
+                    string draw = MethodBody(s, "OnGUI") ?? "";
+                    int capture = draw.IndexOf("if (Event.current.type == EventType.Repaint) _glass = LiveBackdrop.Capture();", StringComparison.Ordinal);
+                    return capture >= 0 && capture < draw.IndexOf("GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill, false)", StringComparison.Ordinal);
+                });
             fail += Check(projectRoot,
                 "⑬c5 独立 IMGUI 窗口内容必须复用 OnGui.DrawPanel，不许复制页面状态机",
                 "Ui\\\\ModernSettingsWindow.cs",
@@ -347,8 +351,8 @@ namespace UiPreview
                 "Ui\\\\OnGui.cs",
                 s => CountOccurrences(s, "DrawPage();") == 1);
             fail += Check(projectRoot,
-                "⑬c10 帧末抓游戏合成画面，做高斯滤波再铺满窗口",
-                "Ui\\\\ModernSettingsWindow.cs",
+                "⑬c10 抓取当前游戏合成画面，在 GPU 上做高斯滤波",
+                "Ui\\\\LiveBackdrop.cs",
                 // **不许把游戏相机重新渲染一遍当玻璃底。** 重渲染只有相机原始
                 // 输出：后处理、UI、backgroundFlash 之类按当前状态叠的效果全丢，
                 // 玩家看到的是画面里根本不存在的背景。只允许
@@ -356,15 +360,14 @@ namespace UiPreview
                 s => s.Contains("ScreenCapture.CaptureScreenshotIntoRenderTexture(full)", StringComparison.Ordinal)
                     && !s.Contains("TryCaptureScene", StringComparison.Ordinal)
                     && !s.Contains("SceneCameras", StringComparison.Ordinal)
-                    && s.Contains("yield return new WaitForEndOfFrame()", StringComparison.Ordinal)
+                    && s.Contains("capturedFrame == Time.frameCount", StringComparison.Ordinal)
                     && s.Contains("new Vector2(0.5f / w, 0.5f / h)", StringComparison.Ordinal)
                     && s.Contains("pair < 4", StringComparison.Ordinal)
-                    && s.Contains("Graphics.Blit(reduced, scratch, Vector2.one, halfTexel);", StringComparison.Ordinal)
-                    && s.Contains("Graphics.Blit(scratch, reduced, Vector2.one, -halfTexel);", StringComparison.Ordinal)
+                    && s.Contains("Graphics.Blit(target, scratch, Vector2.one, halfTexel);", StringComparison.Ordinal)
+                    && s.Contains("Graphics.Blit(scratch, target, Vector2.one, -halfTexel);", StringComparison.Ordinal)
                     && !s.Contains(".ReadPixels(", StringComparison.Ordinal)
-                    && s.Contains("RenderTexture.ReleaseTemporary(_glass)", StringComparison.Ordinal)
-                    && s.Contains("new Vector2(1f, flip ? -1f : 1f)", StringComparison.Ordinal)
-                    && s.Contains("GUI.DrawTexture(_windowRect, _glass, ScaleMode.StretchToFill, false)", StringComparison.Ordinal));
+                    && s.Contains("Release(ref glass)", StringComparison.Ordinal)
+                    && s.Contains("new Vector2(1f, flip ? -1f : 1f)", StringComparison.Ordinal));
             fail += Check(projectRoot, "全屏回放文件列表按剩余空间展开", "Pages/PlaybackPage.cs",
                 s => s.Contains("Gui.ModernMode ? GUILayout.ExpandHeight(true) : GUILayout.Height(300f)", StringComparison.Ordinal)
                     && s.Contains("Gui.ScrollArea(\"playback.files\", listHeight", StringComparison.Ordinal));
@@ -439,7 +442,7 @@ namespace UiPreview
                 s => s.Contains("Gui.BeginModernRow()", StringComparison.Ordinal)
                     && s.Contains("Gui.EndModernRow()", StringComparison.Ordinal)
                     && s.Contains("private static void DrawModernTextStack(", StringComparison.Ordinal)
-                    && s.Contains("GUILayout.Label(desc, Gui.ModernDescStyle", StringComparison.Ordinal)
+                    && s.Contains("Gui.ShadowLayoutLabel(desc, Gui.ModernDescStyle", StringComparison.Ordinal)
                     && !s.Contains("private static float TextBlockHeight(", StringComparison.Ordinal)
                     && !s.Contains("private static Rect ModernRowRect(", StringComparison.Ordinal));
             fail += Check(projectRoot,
@@ -2919,17 +2922,18 @@ namespace UiPreview
             return field > card;
         }
 
-        // 每个页面只允许延迟回调调用一次 FolderPicker，防止额外的直接调用绕过延迟或目录模式。
-        private static bool DefersPicker(string code, string picker)
+        // 合并后的 Pages 包含多个目录选择器。每个入口都要延迟，且只允许这些回调弹窗。
+        private static bool DefersPicker(string code, params string[] pickers)
         {
-            string name = System.Text.RegularExpressions.Regex.Escape(picker);
-            if (!System.Text.RegularExpressions.Regex.IsMatch(code,
-                @"MainThread\.Defer\(\s*(?:" + name + @"\s*|\(\s*\)\s*=>\s*" + name + @"\(\s*\w+\s*\))\s*\)")) return false;
+            bool Queued(string name) => System.Text.RegularExpressions.Regex.IsMatch(code,
+                @"MainThread\.Defer\(\s*(?:" + name + @"\s*|\(\s*\)\s*=>\s*" + name + @"\(\s*\w+\s*\))\s*\)");
             var calls = CSharpSyntaxTree.ParseText(code).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
                 .Where(call => call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "PickFolder")
                 .ToArray();
-            return calls.Length == 1 && calls[0].Expression.ToString() == "FolderPicker.PickFolder"
-                && calls[0].Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText == picker;
+            return calls.Length == pickers.Length && pickers.All(Queued)
+                && calls.All(call => call.Expression.ToString() == "FolderPicker.PickFolder")
+                && pickers.All(name => calls.Count(call => call.Ancestors().OfType<MethodDeclarationSyntax>()
+                    .FirstOrDefault()?.Identifier.ValueText == name) == 1);
         }
 
         /// <summary>

@@ -44,10 +44,8 @@ namespace SpectreReplay.Ui
         private static Host _host;
         private static GUIStyle _title, _detail, _short, _shadowStyle;
         private static Texture2D _white;
-        private static RenderTexture _toastGlass;
+        internal static bool HasCards => Cards.Count > 0;
         private static readonly RenderTexture[] _cardGlass = new RenderTexture[MaxCards];
-        private static readonly Rect[] _cardGlassUv = new Rect[MaxCards];
-        private static bool _awaitingGlass;
         private static int _stepFrame = -1;
         private static float _ga = 1f;
 
@@ -91,11 +89,6 @@ namespace SpectreReplay.Ui
                 Cards.RemoveAt(Cards.Count - 1);
             }
             EnsureHost();
-            if (ModernSettingsWindow.CurrentGlass == null && !_awaitingGlass && _host != null)
-            {
-                _awaitingGlass = true;
-                _host.StartCoroutine(CaptureToastGlass());
-            }
         }
 
         private static string ShortOf(Rec c)
@@ -111,10 +104,18 @@ namespace SpectreReplay.Ui
 
         private sealed class Host : MonoBehaviour
         {
+            private void OnDestroy()
+            {
+                if (_host != this) return;
+                _host = null;
+                Cards.Clear();
+                Y.Clear();
+                ReleaseToastGlass();
+            }
+
             private void OnGUI()
             {
-                if (Cards.Count == 0) return;
-                float dt = Time.unscaledDeltaTime;
+                if (Cards.Count == 0 || Event.current.type != EventType.Repaint) return;
                 float now = Time.unscaledTime;
                 bool step = Time.frameCount != _stepFrame;
                 if (step) _stepFrame = Time.frameCount;
@@ -138,7 +139,7 @@ namespace SpectreReplay.Ui
                     ReleaseToastGlass();
                     return;
                 }
-                if (_awaitingGlass && ModernSettingsWindow.CurrentGlass == null) return;
+                var glass = LiveBackdrop.Capture();
 
                 EnsureStyles();
                 float scale = Mathf.Clamp(Screen.height / 1080f * 1.1f, 0.78f, 1.15f);
@@ -198,7 +199,7 @@ namespace SpectreReplay.Ui
 
                         float old = _ga;
                         _ga = old * ein * outT;
-                        Panel(i, r, sw, sh, detailed ? 12f : th / 2f);
+                        Panel(i, r, sw, sh, detailed ? 12f : th / 2f, glass);
                         if (detailed)
                         {
                             Fill(new Rect(r.x + 10f, r.y + 12f, 3f, r.height - 24f),
@@ -247,92 +248,22 @@ namespace SpectreReplay.Ui
             if (_shadowStyle != null) return _shadowStyle;
             _shadowStyle = new GUIStyle
             {
-                border = new RectOffset(48, 48, 48, 48),
+                // Shadow 的圆角到 34 + 8 像素结束。单行卡片的阴影只有 94 像素高，
+                // 上下各切 48 像素会重叠，左右两侧就会多出一条深色细线。
+                border = new RectOffset(42, 42, 42, 42),
                 margin = new RectOffset(0, 0, 0, 0),
             };
             _shadowStyle.normal.background = RoundedTex.Shadow();
             return _shadowStyle;
         }
 
-        internal static void BlurInto(RenderTexture source, ref RenderTexture target, bool flip)
-        {
-            if (source == null || source.width <= 0 || source.height <= 0) return;
-            float scale = Mathf.Min(1f, 128f / source.height, 384f / source.width);
-            int w = Mathf.Max(1, Mathf.RoundToInt(source.width * scale));
-            int h = Mathf.Max(1, Mathf.RoundToInt(source.height * scale));
-            var fmt = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGB111110Float)
-                ? RenderTextureFormat.RGB111110Float : RenderTextureFormat.ARGB32;
-            if (target == null || target.width != w || target.height != h)
-            {
-                if (target != null) RenderTexture.ReleaseTemporary(target);
-                target = RenderTexture.GetTemporary(w, h, 0, fmt);
-                target.filterMode = FilterMode.Bilinear;
-                target.wrapMode = TextureWrapMode.Clamp;
-            }
-            var scratch = RenderTexture.GetTemporary(w, h, 0, target.format);
-            scratch.filterMode = FilterMode.Bilinear;
-            scratch.wrapMode = TextureWrapMode.Clamp;
-            var prev = RenderTexture.active;
-            try
-            {
-                Graphics.Blit(source, target, new Vector2(1f, flip ? -1f : 1f), new Vector2(0f, flip ? 1f : 0f));
-                var halfTexel = new Vector2(0.5f / w, 0.5f / h);
-                for (int pair = 0; pair < 4; pair++)
-                {
-                    Graphics.Blit(target, scratch, Vector2.one, halfTexel);
-                    Graphics.Blit(scratch, target, Vector2.one, -halfTexel);
-                }
-            }
-            finally
-            {
-                RenderTexture.active = prev;
-                RenderTexture.ReleaseTemporary(scratch);
-            }
-        }
-
-        private static System.Collections.IEnumerator CaptureToastGlass()
-        {
-            // 等一帧让切回编辑器/暂停等界面先渲染上屏，再在帧末截屏模糊。
-            yield return null;
-            yield return new WaitForEndOfFrame();
-            RenderTexture full = null;
-            try
-            {
-                if (Cards.Count == 0) yield break;
-                full = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
-                full.filterMode = FilterMode.Bilinear;
-                full.wrapMode = TextureWrapMode.Clamp;
-                ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
-                BlurInto(full, ref _toastGlass, SystemInfo.graphicsUVStartsAtTop);
-                for (int i = 0; i < _cardGlassUv.Length; i++) _cardGlassUv[i] = default;
-                float now = Time.unscaledTime;
-                for (int i = 0; i < Cards.Count; i++)
-                {
-                    if (now - Cards[i].Born < 0.12f) Cards[i].Born = now;
-                }
-            }
-            catch { }
-            finally
-            {
-                if (full != null) RenderTexture.ReleaseTemporary(full);
-                _awaitingGlass = false;
-            }
-        }
-
         private static void ReleaseToastGlass()
         {
-            _awaitingGlass = false;
-            for (int i = 0; i < _cardGlass.Length; i++)
-            {
-                if (_cardGlass[i] != null) RenderTexture.ReleaseTemporary(_cardGlass[i]);
-                _cardGlass[i] = null;
-                _cardGlassUv[i] = default;
-            }
-            if (_toastGlass != null) RenderTexture.ReleaseTemporary(_toastGlass);
-            _toastGlass = null;
+            for (int i = 0; i < _cardGlass.Length; i++) LiveBackdrop.Release(ref _cardGlass[i]);
+            LiveBackdrop.ReleaseIfIdle();
         }
 
-        private static void Panel(int slot, Rect r, float sw, float sh, float radius)
+        private static void Panel(int slot, Rect r, float sw, float sh, float radius, RenderTexture glass)
         {
             Rect snapped = Gui.Snap(r);
             if (Event.current.type == EventType.Repaint && _ga > 0.001f)
@@ -343,7 +274,6 @@ namespace SpectreReplay.Ui
                     false, false, false, false);
                 GUI.color = prev;
 
-                RenderTexture glass = ModernSettingsWindow.CurrentGlass ?? _toastGlass;
                 if (glass != null && slot >= 0 && slot < _cardGlass.Length && sw > 0f && sh > 0f)
                 {
                     Rect uv = new Rect(
@@ -351,27 +281,8 @@ namespace SpectreReplay.Ui
                         Mathf.Clamp01(1f - snapped.yMax / sh),
                         Mathf.Clamp(snapped.width / sw, 0.001f, 1f),
                         Mathf.Clamp(snapped.height / sh, 0.001f, 1f));
-                    int w = Mathf.Max(1, Mathf.CeilToInt(uv.width * glass.width));
-                    int h = Mathf.Max(1, Mathf.CeilToInt(uv.height * glass.height));
-                    var fmt = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGB111110Float)
-                        ? RenderTextureFormat.RGB111110Float : glass.format;
-                    var cg = _cardGlass[slot];
-                    if (cg == null || cg.width != w || cg.height != h)
-                    {
-                        if (cg != null) RenderTexture.ReleaseTemporary(cg);
-                        cg = _cardGlass[slot] = RenderTexture.GetTemporary(w, h, 0, fmt);
-                        cg.filterMode = FilterMode.Bilinear;
-                        cg.wrapMode = TextureWrapMode.Clamp;
-                        _cardGlassUv[slot] = default;
-                    }
-                    if (_cardGlassUv[slot] != uv)
-                    {
-                        var prevRt = RenderTexture.active;
-                        try { Graphics.Blit(glass, cg, uv.size, uv.position); }
-                        finally { RenderTexture.active = prevRt; }
-                        _cardGlassUv[slot] = uv;
-                    }
-                    GUI.DrawTexture(snapped, cg, ScaleMode.StretchToFill, true, 0f,
+                    LiveBackdrop.Crop(glass, ref _cardGlass[slot], uv);
+                    GUI.DrawTexture(snapped, _cardGlass[slot], ScaleMode.StretchToFill, true, 0f,
                         new Color(1f, 1f, 1f, 0.78f * _ga), 0f, radius);
                 }
             }
@@ -435,7 +346,7 @@ namespace SpectreReplay.Ui
             // 所以这里用 GUI.color 叠 alpha 是对的（Label 没有 color 参数）。
             Color old = GUI.color;
             GUI.color = new Color(c.r, c.g, c.b, c.a);
-            GUI.Label(r, s, st);
+            Gui.ShadowLabel(r, s, st);
             GUI.color = old;
         }
 

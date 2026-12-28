@@ -8,6 +8,11 @@ namespace UnityEngine
     }
 }
 
+namespace SpectreReplay.Features.Replay
+{
+    internal static class KeySoundPlayer { internal sealed class ExportSettings { } }
+}
+
 namespace SpectreReplay.Features.VideoRender
 {
     internal static class VideoRender { internal static bool Active; }

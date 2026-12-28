@@ -17,18 +17,27 @@ internal static class RenderMuxPolicy
     }
 
     internal static string Arguments(string video, string audio, string output, double offset,
-        bool master = false, int gainDb = 0, bool overwrite = true)
+        bool master = false, int gainDb = 0, bool overwrite = true, string keyboard = null)
     {
         Validate(offset, master, gainDb, output);
         offset = Math.Round(offset, 3);
         string number = Math.Abs(offset).ToString("0.###", CultureInfo.InvariantCulture);
         string videoInput = (offset < 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(video);
-        string audioInput = (offset > 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(audio);
+        string AudioInput(string path) => (offset > 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(path);
+        string audioInput = AudioInput(audio);
+        string mapping = " -map 0:v:0 -map 1:a:0";
+        if (keyboard != null)
+        {
+            audioInput += " " + AudioInput(keyboard);
+            mapping += " -map 2:a:0 -disposition:a:0 default -disposition:a:1 0"
+                + " -metadata:s:a:0 title=Game -metadata:s:a:0 handler_name=Game"
+                + " -metadata:s:a:1 title=Keyboard -metadata:s:a:1 handler_name=Keyboard";
+        }
         bool webm = Path.GetExtension(output).Equals(".webm", StringComparison.OrdinalIgnoreCase);
         string codec = master ? "pcm_s24le" : webm ? "libopus -b:a 192k -ar 48000" : "aac -b:a 320k";
         string audioFilter = gainDb == 0 ? "apad" : "volume=" + gainDb.ToString(CultureInfo.InvariantCulture) + "dB,apad";
         return (overwrite ? "-y " : "-n ") + videoInput + " " + audioInput
-            + " -map 0:v:0 -map 1:a:0 -c:v copy -c:a " + codec + " -af " + Quote(audioFilter)
+            + mapping + " -c:v copy -c:a " + codec + " -af " + Quote(audioFilter)
             + " -ac 2 -shortest " + Quote(output);
     }
 

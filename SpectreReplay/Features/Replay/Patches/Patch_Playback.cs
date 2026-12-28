@@ -352,7 +352,7 @@ internal class Patch_PlayerControlUpdate
         // 但**不清 HasKeybdSound**——那是"这一份回放本该有键盘音"的标志，云端回放
         // 用它判"本该有却丢了"（CloudReplay:524）。这里只是没有时间基准、这一帧
         // 算不出来，被误报成音频丢失会触发一次没必要的重新下载。
-        if (data.KeybdSoundStartTick is not double keybdStartTick
+        if (KeySoundPlayer.UseSynth || data.KeybdSoundStartTick is not double keybdStartTick
             || double.IsNaN(keybdStartTick))
         {
             if (WavLoader.musicSource.isPlaying)
@@ -445,6 +445,7 @@ internal class Patch_PlayerControlUpdate
         var source = WavLoader.musicSource;
         if (is_playing || data == null || !HasKeybdSound || source == null || !source.isPlaying
             || WavLoader.loaded_clip == null || source.clip != WavLoader.loaded_clip) return;
+        if (KeySoundPlayer.UseSynth) { WavLoader.Stop_keybdsound(); return; }
 
         var prefs = data.KeybdPrefs;
         int offset = prefs.CursorOffsetMs(Settings.MicrophoneOffset, tailInputCalibration);

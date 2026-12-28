@@ -32,6 +32,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private readonly Stack<IEnumerator> cpuRetryRestartWaits = new();
     private RenderEncodingSettings options;
     internal bool CapturesWholeScreen => options?.Surface == (int)VideoSurface.WholeScreen;
+    internal KeySoundPlayer.ExportSettings KeySounds => options?.KeySounds;
+    internal bool? UseKeySounds => KeySounds?.Enabled;
     private ReplayData sourceReplay;
     private bool finalizingReplay;
     internal string ActualEncoder => encoder?.ActualEncoder;
@@ -415,6 +417,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         VideoRender.Current.Output = outputPath;
 
         SetPhase(VideoRender.Phase.Restarting, "rendervideo.stage.restarting", "");
+        // 渲染前停止试听和上一局的模拟尾音，避免重复混入成片。
+        KeySoundPlayer.Stop();
         PrepareWorkspace(container);
         LogTiming("workspace");
         // **编码器在等待期后台预启动。** 实测（render timing）：ffmpeg 冷启动/
@@ -757,6 +761,8 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // dspTimeSong（fastTakeoff/skipOffset 修正也在那之后）才能取。
         bool timelinePinned = false;
         double pinnedElapsed = 0.0;
+        int firstSoundKey = KeyEventIndex;
+        double soundStart = double.NaN, soundRate = 0;
 
         while (frameIndex < hardStop && !cancelRequested && !sceneExited)
         {
@@ -921,10 +927,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     {
                         double unpinnedNow = (AudioSettings.dspTime - conductor.dspTimeSong
                             - (double)scrConductor.calibration_i) * pitch - conductor.addoffset;
-                        double wantPin = anchorSongPosition + elapsed * pitch;
+                        // anchorSongPosition 对应第一次钉轴的时刻，导出准备期的时间只扣一次。
+                        double sincePin = (elapsed - pinnedElapsed) * pitch;
+                        double wantPin = anchorSongPosition + sincePin;
                         if (Math.Abs(wantPin - unpinnedNow) > 0.75)
                         {
-                            anchorSongPosition = unpinnedNow - elapsed * pitch;
+                            anchorSongPosition = unpinnedNow - sincePin;
                             reAnchors++;
                             Debug.Log("[SpectreReplay] timeline re-anchored: was " + wantPin.ToString("0.000")
                                 + "s, game at " + unpinnedNow.ToString("0.000") + "s (attempt " + reAnchors + ")");
@@ -984,6 +992,18 @@ internal sealed class VideoRenderJob : MonoBehaviour
                     + range.StartSongPosition.ToString("0.000") + "s)");
             }
 
+            if (UseKeySounds == true && !options.Bga && timelinePinned && conductor != null && conductor.song != null)
+            {
+                double rate = conductor.song.pitch;
+                double start = anchorSongPosition - pinnedElapsed * rate;
+                if (soundStart != start || soundRate != rate)
+                {
+                    soundStart = start;
+                    soundRate = rate;
+                    mixdown.MixKeySounds = KeySoundPlayer.ForExport(firstSoundKey, start, rate,
+                        mixdown.SampleRate, mixdown.Channels);
+                }
+            }
             mixdown.CaptureFrame();
             int repeats = rangeCaptureStarted
                 ? RenderFrameSchedule.Repeats(outputFrameIndex, fps, outputFps)
@@ -1202,11 +1222,15 @@ internal sealed class VideoRenderJob : MonoBehaviour
             NotifyFailed(SpectreReplay.Ui.Loc.T("status.render_failed"));
             yield break;
         }
-        if (range.Enabled && rangeTrimSeconds > 0.0)
+        if (range.Enabled)
         {
             try
             {
-                TrimWavPrefix(wavPath, rangeTrimSeconds, mixdown.SampleRate, mixdown.Channels);
+                if (rangeTrimSeconds > 0.0)
+                    TrimWavPrefix(wavPath, rangeTrimSeconds, mixdown.SampleRate, mixdown.Channels);
+                // 即使预热短到无须裁切，也已抵扣了部分合成偏移。
+                RenderRecovery.Save(tempDir, rawVideoPath, wavPath, outputPath, muxAudioOffsetSec, false,
+                    options.Master, options.GainDb);
             }
             catch (Exception ex)
             {

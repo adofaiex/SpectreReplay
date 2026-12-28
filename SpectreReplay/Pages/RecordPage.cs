@@ -219,8 +219,9 @@ namespace SpectreReplay.Pages
 
         internal static bool KeyRemapCapturing => _remapRow >= 0;
 
-        internal static void CancelCaptures()
+        internal static void CancelCaptures(bool keepRecording = false)
         {
+            if (!keepRecording) CancelKeySoundActions();
             _remapRow = -1;
             _remapFrom = false;
             _pickSaveDirPending = false;

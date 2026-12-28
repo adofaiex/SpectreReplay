@@ -323,6 +323,7 @@ using System;
 using System.Collections.Generic;
 using SpectreReplay;
 using SpectreReplay.Features.VideoRender;
+namespace SpectreReplay.Features.Replay { internal static class KeySoundPlayer { internal sealed class ExportSettings { } } }
 namespace UnityEngine
 {
     public static class Mathf { public static int Clamp(int value, int min, int max) => Math.Max(min, Math.Min(max, value)); }
@@ -552,6 +553,7 @@ public class LevelMaker { public List<int> listFloors = new() { 0, 1 }; }
 public static class GCS { public static string internalLevelName = "fixture"; }
 public class scnGame { public static scnGame instance = new(); public LevelData levelData = new(); }
 public class LevelData { public string Encode() => "fixture"; }
+namespace SpectreReplay.Features.Replay { internal static class KeySoundPlayer { internal sealed class ExportSettings { } } }
 namespace SpectreReplay {
  public static class Settings {
   public static List<string> RenderOverlayExcludeTypes = new();

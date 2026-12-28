@@ -519,6 +519,7 @@ public static class LifecycleFixture
 class ReplayData { public List<KeyEvent> KeyEvents = new List<KeyEvent>(); public double? KeybdSoundStartTick; public string SceneName; public int? CheckpointsUsed; public double? PercentXacc; }
 __KEY_EVENT__
 class Info { public int[] JudgmentCounts = new int[1]; public double PercentXacc, Xacc, CrossXacc, CrossAccuracy; }
+static class KeySoundPlayer { public static void Pump(double position, scrConductor conductor) { } }
 class scrConductor { public object song = new object(); public double songposition_minusi; public bool hasSongStarted; public int countdownTicks = 4; public float countdownSpeedMultiplier = 1; public double crotchetAtStart = 0.5; }
 namespace System.Diagnostics { class Stopwatch { public long ElapsedMilliseconds; public TimeSpan Elapsed => TimeSpan.FromMilliseconds(ElapsedMilliseconds); public static Stopwatch StartNew() => new Stopwatch(); } }
 static class ADOBase { public static scrConductor conductor; public static bool isScnGame; public static scnGame customLevel; public static LevelMaker lm; public static scnEditor editor; public static bool isLevelEditor => editor != null; }

@@ -15,6 +15,7 @@ internal sealed class RenderEncodingSettings
     internal readonly float TailSeconds;
     internal readonly bool Master, Bga;
     internal readonly int GainDb;
+    internal readonly Replay.KeySoundPlayer.ExportSettings KeySounds;
     internal readonly VideoEncoder.HardwareBackend Hardware;
     internal int? StartFloor;
 
@@ -22,6 +23,7 @@ internal sealed class RenderEncodingSettings
     {
         Master = Settings.RenderOutputProfile == 1;
         Bga = Settings.RenderBga;
+        if (!Bga) KeySounds = new Replay.KeySoundPlayer.ExportSettings();
         GainDb = System.Math.Max(-60, System.Math.Min(12, Settings.RenderGainDb));
         Surface = Bga ? 0 : Settings.RenderCaptureMode;
         Width = Settings.RenderWidth;

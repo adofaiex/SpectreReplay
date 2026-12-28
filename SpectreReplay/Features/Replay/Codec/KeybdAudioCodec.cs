@@ -335,6 +335,28 @@ internal static class KeybdAudioCodec
         internal int FrameCount;     // 完整帧数（已按声道/位深折算）
     }
 
+    // 采样只接收完整的短 WAV，保留录音的高频，不经过回放内嵌的有损编码。
+    internal static float[] ReadKeySample(byte[] wav, int maxSeconds, int targetRate)
+    {
+        if (!TryParseWav(wav, out var fmt, out string error)
+            || ReadU32(wav, 4) > wav.Length - 8 || ReadU32(wav, fmt.DataOffset - 4) != fmt.DataSize
+            || fmt.FrameCount * fmt.Channels * (fmt.BitsPerSample / 8) != fmt.DataSize
+            || fmt.SampleRate < 8000 || fmt.SampleRate > 192000 || fmt.Channels > 2
+            || fmt.FrameCount > maxSeconds * fmt.SampleRate)
+            throw new System.IO.InvalidDataException(error ?? "Invalid key sample WAV");
+
+        float[] mono = ReadMono(wav, fmt);
+        if (fmt.SampleRate >= targetRate) return Resample(mono, fmt.SampleRate, targetRate, out _);
+        var result = new float[(int)((long)mono.Length * targetRate / fmt.SampleRate)];
+        for (int i = 0; i < result.Length; i++)
+        {
+            double at = (double)i * fmt.SampleRate / targetRate;
+            int p = (int)at;
+            result[i] = mono[p] + (mono[Math.Min(p + 1, mono.Length - 1)] - mono[p]) * (float)(at - p);
+        }
+        return result;
+    }
+
     private static bool TryParseWav(byte[] wav, out WavFormat fmt, out string error)
     {
         fmt = default;
@@ -1114,11 +1136,17 @@ internal static class KeybdAudioCodec
     // ── WAV 封装 ───────────────────────────────────────────────────────
 
     /// <summary>生成 44 字节规范头的 PCM16 mono WAV。字段长度必须自洽，否则各种播放器都拒收。</summary>
-    private static byte[] BuildWav(float[] samples, int sampleRate)
+    internal static byte[] BuildWav(float[] samples, int sampleRate)
     {
         int dataSize = samples.Length * 2;
         byte[] wav = new byte[44 + dataSize];
+        WritePcm16Header(wav, sampleRate, 1, dataSize);
+        WritePcm16(wav, 44, samples, samples.Length);
+        return wav;
+    }
 
+    internal static void WritePcm16Header(byte[] wav, int sampleRate, short channels, int dataSize)
+    {
         wav[0] = (byte)'R';
         wav[1] = (byte)'I';
         wav[2] = (byte)'F';
@@ -1134,19 +1162,21 @@ internal static class KeybdAudioCodec
         wav[15] = (byte)' ';
         WriteI32(wav, 16, 16);                  // fmt 块长度
         WriteI16(wav, 20, 1);                   // PCM
-        WriteI16(wav, 22, 1);                   // mono
+        WriteI16(wav, 22, channels);
         WriteI32(wav, 24, sampleRate);
-        WriteI32(wav, 28, sampleRate * 2);      // 字节率 = 采样率 × 帧长
-        WriteI16(wav, 32, 2);                   // 帧长
+        WriteI32(wav, 28, sampleRate * channels * 2);
+        WriteI16(wav, 32, (short)(channels * 2));
         WriteI16(wav, 34, 16);                  // 位深
         wav[36] = (byte)'d';
         wav[37] = (byte)'a';
         wav[38] = (byte)'t';
         wav[39] = (byte)'a';
         WriteI32(wav, 40, dataSize);
+    }
 
-        int o = 44;
-        for (int i = 0; i < samples.Length; i++)
+    internal static void WritePcm16(byte[] wav, int offset, float[] samples, int count)
+    {
+        for (int i = 0; i < count; i++)
         {
             float v = samples[i] * 32768f;
             if (v > 32767f)
@@ -1154,11 +1184,9 @@ internal static class KeybdAudioCodec
             else if (v < -32768f)
                 v = -32768f;
 
-            WriteI16(wav, o, (short)Math.Round(v));
-            o += 2;
+            WriteI16(wav, offset, (short)Math.Round(v));
+            offset += 2;
         }
-
-        return wav;
     }
 
     // ── 小工具 ─────────────────────────────────────────────────────────

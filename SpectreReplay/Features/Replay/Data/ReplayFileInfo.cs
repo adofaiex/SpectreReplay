@@ -42,7 +42,6 @@ internal sealed class ReplayFileInfo
     internal double BpmValue;
     internal int PitchValue;
     internal double PlaybackSpeed;
-    internal bool QuickPitched;
     internal string HitMarginLimit;
     internal string ModVersionText;
     internal double PercentXacc;
@@ -198,8 +197,7 @@ internal sealed class ReplayFileInfo
         info.EndTileIndex = data.EndTile ?? 0;
         info.BpmValue = data.Bpm ?? 0.0;
         info.PitchValue = data.Pitch ?? 0;
-        info.PlaybackSpeed = data.PlaybackSpeed ?? 0.0;
-        info.QuickPitched = data.QuickPitched == true;
+        info.PlaybackSpeed = data.RecordedSpeed();
         info.PercentXacc = data.PercentXacc ?? 0.0;
 
         info.KeyCount = data.KeyEvents != null ? data.KeyEvents.Count : 0;
@@ -236,6 +234,10 @@ internal sealed class ReplayFileInfo
             info.CrossXacc = crossX;
         }
     }
+
+    internal static string FormatSpeed(double speed)
+        => speed > 0.0 && !double.IsInfinity(speed)
+            ? speed.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) : "?";
 
     /// <summary>按键流里最晚的那个时间点。没有按键就是 0。</summary>
     private static double LastKeyPosition(ReplayData data)

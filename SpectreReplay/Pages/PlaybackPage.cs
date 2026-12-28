@@ -868,7 +868,8 @@ namespace SpectreReplay.Pages
         private static void DrawPlaybackState()
         {
             // 键盘已经归还玩家时，音源仍可能在播放或等待延迟起播。
-            bool tailPlaying = HasKeybdSound && WavLoader.musicSource != null && WavLoader.musicSource.isPlaying;
+            bool tailPlaying = KeySoundPlayer.HasScheduledAudio
+                || (HasKeybdSound && WavLoader.musicSource != null && WavLoader.musicSource.isPlaying);
             if (is_playing || tailPlaying)
             {
                 string song = "?";
@@ -893,8 +894,7 @@ namespace SpectreReplay.Pages
                 DrawUnloadButton();
                 GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
-                // 键盘音整块（导出 + 这一份的音量/静音/偏移）只在回放真的带
-                // 键盘音时才出现：没有声音可调可导，画出来是一排死控件。
+                DrawSimulatedExport();
                 if (HasKeybdSound)
                 {
                     DrawExportKeybdButton();
@@ -934,6 +934,7 @@ namespace SpectreReplay.Pages
                 DrawUnloadButton();
                 GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
+                DrawSimulatedExport();
                 if (HasKeybdSound)
                 {
                     DrawExportKeybdButton();
@@ -1093,6 +1094,7 @@ namespace SpectreReplay.Pages
             }, false);
 
             Patch_PlayerControlUpdate.RefreshKeyboardTail();
+            KeySoundPlayer.RefreshPlayback();
 
             // 云装载的那一份整条链路不落盘（见 _loadedCloudName 的说明），
             // 没有本地路径就没有可重写的文件；按钮必须灰掉并解释一句，

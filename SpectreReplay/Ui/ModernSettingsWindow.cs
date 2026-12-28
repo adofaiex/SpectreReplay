@@ -1,6 +1,6 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using SpectreReplay.Features.VideoRender;
 using UnityEngine;
 using UnityEngine.TextCore.Text;
@@ -14,8 +14,6 @@ namespace SpectreReplay.Ui
         private static bool _open, _closing;
         internal static bool IsOpen => _open;
         internal static bool IsClosing => _closing;
-        internal static RenderTexture CurrentGlass => _instance != null ? _instance._glass : null;
-
         private static Color Ink => Gui.Theme(AppearanceColor.Text);
         private static Color Quiet => Gui.Theme(AppearanceColor.Description);
         private static Color Accent => Gui.SettingsAccent;
@@ -41,7 +39,6 @@ namespace SpectreReplay.Ui
 
         private float DetailReveal => Mathf.SmoothStep(_detailFrom, 1f, _pageT);
         private Vector2 _bodyScroll;
-        private bool _awaitingCapture;
         private bool _presented;
         private double _lastFadeTime;
         private bool _returnToHost;
@@ -49,7 +46,6 @@ namespace SpectreReplay.Ui
         private bool _escapeHeld;
         private RenderTexture _glass;
         private RenderTexture _windowGlass;
-        private Rect _glassUv;
         private GUISkin _textSkin, _hostSkin;
         private Font _textFont;
         private SystemLanguage? _textLanguage;
@@ -178,7 +174,6 @@ namespace SpectreReplay.Ui
                 PrepareWindowLayout();
                 LogWindowOpened();
                 BlockScreen();
-                CaptureBackdrop();
             }
             else if (_open)
             {
@@ -190,14 +185,6 @@ namespace SpectreReplay.Ui
             }
             else return;
             _lastFadeTime = Time.realtimeSinceStartupAsDouble;
-        }
-
-        private void CaptureBackdrop()
-        {
-            // 快速重开时复用仍在退场的底图，避免把自己的设置页拍进背景。
-            if (_glass != null || _awaitingCapture) return;
-            _awaitingCapture = true;
-            StartCoroutine(CaptureGlass());
         }
 
         private void BlockScreen()
@@ -262,7 +249,7 @@ namespace SpectreReplay.Ui
                 bool drag = title.Contains(e.mousePosition);
                 if (!resize && !drag) return;
                 OnGui.CommitText();
-                OnGui.CancelPendingInteraction();
+                OnGui.CancelPendingInteraction(keepRecording: true);
                 _resizeWindow = resize;
                 _gestureMouse = e.mousePosition;
                 _resizeStart = area.size;
@@ -404,7 +391,7 @@ namespace SpectreReplay.Ui
 
         private void AdvanceWindowFade(double now)
         {
-            if (!_closing && (_awaitingCapture || _show >= 1f)) return;
+            if (!_closing && _show >= 1f) return;
             float elapsed = (float)(now - _lastFadeTime);
             _lastFadeTime = now;
             _show = Mathf.MoveTowards(_show, _open ? 1f : 0f, elapsed / (_open ? 0.18f : 0.14f));
@@ -444,13 +431,13 @@ namespace SpectreReplay.Ui
         private void OnGUI()
         {
             if (_closeForRender || VideoRender.CapturesWholeScreen) return;
-            if ((!_open && !_closing) || _awaitingCapture) return;
+            if (!_open && !_closing) return;
             LogRootPointerEvent();
+            if (Event.current.type == EventType.Repaint) _glass = LiveBackdrop.Capture();
             if (_open && Event.current.type == EventType.Layout && _windowed != AppearanceSettings.Windowed)
             {
                 _windowed = AppearanceSettings.Windowed;
                 EndWindowGesture();
-                CaptureBackdrop();
             }
             PrepareWindowLayout();
             if (_scale <= 0f) return;
@@ -631,8 +618,8 @@ namespace SpectreReplay.Ui
             Gui.FillRounded(area, Scrim, Gui.PanelRadius);
             var caption = new Rect(Gap * 2f, Gap, area.width - TitleHeight - Gap * 4f, TitleHeight);
             var close = new Rect(area.xMax - TitleHeight - Gap, Gap, TitleHeight, TitleHeight);
-            GUI.Label(caption, Loc.Brand, _caption);
-            if (GUI.Button(close, "×", Gui.QuietButtonStyle)) Close();
+            Gui.ShadowLabel(caption, BuildCaption(), _caption);
+            if (GUI.Button(close, "×", Gui.Hover(close) ? _subtabHover : _subtab)) Close();
             if (Event.current.type != EventType.Repaint) return;
 
             // 从圆角内侧向左上排六个点，整个缩放热区仍由 ResizeGrip 决定。
@@ -648,6 +635,18 @@ namespace SpectreReplay.Ui
                     Gui.FillRounded(mark, color, dot * 0.5f);
                 }
             }
+        }
+
+        private static string BuildCaption()
+        {
+            string version = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            return FormatCaption(version);
+        }
+
+        private static string FormatCaption(string version)
+        {
+            return string.IsNullOrWhiteSpace(version) ? Loc.Brand : $"{Loc.Brand} v{version}";
         }
 
         private void DrawWindowShadow(float opacity)
@@ -685,24 +684,7 @@ namespace SpectreReplay.Ui
         {
             if (_glass == null || Event.current.type != EventType.Repaint) return;
             Rect uv = WindowGlassUv(_panelRect, _windowRect);
-            int width = Mathf.Max(1, Mathf.CeilToInt(uv.width * _glass.width));
-            int height = Mathf.Max(1, Mathf.CeilToInt(uv.height * _glass.height));
-            if (_windowGlass == null || _windowGlass.width != width || _windowGlass.height != height)
-            {
-                if (_windowGlass != null) RenderTexture.ReleaseTemporary(_windowGlass);
-                _windowGlass = null;
-                _windowGlass = RenderTexture.GetTemporary(width, height, 0, _glass.format);
-                _windowGlass.filterMode = FilterMode.Bilinear;
-                _windowGlass.wrapMode = TextureWrapMode.Clamp;
-                _glassUv = default;
-            }
-            if (uv != _glassUv)
-            {
-                var previous = RenderTexture.active;
-                try { Graphics.Blit(_glass, _windowGlass, uv.size, uv.position); }
-                finally { RenderTexture.active = previous; }
-                _glassUv = uv;
-            }
+            LiveBackdrop.Crop(_glass, ref _windowGlass, uv);
             GUI.DrawTexture(area, _windowGlass, ScaleMode.StretchToFill, false, 0f,
                 Gui.Tint, 0f, Gui.PanelRadius);
         }
@@ -710,9 +692,9 @@ namespace SpectreReplay.Ui
         private void DrawNavigation(Rect rail)
         {
             if (!_windowed && GUI.Button(new Rect(rail.x, rail.y - 56f, rail.width, 44f), "‹  " + Loc.T("ui.settings.back"), _nav)) Close();
-            GUI.Label(new Rect(rail.x, rail.y, rail.width, 60f), Loc.T("ui.settings.title"), _heading);
+            Gui.ShadowLabel(new Rect(rail.x, rail.y, rail.width, 60f), Loc.T("ui.settings.title"), _heading);
             if (!_windowed)
-                GUI.Label(new Rect(rail.x + 2f, rail.y + 56f, rail.width, 24f), Loc.Brand, _caption);
+                Gui.ShadowLabel(new Rect(rail.x + 2f, rail.y + 56f, rail.width, 24f), Loc.Brand, _caption);
             _lastSubTabs[OnGui.CurrentTab] = OnGui.CurrentSubTab;
             if (AppearanceSettings.SidebarGroups)
             {
@@ -723,7 +705,8 @@ namespace SpectreReplay.Ui
             _followDetailRow = false;
             _navPage = -1;
             float y = rail.y + Mathf.Clamp(rail.height * 0.24f, 104f, 172f);
-            float activeY = y + OnGui.CurrentTab * 48f + 14f;
+            float step = Mathf.Min(48f, (rail.yMax - y) / OnGui.TabCount);
+            float activeY = y + OnGui.CurrentTab * step + (step - 20f) / 2f;
             if (Event.current.type == EventType.Repaint)
             {
                 float k = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
@@ -731,13 +714,13 @@ namespace SpectreReplay.Ui
             }
             for (int i = 0; i < OnGui.TabCount; i++)
             {
-                var tab = new Rect(rail.x, y + i * 48f, rail.width, 44f);
+                var tab = new Rect(rail.x, y + i * step, rail.width, step - 4f);
                 bool active = i == OnGui.CurrentTab;
                 if (tab.Contains(Event.current.mousePosition)) Gui.FillRounded(tab, HoverFill, Gui.RowRadius);
                 float size = MenuIconSize(tab.width);
                 DrawMenuIcon(OnGui.Menu[i].Key, tab.x + 20f, tab.center.y, size, active);
                 float textX = tab.x + 24f + size;
-                GUI.Label(new Rect(textX, tab.y, tab.xMax - textX, tab.height), OnGui.TabLabel(i), active ? _selected : _nav);
+                Gui.ShadowLabel(new Rect(textX, tab.y, tab.xMax - textX, tab.height), OnGui.TabLabel(i), active ? _selected : _nav);
                 if (GUI.Button(tab, GUIContent.none, GUIStyle.none) && !active)
                 {
                     OnGui.CurrentTab = i;
@@ -845,7 +828,7 @@ namespace SpectreReplay.Ui
                 Color previousColor = GUI.color;
                 GUI.color = new Color(previousColor.r, previousColor.g, previousColor.b,
                     previousColor.a * row.Reveal);
-                GUI.Label(new Rect(textX, textY, width - textX - 4f, hit.height), Loc.T(row.Node.Key), _treeLabel);
+                Gui.ShadowLabel(new Rect(textX, textY, width - textX - 4f, hit.height), Loc.T(row.Node.Key), _treeLabel);
                 GUI.color = previousColor;
                 bool previousEnabled = GUI.enabled;
                 GUI.enabled = previousEnabled && row.Reveal > 0.82f;
@@ -1126,7 +1109,7 @@ namespace SpectreReplay.Ui
                         if (e.isMouse && area.Contains(e.mousePosition)) e.Use();
                     }
                     var heading = new Rect(area.x, top - Gap - SubRow + offset, area.width, SubRow);
-                    GUI.Label(heading, OnGui.CurrentSubTabLabel, _selected);
+                    Gui.ShadowLabel(heading, OnGui.CurrentSubTabLabel, _selected);
                 }
                 else
                 {
@@ -1138,7 +1121,8 @@ namespace SpectreReplay.Ui
 
                 DrawPageContents(body, offset);
                 var bar = new Rect(area.x, area.yMax - footer, area.width, footer);
-                if (OnGui.CurrentTab == 2) Pages.Pages.DrawRenderFooter(bar);
+                if (OnGui.CurrentTabKey == "page.render") Pages.Pages.DrawRenderFooter(bar);
+                else if (OnGui.CurrentTabKey == "page.keysound") Pages.Pages.DrawKeySoundFooter(bar);
                 else if (GUI.Button(bar, Loc.F("ui.modern.hint", OnGui.CurrentHotkey(Settings.WindowButton)), _caption))
                 {
                     OnGui.CurrentTab = 0;
@@ -1232,61 +1216,11 @@ namespace SpectreReplay.Ui
             return y + SubRow + Gap;
         }
 
-        private IEnumerator CaptureGlass()
-        {
-            yield return new WaitForEndOfFrame();
-            RenderTexture full = null, reduced = null, scratch = null;
-            var previous = RenderTexture.active;
-            try
-            {
-                if (!_open || _instance != this) yield break;
-                full = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
-                ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
-                // 在 GPU 上缩放和滤波，背景保持原始宽高比，不等待读回像素。
-                float scale = Mathf.Min(1f, 128f / full.height, 384f / full.width);
-                int w = Mathf.Max(1, Mathf.RoundToInt(full.width * scale));
-                int h = Mathf.Max(1, Mathf.RoundToInt(full.height * scale));
-                reduced = RenderTexture.GetTemporary(w, h, 0, full.format);
-                scratch = RenderTexture.GetTemporary(w, h, 0, full.format);
-                full.filterMode = reduced.filterMode = scratch.filterMode = FilterMode.Bilinear;
-                full.wrapMode = reduced.wrapMode = scratch.wrapMode = TextureWrapMode.Clamp;
-                bool flip = SystemInfo.graphicsUVStartsAtTop;
-                Graphics.Blit(full, reduced, new Vector2(1f, flip ? -1f : 1f), new Vector2(0f, flip ? 1f : 0f));
-                // 半纹素的双线性采样在横纵各平均两个邻点。正反各一次抵消位移，
-                // 四对就是原来的九点二项式核 [1,8,28,56,70,56,28,8,1]/256。
-                var halfTexel = new Vector2(0.5f / w, 0.5f / h);
-                for (int pair = 0; pair < 4; pair++)
-                {
-                    Graphics.Blit(reduced, scratch, Vector2.one, halfTexel);
-                    Graphics.Blit(scratch, reduced, Vector2.one, -halfTexel);
-                }
-                _glass = reduced;
-                reduced = null; // 该纹理由窗口持有，退场结束或销毁时归还。
-            }
-            catch (Exception ex)
-            {
-                ReleaseGlass();
-                Debug.LogWarning("[SpectreReplay] Settings backdrop: " + ex.Message);
-            }
-            finally
-            {
-                RenderTexture.active = previous;
-                if (scratch != null) RenderTexture.ReleaseTemporary(scratch);
-                if (reduced != null) RenderTexture.ReleaseTemporary(reduced);
-                if (full != null) RenderTexture.ReleaseTemporary(full);
-                // 截图的等待不计入淡入。下一帧直接推进动画，无需再画一次透明窗口。
-                if (_open) _lastFadeTime = Time.realtimeSinceStartupAsDouble;
-                _awaitingCapture = false;
-            }
-        }
-
         private void ReleaseGlass()
         {
-            if (_windowGlass != null) RenderTexture.ReleaseTemporary(_windowGlass);
-            _windowGlass = null;
-            if (_glass == null) return;
-            RenderTexture.ReleaseTemporary(_glass);
             _glass = null;
+            LiveBackdrop.Release(ref _windowGlass);
+            LiveBackdrop.ReleaseIfIdle();
         }
     }
 }

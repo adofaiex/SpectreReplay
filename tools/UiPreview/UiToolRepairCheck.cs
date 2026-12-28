@@ -171,6 +171,7 @@ static class Gui
     public static bool IsDim;
     public static object ModernDescStyle, LabelStyle;
     public static float ModernLabelW, ModernValueW, SliderUnitW;
+    public static void ShadowLayoutLabel(string text, object style, params object[] options) => GUILayout.Label(text, style, options);
     public static void Dim(bool dim, Action draw) => draw();
     public static void BeginModernRow() => Depth++;
     public static void EndModernRow() => Depth--;

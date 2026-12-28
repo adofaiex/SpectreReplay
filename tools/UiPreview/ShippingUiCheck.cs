@@ -62,11 +62,11 @@ internal static class ShippingUiCheck
         Execute(() =>
         {
             string[] fields = { "_outDir", "_outDirLoaded", "_outDirBaseline", "_pickOutDirPending", "_outDirPickVersion", "_openRow", "_openSeq", "_capturing", "_tab", "_subSel", "Menu", "TabKeys", "SubTabKeys", "_fields", "_fieldCommitters", "_fieldValues", "_sliderDrafts", "FieldW", "InlineLabelW", "LabelW" };
-            string[] methods = { "GetField", "SyncField", "TryParse", "NumberOf", "UnitOf", "CommitText", "RefreshAfterConfigRestore", "CancelPendingInteraction", "HandleEscape", "CancelText", "RegisterSliderField", "DrawSliderField", "RowSlider", "ModernSlider", "RowDropdown", "RowInput", "QueueOutDirPick", "PickOutDirDeferred", "SetSubTab", "OnShow", "RefreshForModernWindow" };
+            string[] methods = { "GetField", "SyncField", "TryParse", "NumberOf", "UnitOf", "CommitText", "RefreshAfterConfigRestore", "CancelPendingInteraction", "HandleEscape", "CancelText", "RegisterSliderField", "DrawSliderField", "RowSlider", "ModernSlider", "RowDropdown", "RowInput", "QueueOutDirPick", "PickOutDirDeferred", "SetSubTab", "OnShow", "RefreshForModernWindow", "DrawPage", "IsModernSectionVisible" };
             var members = Class("Ui/OnGui.cs", "OnGui").Members.Where(m =>
                 m is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => fields.Contains(v.Identifier.ValueText))
                 || m is MethodDeclarationSyntax method && methods.Contains(method.Identifier.ValueText)
-                || m is PropertyDeclarationSyntax p && new[] { "CurrentTab", "CapturingTarget", "PatchFailures", "PatchFailuresPublic" }.Contains(p.Identifier.ValueText)
+                || m is PropertyDeclarationSyntax p && new[] { "CurrentTab", "CurrentTabKey", "CapturingTarget", "PatchFailures", "PatchFailuresPublic" }.Contains(p.Identifier.ValueText)
                 || m is FieldDeclarationSyntax pf && pf.Declaration.Variables.Any(v => v.Identifier.ValueText == "PatchFailures")
                 || m is ClassDeclarationSyntax c && c.Identifier.ValueText == "SliderDraft");
             var window = Class("Ui/ModernSettingsWindow.cs", "ModernSettingsWindow");
@@ -92,7 +92,8 @@ internal static class ShippingUiCheck
             "SU30 UMM 仅点击启动一次，恢复选中页的连续重绘不能再打开设置",
             "UI-RF-DRAFT 独立窗退场中打开 UMM 不覆盖尚未落盘的输出目录",
             "UI-RF-SLIDER 点同一行滑轨时新位置优先，点原位置也清除旧草稿",
-            "UI-DROPDOWN-ANCHOR 画面来源选项紧跟同宽按钮，说明换行不拉开间距，选择后收起"
+            "UI-DROPDOWN-ANCHOR 画面来源选项紧跟同宽按钮，说明换行不拉开间距，选择后收起",
+            "UI-MENU-KEYS 按键音紧接去特效并位于关于上方，正文和外观分组随菜单正确切换"
         });
         Execute(() =>
         {
@@ -102,7 +103,8 @@ internal static class ShippingUiCheck
             "SU26 窄栏长译文导航换行且给故障提示留位，所有选项都在正文上方",
             "UI-SUBTAB-LINE 顶部二级菜单点击后仅移动下划线，选中和悬停都不铺底色",
             "UI-SUBTAB-HOVER 顶部二级菜单仅指针所在项使用强调文字，移出恢复且布局不跳动",
-            "UI-DETAIL-PAINT 树形详情的标题和设置行按同一进度移动、淡入，绘制后恢复窗口状态"
+            "UI-DETAIL-PAINT 树形详情的标题和设置行按同一进度移动、淡入，绘制后恢复窗口状态",
+            "UI-MENU-FOOTER 键盘试听仅出现在按键音页，两种布局均跟随切页"
         });
         Execute(() =>
         {
@@ -134,7 +136,7 @@ internal static class ShippingUiCheck
         }, new[] { "UI-RF-DISCLOSURE 展开箭头整枚绘制并沿用侧栏的缩放与滚动裁剪变换" });
         Execute(() =>
         {
-            string[] names = { "FloatingRect", "BlockScreen", "PrepareWindowLayout", "ResizeGrip", "DrawFloatingChrome", "HandleWindowGesture",
+            string[] names = { "FloatingRect", "BlockScreen", "PrepareWindowLayout", "ResizeGrip", "DrawFloatingChrome", "BuildCaption", "FormatCaption", "HandleWindowGesture",
                 "MoveWindowGesture", "EndWindowGesture", "LogWindowGestureDiagnostic", "LogWindowOpened", "LogRootPointerEvent", "OnApplicationFocus", "OnGUI", "DrawFadingWindow", "DrawWindow", "DrawWindowShadow", "WindowShadowStyle" };
             string[] fields = { "Gap", "DefaultWindowWidth", "MinimumWindowWidth", "WindowMargin", "WindowGestureDiagnosticLimit", "_windowed", "_windowShadowStyle",
                 "_windowGestureControl", "_windowGestureDiagnosticCount", "_scale", "_layoutScreenWidth", "_layoutScreenHeight", "_gestureMouse", "_resizeStart", "_windowRect", "_panelRect", "_heading" };
@@ -152,22 +154,29 @@ internal static class ShippingUiCheck
             "UI-WINDOW-POINTER 两种手势经窗口回调使用局部坐标，多种缩放倍率命中准确且排除关闭和正文",
             "UI-WINDOW-LAYOUT 切换窗口模式仍完成本次Layout，下一次Repaint有对应布局且拖动不误触正文",
             "UI-WINDOW-INPUT-CAPTURE 旧窗手势先于正文处理，拖动和缩放按下捕获鼠标、松手及失焦归还",
-            "UI-WINDOW-GRIP 缩放标记完整落在右下圆角内，点击标记可以开始缩放"
+            "UI-WINDOW-GRIP 缩放标记完整落在右下圆角内，点击标记可以开始缩放",
+            "UI-WINDOW-CLOSE 右上角关闭按钮在普通和悬停时使用居中透明文字，点击原热区可关窗"
         });
         Execute(() =>
         {
-            string[] names = { "CaptureGlass", "DrawWindowGlass", "WindowGlassUv", "ReleaseGlass" };
-            string[] fields = { "_glass", "_windowGlass", "_glassUv" };
+            string[] names = { "DrawWindowGlass", "WindowGlassUv", "ReleaseGlass" };
+            string[] fields = { "_glass", "_windowGlass" };
             var members = Class("Ui/ModernSettingsWindow.cs", "ModernSettingsWindow").Members.Where(member =>
                 member is MethodDeclarationSyntax method && names.Contains(method.Identifier.ValueText)
                 || member is FieldDeclarationSyntax field && field.Declaration.Variables.Any(variable => fields.Contains(variable.Identifier.ValueText)));
-            var results = RunFixture(GlassFixture.Replace("__MEMBERS__", string.Join("\n", members), StringComparison.Ordinal));
+            var results = RunFixture(GlassFixture.Replace("__MEMBERS__", string.Join("\n", members), StringComparison.Ordinal)
+                + Class("Ui/LiveBackdrop.cs", "LiveBackdrop"));
+            results[0] &= Method("Ui/ModernSettingsWindow.cs", "OnGUI").ToString().Contains("_glass = LiveBackdrop.Capture()");
             results[1] &= Method("Ui/ModernSettingsWindow.cs", "DrawFloatingChrome").Body.ToString().Contains("DrawWindowGlass(area)", StringComparison.Ordinal);
+            var toast = Class("Ui/Toast.cs", "Toast").DescendantNodes().OfType<MethodDeclarationSyntax>();
+            results[3] &= toast.Single(m => m.Identifier.ValueText == "OnGUI").ToString().Contains("LiveBackdrop.Capture()")
+                && toast.Single(m => m.Identifier.ValueText == "Panel").ToString().Contains("LiveBackdrop.Crop(glass, ref _cardGlass[slot], uv)");
             return results;
         }, new[] {
             "UI-WINDOW-CAPTURE 窗口模式仍抓取合成背景并滤波，完成后恢复渲染目标",
-            "UI-WINDOW-GLASS 浮窗按屏幕位置裁切背景并圆角绘制，移动刷新且静止复用",
-            "UI-WINDOW-GLASS-RELEASE 缩放、关闭及捕获异常释放临时纹理，不重复归还"
+            "UI-WINDOW-GLASS 浮窗移动时正确裁切，静止时复用纹理并更新内容",
+            "UI-WINDOW-GLASS-RELEASE 缩放、关闭及捕获异常释放临时纹理，不重复归还",
+            "UI-WINDOW-LIVE 设置与通知每帧共用一次采样，关窗后通知独自刷新，抓取失败下一帧可恢复"
         });
         Execute(() =>
         {
@@ -179,6 +188,35 @@ internal static class ShippingUiCheck
                 && shadow.Contains("style.Draw(new Rect(_panelRect.x - 34f, _panelRect.y - 22f", StringComparison.Ordinal)
                 && glass.Contains("GUI.DrawTexture(area, _windowGlass, ScaleMode.StretchToFill, false", StringComparison.Ordinal) };
         }, new[] { "UI-WINDOW-SHADOW 浮动窗口保留旧版 9-slice 软阴影与不透明玻璃底" });
+        Execute(() =>
+        {
+            var caption = Method("Ui/ModernSettingsWindow.cs", "BuildCaption");
+            var format = Method("Ui/ModernSettingsWindow.cs", "FormatCaption");
+            return RunFixture(CaptionFixture.Replace("__METHODS__", caption + "\n" + format, StringComparison.Ordinal));
+        }, new[] {
+            "UI-WINDOW-VERSION 标题显示程序集信息版本",
+            "UI-WINDOW-VERSION-FALLBACK 版本缺失或空白时仅显示品牌名"
+        });
+        Execute(() =>
+        {
+            var gui = Class("Ui/Gui.cs", "Gui");
+            var members = gui.Members.Where(member =>
+                member is MethodDeclarationSyntax method && new[] { "ShadowLabel", "ShadowStyle" }.Contains(method.Identifier.ValueText)
+                || member is FieldDeclarationSyntax field && field.Declaration.Variables.Any(variable => variable.Identifier.ValueText == "TextShadowStyles"));
+            return RunFixture(TextShadowFixture.Replace("__MEMBERS__", string.Join("\n", members), StringComparison.Ordinal));
+        }, new[] {
+            "UI-TEXT-SHADOW 文字先绘制柔和偏移阴影，再绘制原位前景",
+            "UI-TEXT-SHADOW-STYLE 共用文字样式变化后阴影同步字号与粗细"
+        });
+        Execute(() =>
+        {
+            var methods = Class("Ui/Toast.cs", "Toast").Members.OfType<MethodDeclarationSyntax>();
+            var style = methods.Single(m => m.Identifier.ValueText == "ShadowStyle");
+            var panel = methods.Single(m => m.Identifier.ValueText == "Panel");
+            var bounds = panel.DescendantNodes().OfType<InvocationExpressionSyntax>()
+                .Single(i => i.Expression.ToString() == "ShadowStyle().Draw").ArgumentList.Arguments[0].Expression;
+            return RunFixture(ToastShadowFixture.Replace("__STYLE__", style.ToString()).Replace("__RECT__", bounds.ToString()));
+        }, new[] { "UI-TOAST-SHADOW 单行和多行通知的上下阴影切片不重叠，两侧不出现横线" });
         Execute(() =>
         {
             string[] names = { "ModernScrollView", "ScrollArea", "ReleaseScrollSkin", "UseScrollSkin" };
@@ -557,7 +595,7 @@ namespace UnityFileDialog
         public static string PickFolder(string start, string filter, string[] extensions, string title) => Result;
     }
 }
-static class Gui { public static bool IsDim; }
+static class Gui { public static bool IsDim; public static void ShadowLabel(object rect,string text,object style) { } public static void ShadowLayoutLabel(string text,object style,params object[] options) { } }
 static class Debug { public static int Warnings; public static void LogWarning(string message) => Warnings++; }
 static class Loc { public static string T(string key) => key; }
 static class MainThread
@@ -571,22 +609,25 @@ static class MainThread
     private const string FloatingWindowFixture = """
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+[assembly: System.Reflection.AssemblyInformationalVersion("0.3.14")]
 public class Fixture
 {
     __MEMBERS__
-    bool _open=true, _closing, _awaitingCapture, _closeForRender, _presented, _warmGlyphs;
+    bool _open=true, _closing, _closeForRender, _presented, _warmGlyphs;
     float _show=1;
     int Layouts, Repaints, BodyMouseEvents;
     object _glass, _textFont;
     static readonly Color Scrim=new(), Ink=new(), Quiet=new();
-    void CaptureBackdrop() { }
+    static class LiveBackdrop { public static object Capture() => null; }
     void FinishEscape(bool consumed) { }
     GUISkin WindowSkin(GUISkin skin) => skin;
     void WarmVisibleGlyphs(HashSet<uint> glyphs) { }
     static GUIStyle TextStyle(int size,object color,FontStyle weight=FontStyle.Normal) => new();
     static void SetSubTabTextColor(GUIStyle style,object color) { }
     void DrawWindowGlass(Rect area) { }
-    static void Close() { }
+    bool closed;
+    void Close() => closed=true;
     void DrawNavigation(Rect area) { }
     void DrawBody(Rect area)
     {
@@ -644,9 +685,7 @@ public class Fixture
                 Pointer(f,EventType.MouseDown,p.x,p.y);
                 ok &= f._windowGestureControl==0 && f.BodyMouseEvents==1;
             }
-            f=Create((int)pixels.x,(int)pixels.y); f._awaitingCapture=true;
-            Pointer(f,EventType.MouseDown,180,120); ok &= f._windowGestureControl==0;
-            f._awaitingCapture=false; f._open=false; f._closing=true;
+            f=Create((int)pixels.x,(int)pixels.y); f._open=false; f._closing=true;
             Pointer(f,EventType.MouseDown,180,120); ok &= f._windowGestureControl==0;
         }
         return ok;
@@ -660,6 +699,21 @@ public class Fixture
         Pointer(f,EventType.MouseDrag,230,150);
         return f.Layouts==1 && f.Repaints==1 && f._windowed && f.BodyMouseEvents==0
             && Near(Settings.WindowX,150) && Near(Settings.WindowY,130);
+    }
+    static bool TransparentClose()
+    {
+        var f = Create(1920,1080);
+        Pointer(f, EventType.Repaint, 400, 300);
+        var area = GUI.CloseArea;
+        if (area != new Rect(f._panelRect.width - TitleHeight - Gap, Gap, TitleHeight, TitleHeight)
+            || GUI.CloseStyle != f._subtab || GUI.CloseStyle.alignment != TextAnchor.MiddleCenter) return false;
+        float x = f._panelRect.x + area.x + 2, y = f._panelRect.y + area.y + 2;
+        Pointer(f, EventType.Repaint, x, y);
+        if (GUI.CloseStyle != f._subtabHover || GUI.CloseStyle.alignment != TextAnchor.MiddleCenter) return false;
+        Pointer(f, EventType.MouseDown, x, y);
+        if (f.closed || f._windowGestureControl != 0) return false;
+        Pointer(f, EventType.MouseUp, x, y);
+        return f.closed;
     }
     static bool GripInsideWindow()
     {
@@ -755,7 +809,7 @@ public class Fixture
         bool blocker = UiInputBlock.Last == new Rect(80,80,624,400);
         f._windowed = false; f.BlockScreen();
         blocker &= UiInputBlock.Last == new Rect(0,0,Screen.width,Screen.height);
-        return new[] {bounds,gestures,blocker,PointerGestures(),LayoutPasses(),EventCapture(),GripInsideWindow()};
+        return new[] {bounds,gestures,blocker,PointerGestures(),LayoutPasses(),EventCapture(),GripInsideWindow(),TransparentClose()};
     }
 }
 record struct Rect(float x,float y,float width,float height) {
@@ -808,7 +862,15 @@ static class GUI {
     public static Color color;
     public static Matrix4x4 matrix=new(1);
     public static void Label(Rect area,string text,GUIStyle style) { }
-    public static bool Button(Rect area,string text,GUIStyle style) => false;
+    public static Rect CloseArea;
+    public static GUIStyle CloseStyle;
+    public static bool Button(Rect area,string text,GUIStyle style)
+    {
+        if (text != "×") return false;
+        CloseArea = area;
+        CloseStyle = style;
+        return Event.current.type == EventType.MouseUp && Gui.Hover(area);
+    }
     public static void DrawTexture(Rect area,object texture,ScaleMode mode,bool alpha) { }
     public static void Window(int id,Rect area,Action<int> draw,object label,GUIStyle style)
     {
@@ -822,7 +884,10 @@ static class GUI {
 }
 static class Gui {
     __RADII__
+    public static void ShadowLabel(Rect rect,string text,GUIStyle style) => GUI.Label(rect,text,style);
+    public static void ShadowLayoutLabel(string text,object style,params object[] options) { }
     public static GUIStyle QuietButtonStyle = new();
+    public static bool Hover(Rect area) => area.Contains(Event.current.mousePosition);
     public static readonly List<Rect> Marks = new();
     public static Rect? ViewportOverride;
     public static float WindowOpacity;
@@ -839,7 +904,7 @@ static class Gui {
 static class RoundedTex { public static object Shadow() => new(); }
 static class VideoRender {public static bool CapturesWholeScreen;}
 static class AppearanceSettings {public static bool Windowed=true; public static float WidthPercent=100,HeightPercent=100;}
-static class OnGui { public static void CommitText() { } public static void CancelPendingInteraction() { } }
+static class OnGui { public static void CommitText() { } public static void CancelPendingInteraction(bool keepRecording = false) { } }
 static class Settings {
     public static float WindowX,WindowY,WindowWOverride,WindowHOverride;
     public static bool ConfigSavePending;
@@ -849,6 +914,95 @@ static class Settings {
 static class UiInputBlock { public static Rect Last; public static void Place(Rect rect) => Last=rect; }
 """;
 
+    private const string CaptionFixture = """
+using System;
+using System.Reflection;
+[assembly: AssemblyInformationalVersion("0.3.14")]
+static class Loc { public const string Brand = "Spectre Replay"; }
+public class Fixture
+{
+    __METHODS__
+    public static bool[] Run() => new[]
+    {
+        BuildCaption() == "Spectre Replay v0.3.14",
+        FormatCaption(null) == "Spectre Replay" && FormatCaption("  ") == "Spectre Replay"
+    };
+}
+""";
+
+    private const string TextShadowFixture = """
+using System.Collections.Generic;
+public class Fixture
+{
+    __MEMBERS__
+    public static bool[] Run()
+    {
+        var style = new GUIStyle();
+        var rect = new Rect(10f, 20f, 100f, 30f);
+        ShadowLabel(rect, "title", style);
+        bool first = GUI.Calls.Count == 2
+            && GUI.Calls[0].Rect.x == 11f && GUI.Calls[0].Rect.y == 21f
+            && GUI.Calls[0].Style.normal.textColor.a == 0.48f
+            && GUI.Calls[1].Rect.x == 10f && GUI.Calls[1].Rect.y == 20f
+            && object.ReferenceEquals(GUI.Calls[1].Style, style);
+        style.fontSize = 24;
+        style.fontStyle = 1;
+        ShadowLabel(rect, "title", style);
+        return new[] { first, GUI.Calls.Count == 4 && GUI.Calls[2].Style.fontSize == 24
+            && GUI.Calls[2].Style.fontStyle == 1 && object.ReferenceEquals(GUI.Calls[3].Style, style) };
+    }
+}
+class GUIStyleState { public Color textColor; }
+class GUIStyle
+{
+    public object font, alignment, contentOffset;
+    public int fontSize, fontStyle, clipping;
+    public bool wordWrap, richText;
+    public GUIStyleState normal = new(), hover = new(), active = new(), focused = new();
+    public GUIStyleState onNormal = new(), onHover = new(), onActive = new(), onFocused = new();
+    public GUIStyleState disabled = new(), onDisabled = new();
+    public GUIStyle() { }
+    public GUIStyle(GUIStyle source) { }
+}
+record struct Rect(float x, float y, float width, float height);
+record struct Color(float r, float g, float b, float a);
+static class GUI
+{
+    public static List<(Rect Rect, GUIStyle Style)> Calls = new();
+    public static void Label(Rect rect, string text, GUIStyle style) => Calls.Add((rect, style));
+}
+""";
+
+    private const string ToastShadowFixture = """
+public class Fixture
+{
+    static GUIStyle _shadowStyle;
+    __STYLE__
+    public static bool[] Run()
+    {
+        var style = ShadowStyle();
+        var border = style.border;
+        bool valid = style.normal.background != null && border.left >= 42 && border.top >= 42
+            && border.left == border.right && border.top == border.bottom;
+        foreach (float height in new[] { 40f, 46f, 62f, 104f })
+        {
+            var snapped = new Rect(20, 18, 272, height);
+            var bounds = __RECT__;
+            valid &= bounds.height > border.top + border.bottom && bounds.width > border.left + border.right;
+        }
+        return new[] {valid};
+    }
+}
+record struct Rect(float x, float y, float width, float height);
+record struct RectOffset(int left, int right, int top, int bottom);
+class GUIStyle {
+    public RectOffset border, margin;
+    public class State { public object background; }
+    public State normal = new();
+}
+static class RoundedTex { public static object Shadow() => new(); }
+""";
+
     private const string GlassFixture = """
 using System;
 using System.Collections;
@@ -856,28 +1010,28 @@ using System.Collections.Generic;
 public class Fixture
 {
     __MEMBERS__
-    static Fixture _instance;
-    bool _open=true, _windowed=true, _awaitingCapture=true;
-    double _lastFadeTime;
     Rect _panelRect=new(100,150,800,500), _windowRect=new(0,0,1600,900);
     public static bool[] Run()
     {
-        var f = _instance = new Fixture();
+        var f = new Fixture();
         var target = RenderTexture.active = new RenderTexture(16,16);
-        var capture=f.CaptureGlass();
-        bool captured = capture.MoveNext() && capture.Current is WaitForEndOfFrame && f._glass==null;
-        captured &= !capture.MoveNext() && f._glass!=null && ScreenCapture.Captures==1 && Graphics.Blits==9
-            && RenderTexture.active==target && !f._awaitingCapture;
-        if (f._glass==null) return new[] {false,false,RenderTexture.Live.Count==0};
+        f._glass=LiveBackdrop.Capture();
+        bool captured = f._glass!=null && ScreenCapture.Captures==1 && Graphics.Blits==9 && RenderTexture.active==target;
+        if (f._glass==null) return new[] {false,false,RenderTexture.Live.Count==0,false};
         var area=new Rect(0,0,800,500);
         f.DrawWindowGlass(area);
         var first=f._windowGlass;
         bool glass = GUI.Draws==1 && GUI.Texture==first && GUI.Area==area && GUI.Radius==Gui.PanelRadius
             && Graphics.Scale==new Vector2(0.5f,500f/900f) && Graphics.Offset==new Vector2(100f/1600f,1f-650f/900f)
             && RenderTexture.active==target;
-        int blits=Graphics.Blits;
+        var shared=LiveBackdrop.Capture();
+        bool live=shared==f._glass && ScreenCapture.Captures==1 && first.Frame==1;
+        Time.frameCount++;
+        f._glass=LiveBackdrop.Capture();
         f.DrawWindowGlass(area);
-        glass &= Graphics.Blits==blits && f._windowGlass==first;
+        glass &= first.Frame==2 && f._windowGlass==first;
+        live &= first.Frame==2 && shared==f._glass && ScreenCapture.Captures==2;
+        int blits=Graphics.Blits;
         f._panelRect=new Rect(300,250,800,500);
         f.DrawWindowGlass(area);
         glass &= Graphics.Blits==blits+1 && f._windowGlass==first
@@ -885,13 +1039,23 @@ public class Fixture
         f._panelRect=new Rect(300,250,900,550);
         f.DrawWindowGlass(new Rect(0,0,900,550));
         bool released=first.Released && f._windowGlass!=first;
+        ModernSettingsWindow.IsOpen=false;
         f.ReleaseGlass(); f.ReleaseGlass();
+        live &= !shared.Released;
+        Time.frameCount++;
+        Screen.width=1280;
+        var toast=LiveBackdrop.Capture();
+        live &= toast.Frame==3 && shared.Released && toast.width!=shared.width;
+        Toast.HasCards=false;
+        LiveBackdrop.ReleaseIfIdle();
         released &= f._glass==null && f._windowGlass==null && RenderTexture.Live.Count==0;
         ScreenCapture.Throw=true;
-        capture=f.CaptureGlass();
-        while(capture.MoveNext()) { }
-        released &= RenderTexture.Live.Count==0 && RenderTexture.active==target && !f._awaitingCapture && Debug.Warnings==1;
-        return new[] {captured,glass,released};
+        released &= LiveBackdrop.Capture()==null && RenderTexture.Live.Count==0 && RenderTexture.active==target && Debug.Warnings==1;
+        ScreenCapture.Throw=false;
+        Time.frameCount++;
+        live &= LiveBackdrop.Capture()?.Frame==4;
+        LiveBackdrop.ReleaseIfIdle();
+        return new[] {captured,glass,released,live};
     }
 }
 record struct Vector2(float x,float y) {
@@ -905,14 +1069,14 @@ record struct Rect(float x,float y,float width,float height) {
 }
 enum EventType { Repaint }
 class Event { public static Event current=new(); public EventType type; }
-enum RenderTextureFormat { ARGB32 }
+enum RenderTextureFormat { ARGB32, RGB111110Float }
 enum FilterMode { Bilinear }
 enum TextureWrapMode { Clamp }
 enum ScaleMode { StretchToFill }
 class RenderTexture {
     public static RenderTexture active;
     public static HashSet<RenderTexture> Live=new();
-    public int width,height;
+    public int width,height,Frame;
     public bool Released;
     public RenderTextureFormat format;
     public FilterMode filterMode;
@@ -930,14 +1094,14 @@ static class Graphics {
     public static Vector2 Scale,Offset;
     public static void Blit(RenderTexture src,RenderTexture dst,Vector2 scale,Vector2 offset) {
         if(src.Released || dst.Released) throw new Exception("released texture used");
-        Blits++; Scale=scale; Offset=offset; RenderTexture.active=dst;
+        Blits++; Scale=scale; Offset=offset; RenderTexture.active=dst; dst.Frame=src.Frame;
     }
 }
 static class ScreenCapture {
     public static int Captures;
     public static bool Throw;
     public static void CaptureScreenshotIntoRenderTexture(RenderTexture target) {
-        if(Throw) throw new Exception("capture failure"); Captures++;
+        if(Throw) throw new Exception("capture failure"); Captures++; target.Frame=Time.frameCount;
     }
 }
 static class GUI {
@@ -949,11 +1113,12 @@ static class GUI {
         Draws++;Texture=texture;Area=area;Radius=radius;
     }
 }
-static class Gui {public static object Tint=new(); public const float PanelRadius=12;}
+static class Gui {public static object Tint=new(); public const float PanelRadius=12; public static void ShadowLabel(object rect,string text,object style) { } public static void ShadowLayoutLabel(string text,object style,params object[] options) { }}
 static class Screen {public static int width=1600,height=900;}
-static class SystemInfo {public static bool graphicsUVStartsAtTop=true;}
-static class Time {public static double realtimeSinceStartupAsDouble=1;}
-class WaitForEndOfFrame { }
+static class SystemInfo {public static bool graphicsUVStartsAtTop=true; public static bool SupportsRenderTextureFormat(RenderTextureFormat f)=>true;}
+static class Time {public static int frameCount=1;}
+static class Toast {public static bool HasCards=true;}
+static class ModernSettingsWindow {public static bool IsOpen=true,IsClosing;}
 static class Debug {public static int Warnings; public static void LogWarning(string message)=>Warnings++;}
 static class Mathf {
     public static float Min(params float[] v)=>System.Linq.Enumerable.Min(v);
@@ -971,7 +1136,7 @@ public class Fixture
 {
     static Fixture _instance = new();
     static bool _open, _closing;
-    bool _closeForRender, _returnToHost, _escapeHeld, _awaitingCapture, _presented, _followDetailRow;
+    bool _closeForRender, _returnToHost, _escapeHeld, _presented, _followDetailRow;
     float _show = 1f, _pageT;
     double _lastFadeTime;
     float _scale;
@@ -986,9 +1151,6 @@ public class Fixture
     void LogWindowGestureDiagnostic(string detail) { }
     void LogWindowOpened() { }
     void PrepareWindowLayout() { }
-    void CaptureBackdrop() { }
-    object CaptureGlass() => null;
-    void StartCoroutine(object routine) { }
     void AdvanceWindowFade(double now) { }
     void AdvanceNavigation() { }
     void ReleaseGlass() { }
@@ -1193,7 +1355,7 @@ class Event
     public void Use() => type = EventType.Used;
 }
 static class GUI { public static (GUIStyle label, int unused) skin; }
-static class Gui { public static bool IsDim; }
+static class Gui { public static bool IsDim; public static void ShadowLabel(object rect,string text,object style) { } public static void ShadowLayoutLabel(string text,object style,params object[] options) { } }
 static class Mathf { public static float Max(float a, float b) => Math.Max(a, b); }
 class GUIStyle
 {
@@ -1214,7 +1376,7 @@ using System.IO;
 using UnityEngine;
 public class Fixture
 {
-    bool _open = true, _closing, _awaitingCapture = true, _presented;
+    bool _open = true, _closing, _presented;
     float _show;
     double _lastFadeTime;
     __FADE__
@@ -1225,10 +1387,7 @@ public class Fixture
     static bool WindowClock()
     {
         var f = new Fixture();
-        f.AdvanceWindowFade(1.0);
-        if (f._show != 0f) return false;
         f._lastFadeTime = 1.0;
-        f._awaitingCapture = false;
         f.AdvanceWindowFade(1.0 + 1.0/15);
         float slowFrame = f._show;
         f._show = 0f;
@@ -1338,6 +1497,22 @@ public static class Fixture
     static void FlushConfig(bool onlyPending) => CommitText();
     static TextField Field(string key) => GetField(key);
     static string Fmt(float value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    static bool MenuPages()
+    {
+        string[] expected = { "page.record", "page.playback", "page.render", "page.effects", "page.keysound", "page.about", "page.appearance" };
+        if (!TabKeys.SequenceEqual(expected)) return false;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            CurrentTab = i;
+            Pages.Pages.Drawn = null;
+            DrawPage();
+            if (Pages.Pages.Drawn != expected[i]) return false;
+            if (i >= 4 && !IsModernSectionVisible(i == 6 ? "appearance.layout" : expected[i])) return false;
+        }
+        SetSubTab(1);
+        return IsModernSectionVisible("appearance.palette") && !IsModernSectionVisible("appearance.layout")
+            && !IsModernSectionVisible("appearance.language");
+    }
     static bool DropdownAnchor()
     {
         Gui.ModernMode = true;
@@ -1458,7 +1633,7 @@ public static class Fixture
         OnShow();
         FinishClose();
         bool preservesDraft = Settings.RenderOutputDir == "draft";
-        return new[] { live, restore, navigation, sliders, dim, launcher && ModernSettingsWindow.Opens == 1, preservesDraft, trackWins, DropdownAnchor() };
+        return new[] { live, restore, navigation, sliders, dim, launcher && ModernSettingsWindow.Opens == 1, preservesDraft, trackWins, DropdownAnchor(), MenuPages() };
     }
 }
 static class Settings { public static string RenderOutputDir = "", SavePath = ""; public static bool RenderOn = true; public static void CommitSafe() { } }
@@ -1476,6 +1651,8 @@ struct Rect { public float x,y,width,height; public float xMax => x+width; publi
 static class Gui
 {
     public static bool ModernMode, IsDim;
+    public static void ShadowLabel(object rect,string text,object style) { }
+    public static void ShadowLayoutLabel(string text,object style,params object[] options) { }
     public static GUIStyle LabelStyle = new(), ButtonStyle = new(), ModernDescStyle = new(), AccentButtonStyle = new();
     public const float LabelW=200; public static float ModernLabelW, ModernValueW, ModernDropdownW, ModernDropdownListW, CtrlW, SliderUnitW;
     public static void Dim(bool dim, Action draw) { bool old=IsDim; IsDim |= dim; try { draw(); } finally { IsDim=old; } }
@@ -1558,6 +1735,16 @@ namespace Pages
 {
     static class Pages
     {
+        public static string Drawn;
+        public static void DrawRecord() => Drawn = "page.record";
+        public static void DrawPlayback() => Drawn = "page.playback";
+        public static void DrawRender() => Drawn = "page.render";
+        public static void DrawEffects() => Drawn = "page.effects";
+        public static void DrawKeySounds() => Drawn = "page.keysound";
+        public static void DrawAbout() => Drawn = "page.about";
+        public static void DrawAppearance() => Drawn = "page.appearance";
+        static void CancelKeySoundActions() { }
+        static void SaveSoundChanges(bool restored) { }
         internal static int _remapRow = -1;
         static bool _remapFrom, _pickSaveDirPending, _pendingCommit; static int _saveDirPickVersion;
         static TextField _presetName = new();
@@ -1584,6 +1771,22 @@ public class Fixture
         rowsOpacity = Gui.WindowOpacity;
         rowsGuiAlpha = GUI.color.a;
         if (throwInPage) throw new InvalidOperationException();
+    }
+    bool KeySoundFooter()
+    {
+        foreach (bool grouped in new[] { false, true })
+        {
+            AppearanceSettings.SidebarGroups = grouped;
+            foreach (string key in new[] { "page.keysound", "page.about", "page.appearance", "page.render" })
+            {
+                OnGui.CurrentTabKey = key;
+                Pages.Pages.Footer = null;
+                DrawBody(new Rect(80,60,210,400));
+                string expected = key is "page.keysound" or "page.render" ? key : null;
+                if (Pages.Pages.Footer != expected) return false;
+            }
+        }
+        return true;
     }
     bool DetailsPaintTogether()
     {
@@ -1649,7 +1852,7 @@ public class Fixture
                 }
             }
         }
-        return new[] {ok, underlineOnly, textHover, f.DetailsPaintTogether()};
+        return new[] {ok, underlineOnly, textHover, f.DetailsPaintTogether(), new Fixture { DetailReveal = 1f }.KeySoundFooter()};
     }
 }
 struct Rect { public float x,y,width,height; public float xMax=>x+width; public float yMax=>y+height; public Rect(float x,float y,float w,float h) { this.x=x;this.y=y;width=w;height=h; } public bool Contains((float x,float y) p)=>p.x>=x && p.x<xMax && p.y>=y && p.y<yMax; }
@@ -1662,12 +1865,18 @@ class Style { public bool Bold; public (float x,float y) CalcSize(GUIContent c)=
 static class Mathf { public static float Min(float a,float b)=>Math.Min(a,b); public static float Exp(float v)=>(float)Math.Exp(v); public static float Lerp(float a,float b,float t)=>a+(b-a)*Math.Clamp(t,0f,1f); }
 static class Loc { public static string T(string s)=>s; public static string F(string key,string value)=>value; }
 static class Settings { public static int WindowButton; }
-namespace Pages { static class Pages { public static void DrawRenderFooter(Rect bar){} } }
+namespace Pages { static class Pages {
+    public static string Footer;
+    public static void DrawRenderFooter(Rect bar) => Footer = "page.render";
+    public static void DrawKeySoundFooter(Rect bar) => Footer = "page.keysound";
+} }
 static class AppearanceSettings { public static bool SidebarGroups; }
-static class OnGui { public static string CurrentHotkey(int value)=>value.ToString(); public static int CurrentTab,CurrentSubTab,PatchFailuresPublic; public static string CurrentSubTabLabel=>"short"; public static string[] SubTabLabelsFor(int page)=>new[]{"short","medium","long translation"}; public static void SetSubTab(int sub) { CurrentSubTab=sub; } }
+static class OnGui { public static string CurrentTabKey; public static string CurrentHotkey(int value)=>value.ToString(); public static int CurrentTab,CurrentSubTab,PatchFailuresPublic; public static string CurrentSubTabLabel=>"short"; public static string[] SubTabLabelsFor(int page)=>new[]{"short","medium","long translation"}; public static void SetSubTab(int sub) { CurrentSubTab=sub; } }
 static class Gui
 {
     public static object BadCol, BoldStyle, SelectionFace;
+    public static void ShadowLabel(Rect rect,string text,Style style) => GUI.Label(rect,text,style);
+    public static void ShadowLayoutLabel(string text,object style,params object[] options) { }
     public const float PanelRadius=18f;
     public static float WindowOpacity=1f;
     public static Color Tint => new Color { a=WindowOpacity };

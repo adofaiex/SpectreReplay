@@ -319,6 +319,46 @@ $followupExpected = @{
     'MUT-RFIX13-LATE' = 'RFIX13L'; 'MUT-RFIX13-SEEK' = 'RFIX13S'; 'MUT-RFIX13-CHECKPOINT' = 'RFIX13P'
     'MUT-RFIX13-PULSE' = 'RFIX13K'
     'MUT-RFIX13-ZERO' = 'RFIX13Z'
+    'MUT-KS-TONE' = 'KS-TONE'
+    'MUT-KS-FORCE' = 'KS-FORCE'
+    'MUT-KS-FORCE-LINEAR' = 'KS-FORCE-LINEAR'
+    'MUT-UI-RF-WINDOW-LIVE' = 'UI-WINDOW-LIVE'
+    'MUT-KS-RECOVERY-MS' = 'KS-RECOVERY-MS'
+    'MUT-KS-SAVE-MS' = 'KS-CONFIG'
+    'MUT-KS-PROFILE-MS' = 'KS-PROFILE'
+    'MUT-KS-STANDALONE' = 'KS-STANDALONE'
+    'MUT-KS-SPEED' = 'RFIX-SPEED'
+    'MUT-KS-RELEASE' = 'KS-RELEASE'
+    'MUT-KS-PREVIEW' = 'KS-PREVIEW'
+    'MUT-KS-ROUTE' = 'KS-ROUTE'
+    'MUT-KS-EXPORT' = 'KS-EXPORT'
+    'MUT-KS-QUEUE' = 'KS-QUEUE'
+    'MUT-KS-MUX' = 'KS-MUX'
+    'MUT-KS-RECOVERY' = 'KS-RECOVERY'
+    'MUT-KS-TRACK-SAVE' = 'KS-CONFIG'
+    'MUT-KS-LIVE' = 'KS-LIVE'
+    'MUT-KS-CONFIG' = 'KS-CONFIG'
+    'MUT-KS-WAV' = 'KS-WAV'
+    'MUT-KS-ANCHOR' = 'KS-ANCHOR'
+    'MUT-KS-CHORD' = 'KS-CHORD'
+    'MUT-KS-IMPORT' = 'KS-IMPORT'
+    'MUT-KS-PROFILE' = 'KS-PROFILE'
+    'MUT-KS-FOLDER' = 'KS-FOLDER'
+    'MUT-KS-PROTECT' = 'KS-PROTECT'
+    'MUT-KS-ROLLBACK' = 'KS-ROLLBACK'
+    'MUT-KS-INVALID' = 'KS-INVALID'
+    'MUT-KS-PAIR' = 'KS-PAIR'
+    'MUT-KS-CANCEL' = 'KS-CANCEL'
+    'MUT-KS-SPLIT' = 'KS-SPLIT'
+    'MUT-KS-TAIL' = 'KS-TAIL'
+    'MUT-KS-MIC' = 'KS-MIC'
+    'MUT-KS-MX' = 'KS-MX'
+    'MUT-KS-OFFSET' = 'KS-OFFSET'
+    'MUT-KS-DELAY' = 'KS-DELAY'
+    'MUT-KS-OFFSET-SAVE' = 'KS-CONFIG'
+    'MUT-KS-DRAG' = 'KS-DRAG'
+    'MUT-KS-CUT' = 'KS-CUT'
+    'MUT-KS-TAIL-CONTROL' = 'KS-TAIL-CONTROL'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
@@ -381,6 +421,8 @@ $followupExpected = @{
     'MUT-AP17' = 'AP12'
     'MUT-RB09' = 'RB09'; 'MUT-RB10' = 'RB10'; 'MUT-RB11' = 'RB11'
     'MUT-U6' = 'UI-FOLDER-SAVE'; 'MUT-U7' = 'UI-FOLDER-OUTPUT'
+    'MUT-U6S' = '④ 阻塞式目录选择框不许画在控件方法体里'
+    'MUT-RRR11' = 'RRB11'
     'MUT-UI-RF-FOLDER-UFB' = 'UI-FOLDER-SAVE|UI-FOLDER-OUTPUT'
     'MUT-UI-RF-FOLDER-START' = 'UI-FOLDER-SAVE|UI-FOLDER-OUTPUT'
     'MUT-UI-RF-FOLDER-STALE' = 'UI-FOLDER-STALE'
@@ -400,6 +442,13 @@ $followupExpected = @{
     'MUT-UI-RF-ROW-GLASS' = 'UI-ROW-GLASS'
     'MUT-UI-RF-DROPDOWN-ANCHOR' = 'UI-DROPDOWN-ANCHOR'
     'MUT-UI-RF-WINDOW-GRIP' = 'UI-WINDOW-GRIP'
+    'MUT-UI-RF-WINDOW-CLOSE' = 'UI-WINDOW-CLOSE'
+    'MUT-UI-RF-WINDOW-VERSION' = 'UI-WINDOW-VERSION'
+    'MUT-UI-RF-WINDOW-VERSION-FALLBACK' = 'UI-WINDOW-VERSION-FALLBACK'
+    'MUT-UI-RF-TEXT-SHADOW' = 'UI-TEXT-SHADOW'
+    'MUT-UI-RF-TEXT-SHADOW-STYLE' = 'UI-TEXT-SHADOW-STYLE'
+    'MUT-UI-RF-MENU-KEYS' = 'UI-MENU-KEYS'
+    'MUT-UI-RF-MENU-FOOTER' = 'UI-MENU-FOOTER'
     'MUT-UI-RF-REPLAY-PERF' = 'UI-REPLAY-LIST-PERF'
     'MUT-UI-RF-INK' = 'UI-RF-INK'; 'MUT-UI-RF-SCROLL' = 'UI-RF-SCROLL'
     'MUT-UI-RF-OPEN' = 'UI-WINDOW-STEP'; 'MUT-UI-RF-CLOSE' = 'SU25'
@@ -415,6 +464,7 @@ $followupExpected = @{
     'MUT-UI-RF-WINDOW-CAPTURE' = 'UI-WINDOW-CAPTURE'; 'MUT-UI-RF-WINDOW-GLASS' = 'UI-WINDOW-GLASS'
     'MUT-UI-RF-WINDOW-CROP' = 'UI-WINDOW-GLASS'; 'MUT-UI-RF-WINDOW-RELEASE' = 'UI-WINDOW-GLASS-RELEASE'
     'MUT-UI-RF-WINDOW-SHADOW' = 'UI-WINDOW-SHADOW'
+    'MUT-UI-RF-TOAST-SHADOW' = 'UI-TOAST-SHADOW'
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
@@ -434,7 +484,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-ROU' { 'output'; break }
         '^MUT-LDR' { 'all'; break }
         '^MUT-(CURSOR-LEGACY|KEY-TIME)$' { 'all'; break }
-        '^MUT-(SG08|UIR10|BD22|U6|U7|U36|U37|U39|KBD-WAV-BUDGET)$' { 'all'; break }
+        '^MUT-(SG08|UIR10|BD22|U6|U6S|U7|U36|U37|U39|RRR11|KBD-WAV-BUDGET)$' { 'all'; break }
         default { 'compat' }
     }
     if ($PSBoundParameters.ContainsKey('RenderGroup') -and $RenderGroup -ne $expectedGroup) {
@@ -792,6 +842,10 @@ switch ($Which) {
         # ④：在 IMGUI 同步弹出回放目录选择框。
         Backup 'Pages/RecordPage.cs'
         ReplaceExact 'Pages/RecordPage.cs' 'MainThread.Defer(() => PickSaveDirDeferred(version));' 'PickSaveDirDeferred(version);'
+    }
+    'MUT-U6S' {
+        Backup 'Pages/KeySoundsPage.cs'
+        ReplaceExact 'Pages/KeySoundsPage.cs' 'MainThread.Defer(() => PickSoundFolderDeferred(version));' 'PickSoundFolderDeferred(version);'
     }
     'MUT-U7' {
         # ④b：渲染输出目录的入口同样需要延迟到 Update。
@@ -1284,9 +1338,9 @@ switch ($Which) {
         ReplaceExact 'Ui\OnGui.cs' 'Pages.Pages.FlushPending();' 'DrawPage(); Pages.Pages.FlushPending();'
     }
     'MUT-U89' {
-        # ⑬c10：去掉反向半纹素采样，核不再对称，冻结背景也会偏移。
-        Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' 'Graphics.Blit(scratch, reduced, Vector2.one, -halfTexel);' 'Graphics.Blit(scratch, reduced);'
+        # ⑬c10 去掉反向半纹素采样使背景偏移。
+        Backup 'Ui/LiveBackdrop.cs'
+        ReplaceExact 'Ui/LiveBackdrop.cs' 'Graphics.Blit(scratch, target, Vector2.one, -halfTexel);' 'Graphics.Blit(scratch, target, Vector2.one, halfTexel);'
     }
     'MUT-U90' {
         # ⑬c4：一级页签下划线瞬移——滑动动画判据必须变红。
@@ -1390,11 +1444,9 @@ switch ($Which) {
         SetLines 'Features\Replay\Patches\Patch_Lifecycle.cs' $ls
     }
     'MUT-U107' {
-        # ⑬c18：窗口投影退回空背景——9-slice 阴影判据必须变红。
-        Backup 'Ui\ModernSettingsWindow.cs'
-        ReplaceExact 'Ui\ModernSettingsWindow.cs' `
-            'if ((!_open && !_closing) || _awaitingCapture) return;' `
-            'if (!_open && !_closing) return;'
+        # ⑬c18 布局时截图拿不到当前合成帧。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (Event.current.type == EventType.Repaint) _glass = LiveBackdrop.Capture();' 'if (Event.current.type == EventType.Layout) _glass = LiveBackdrop.Capture();'
     }
     'MUT-U109' {
         # 回读顶替回归（2026-11-12 他人日志的根因形态）：TryTake 不再把成功帧
@@ -3355,11 +3407,11 @@ switch ($Which) {
         ReplaceExact 'Pages\Pages.cs' 'DrawDeleteFileButton(captured);' ''
     }
     'MUT-MUX1' {
-        # 音画偏移回归：正偏移分支失效（audioPrefix 恒空串）。实机滞后不再
+        # 音画偏移回归：正偏移分支失效。实机滞后不再
         # 生效——用户校准（inputOffset=120ms）原样烧进成片，音频比画面提前。
         # MuxOffsetCheck ②b/③b/④ 钉的就是这个形态：命令行退回无偏移。
-        Backup 'Features\VideoRender\Pipeline\VideoEncoder.cs'
-        ReplaceExact 'Features\VideoRender\Pipeline\VideoEncoder.cs' 'string audioPrefix = offset > 0 ? "-itsoffset " + offset.ToString("0.###", CultureInfo.InvariantCulture) + " " : "";' 'string audioPrefix = "";'
+        Backup 'Features\VideoRender\Pipeline\RenderMuxPolicy.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderMuxPolicy.cs' '(offset > 0 ? "-itsoffset " + number + " " : "") + "-i " + Quote(path)' '"-i " + Quote(path)'
     }
     'MUT-MUX2' {
         # 音画偏移回归：跟随分支读成 0。全新会话的第一次渲染拿不到校准，
@@ -4735,7 +4787,7 @@ switch ($Which) {
     'MUT-RRR11' {
         # RR08 mux等待不传取消请求。
         Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '                    enc.MuxWith(wav, audioOffset, () => cancelRequested);' '                    enc.MuxWith(wav, audioOffset);'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'enc.MuxWith(wav, audioOffset, () => cancelRequested, gainDb: options.GainDb)' 'enc.MuxWith(wav, audioOffset, gainDb: options.GainDb)'
     }
     'MUT-RRR12' {
         # RR08 主线程不销毁Unity帧源。
@@ -5124,14 +5176,14 @@ switch ($Which) {
     'MUT-SHU3' {
         # SU23 F23-hidden-capture：恢复该交互的旧故障路径。
         Backup 'Ui/OnGui.cs'
-        ReplaceExact 'Ui/OnGui.cs' '        internal static void CancelPendingInteraction()
+        ReplaceExact 'Ui/OnGui.cs' '        internal static void CancelPendingInteraction(bool keepRecording = false)
         {
             _capturing = 0;
             _openRow = -1;
             _pickOutDirPending = false;
             _outDirPickVersion++;
-            Pages.Pages.CancelCaptures();
-        }' '        internal static void CancelPendingInteraction()
+            Pages.Pages.CancelCaptures(keepRecording);
+        }' '        internal static void CancelPendingInteraction(bool keepRecording = false)
         {
             _openRow = -1;
             _pickOutDirPending = false;
@@ -5278,6 +5330,41 @@ switch ($Which) {
                     GUILayout.BeginVertical(GUILayout.Width(menuW));
                     if (anim > 0.001f && enabled)'
     }
+    'MUT-UI-RF-WINDOW-CLOSE' {
+        # 关闭按钮退回带深色背景的普通按钮。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'Gui.Hover(close) ? _subtabHover : _subtab' 'Gui.QuietButtonStyle'
+    }
+    'MUT-UI-RF-WINDOW-VERSION' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'return string.IsNullOrWhiteSpace(version) ? Loc.Brand : $"{Loc.Brand} v{version}";' 'return Loc.Brand;'
+    }
+    'MUT-UI-RF-WINDOW-VERSION-FALLBACK' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'return string.IsNullOrWhiteSpace(version) ? Loc.Brand : $"{Loc.Brand} v{version}";' 'return string.IsNullOrWhiteSpace(version) ? string.Empty : $"{Loc.Brand} v{version}";'
+    }
+    'MUT-UI-RF-TEXT-SHADOW' {
+        Backup 'Ui/Gui.cs'
+        ReplaceExact 'Ui/Gui.cs' 'GUI.Label(rect, text, shadow);' '//GUI.Label(rect, text, shadow);'
+    }
+    'MUT-UI-RF-TEXT-SHADOW-STYLE' {
+        Backup 'Ui/Gui.cs'
+        ReplaceExact 'Ui/Gui.cs' 'shadow.fontSize = source.fontSize;' 'shadow.fontSize = 14;'
+    }
+    'MUT-UI-RF-MENU-KEYS' {
+        # 按键音退回菜单末尾。
+        Backup 'Ui/OnGui.cs'
+        ReplaceExact 'Ui/OnGui.cs' '            new("page.keysound"),
+            new("page.about", "subtab.about.info"),
+            new("page.appearance", "appearance.layout", "appearance.palette", "appearance.language"),' '            new("page.about", "subtab.about.info"),
+            new("page.appearance", "appearance.layout", "appearance.palette", "appearance.language"),
+            new("page.keysound"),'
+    }
+    'MUT-UI-RF-MENU-FOOTER' {
+        # 试听按钮仍绑定移动前的最后一页。
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'OnGui.CurrentTabKey == "page.keysound"' 'OnGui.CurrentTab == 6'
+    }
     'MUT-UI-RF-WINDOW-GRIP' {
         # 恢复原来的三笔竖线，长线会伸出下边界。
         Backup 'Ui/ModernSettingsWindow.cs'
@@ -5312,8 +5399,9 @@ switch ($Which) {
             AdvanceDetails(elapsed);'
     }
     'MUT-UI-RF-OPEN' {
+        # 首帧不推进淡入。
         Backup 'Ui/ModernSettingsWindow.cs'
-        ReplaceExact 'Ui/ModernSettingsWindow.cs' '(_awaitingCapture || _show >= 1f)' '(!_presented || _show >= 1f)'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (!_closing && _show >= 1f)' 'if (!_closing && (!_presented || _show >= 1f))'
     }
     'MUT-UI-RF-CLOSE' {
         Backup 'Ui/ModernSettingsWindow.cs'
@@ -5393,11 +5481,11 @@ switch ($Which) {
             if (_windowed) HandleWindowGesture(area);'
     }
     'MUT-UI-RF-WINDOW-LAYOUT' {
-        # 切换模式跳过该次Layout，下一次Repaint访问未建立的布局树。
+        # 模式切换漏掉布局事件。
         Backup 'Ui/ModernSettingsWindow.cs'
-        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                EndWindowGesture();
-                CaptureBackdrop();' '                EndWindowGesture();
-                CaptureBackdrop();
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '                _windowed = AppearanceSettings.Windowed;
+                EndWindowGesture();' '                _windowed = AppearanceSettings.Windowed;
+                EndWindowGesture();
                 return;'
     }
     'MUT-UI-RF-WINDOW-LAYOUT-CAPTURE' {
@@ -5416,14 +5504,19 @@ switch ($Which) {
         ReplaceExact 'Ui/ModernSettingsWindow.cs' '                MoveWindowGesture(e.mousePosition - _gestureMouse);' '                if (e.type == EventType.MouseDrag) MoveWindowGesture(e.mousePosition - _gestureMouse);'
     }
     'MUT-UI-RF-WINDOW-CAPTURE' {
-        # 窗口模式跳过背景捕获，复现没有模糊的旧路径。
+        # 浮窗不捕获背景。
         Backup 'Ui/ModernSettingsWindow.cs'
-        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (!_open || _instance != this) yield break;' 'if (_windowed || !_open || _instance != this) yield break;'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' '_glass = LiveBackdrop.Capture();' '_glass = _windowed ? null : LiveBackdrop.Capture();'
     }
     'MUT-UI-RF-WINDOW-GLASS' {
         # 浮窗只画底色，未呈现已经捕获的模糊背景。
         Backup 'Ui/ModernSettingsWindow.cs'
         ReplaceExact 'Ui/ModernSettingsWindow.cs' '            DrawWindowGlass(area);' ''
+    }
+    'MUT-UI-RF-TOAST-SHADOW' {
+        # 上下切片重叠导致单行通知的阴影左右冒尖。
+        Backup 'Ui/Toast.cs'
+        ReplaceExact 'Ui/Toast.cs' 'new RectOffset(42, 42, 42, 42)' 'new RectOffset(48, 48, 48, 48)'
     }
     'MUT-UI-RF-WINDOW-SHADOW' {
         # 浮窗退回无投影样式，复现窗口贴在背景上的旧问题。
@@ -5436,13 +5529,9 @@ switch ($Which) {
         ReplaceExact 'Ui/ModernSettingsWindow.cs' 'Rect uv = WindowGlassUv(_panelRect, _windowRect);' 'Rect uv = new Rect(0f, 0f, 1f, 1f);'
     }
     'MUT-UI-RF-WINDOW-RELEASE' {
-        # 窗口关闭后遗失裁切纹理，无法归还临时池。
+        # 关闭窗口未释放裁剪纹理。
         Backup 'Ui/ModernSettingsWindow.cs'
-        ReplaceExact 'Ui/ModernSettingsWindow.cs' '        private void ReleaseGlass()
-        {
-            if (_windowGlass != null) RenderTexture.ReleaseTemporary(_windowGlass);' '        private void ReleaseGlass()
-        {
-            if (_windowGlass != null) _windowGlass = null;'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'LiveBackdrop.Release(ref _windowGlass);' '_windowGlass = null;'
     }
     'MUT-UI-SCROLL-CACHE' {
         Backup 'Ui/Gui.cs'
@@ -6278,7 +6367,7 @@ switch ($Which) {
     'MUT-FRO04' {
         # RO12: V2 recovered master/gain are dropped at the actual mux boundary.
         Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '            record.Master, record.GainDb, false);' '            false, 0, false);'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' '            record.Master, record.GainDb, false, record.Keyboard);' '            false, 0, false, record.Keyboard);'
     }
     'MUT-FRO05' {
         # RO08：退回宏块上限估算，1080p30 十分钟的空间门槛必须超出合理预算。
@@ -7133,6 +7222,174 @@ switch ($Which) {
         Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'listFloors[startTile].entryTimeAfterExtraBeats' 'listFloors[startTile].entryTime'
     }
+    'MUT-KS-DRAG' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'Math.Max(playedUntil, Math.Max(position, previous))' 'Math.Max(position, previous)'
+    }
+    'MUT-KS-CUT' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'playedUntil = position;' 'playedUntil = position - BlockSeconds * rate;'
+    }
+    'MUT-KS-TAIL-CONTROL' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'bool tailPlaying = KeySoundPlayer.HasScheduledAudio' 'bool tailPlaying = false'
+    }
+    'MUT-KS-MX' {
+        Backup 'Features/Replay/Runtime/KeySoundBank.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundBank.cs' '6 => "Black",' '6 => "Red",'
+    }
+    'MUT-KS-OFFSET' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'calibration - offsetMs / 1000.0' 'calibration + offsetMs / 1000.0'
+    }
+    'MUT-KS-DELAY' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'now + Math.Min(MaxDelay, remaining) + BlockSeconds' 'now + BlockSeconds'
+    }
+    'MUT-KS-OFFSET-SAVE' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'KeySoundOffsetMs = Settings.KeySoundOffsetMs,' 'KeySoundOffsetMs = 0,'
+    }
+    'MUT-KS-TONE' {
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'var bank = samples ?? KeySoundBank.Get(style);' 'var bank = KeySoundBank.Get(0);'
+    }
+    'MUT-KS-CHORD' {
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'Pan = Pan(key),' 'Pan = 0f,'
+    }
+    'MUT-KS-PROFILE' {
+        Backup 'Features/Replay/Runtime/KeySoundProfiles.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundProfiles.cs' 'KeySoundOffsetMs = (int)values["OffsetMs"];' ''
+    }
+    'MUT-KS-FOLDER' {
+        Backup 'Features/Replay/Runtime/KeySoundProfiles.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundProfiles.cs' 'Activate(root == "" ? DefaultRoot : root, (string)selection["Name"], remember: false);' 'Activate(DefaultRoot, "", remember: false);'
+    }
+    'MUT-KS-ROLLBACK' {
+        Backup 'Features/Replay/Runtime/KeySoundProfiles.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundProfiles.cs' 'if (copied) bank.DiscardCopy(dir);' ''
+    }
+    'MUT-KS-PROTECT' {
+        Backup 'Features/Replay/Runtime/KeySoundBank.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundBank.cs' 'else if (!AtomicFile.TryReplaceUnchanged(Path.Combine(directory, FileName), Custom.original, wav))' 'else if (!AtomicFile.TryReplaceUnchanged(Path.Combine(directory, FileName), File.ReadAllBytes(Path.Combine(directory, FileName)), wav))'
+    }
+    'MUT-KS-IMPORT' {
+        Backup 'Features/Replay/Runtime/KeySoundBank.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundBank.cs' 'clips.AddRange(edges);' 'clips.Add(edges[0]);'
+    }
+    'MUT-KS-INVALID' {
+        Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
+        ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' '|| ReadU32(wav, 4) > wav.Length - 8 || ReadU32(wav, fmt.DataOffset - 4) != fmt.DataSize' ''
+    }
+    'MUT-KS-PAIR' {
+        Backup 'Features/Replay/Runtime/KeySoundBank.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundBank.cs' 'up[i] = edges[i * 2 + 1];' 'up[i] = edges[i * 2];'
+    }
+    'MUT-KS-CANCEL' {
+        Backup 'Features/Replay/Runtime/KeySoundCapture.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundCapture.cs' 'if (!ReferenceEquals(owner, clip)) yield break;' ''
+    }
+    'MUT-KS-SPLIT' {
+        Backup 'Features/Replay/Runtime/KeySoundBank.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundBank.cs' 'int end = i + 1 < starts.Count ? starts[i + 1] : pcm.Length;' 'int end = pcm.Length;'
+    }
+    'MUT-KS-MIC' {
+        Backup 'Features/Replay/Runtime/KeySoundCapture.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundCapture.cs' 'int rate = owner.frequency, channels = owner.channels;' 'int rate = KeySoundSynth.SampleRate, channels = owner.channels;'
+    }
+    'MUT-KS-TAIL' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' ' || synth.HasTail' ''
+    }
+    'MUT-KS-FORCE' {
+        # 忽略力度变化。
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'LinearForce(strength, dynamics, gap, recoverySeconds)' 'LinearForce(strength, 0f, gap, recoverySeconds)'
+    }
+    'MUT-KS-FORCE-LINEAR' {
+        # 间隔变长但力度不恢复。
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'float recovery = (float)Math.Min(1.0, gapSeconds / recoverySeconds);' 'float recovery = 0f;'
+    }
+    'MUT-UI-RF-WINDOW-LIVE' {
+        # 窗口和通知一直复用旧画面。
+        Backup 'Ui/LiveBackdrop.cs'
+        ReplaceExact 'Ui/LiveBackdrop.cs' 'if (capturedFrame == Time.frameCount) return glass;' 'if (glass != null) return glass;'
+    }
+    'MUT-KS-RECOVERY-MS' {
+        # 恢复时间固定为旧值。
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'recoverySeconds = recoveryMs / 1000.0;' 'recoverySeconds = 0.24;'
+    }
+    'MUT-KS-SAVE-MS' {
+        # 配置写回重置恢复时间。
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'KeySoundRecoveryMs = Settings.KeySoundRecoveryMs,' 'KeySoundRecoveryMs = 240,'
+    }
+    'MUT-KS-PROFILE-MS' {
+        # 切换方案丢失独立恢复时间。
+        Backup 'Features/Replay/Runtime/KeySoundProfiles.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundProfiles.cs' 'KeySoundRecoveryMs = (int)values["RecoveryMs"];' 'KeySoundRecoveryMs = 240;'
+    }
+    'MUT-KS-STANDALONE' {
+        # 单独导出的 WAV 漏掉用户偏移。
+        Backup 'Features/Replay/Runtime/KeySoundWaveExport.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundWaveExport.cs' 'start = (origin - delay) * rate;' 'start = origin * rate;'
+    }
+    'MUT-KS-SPEED' {
+        # 直接显示从 float 转换的 double 时泄漏浮点尾数。
+        Backup 'Features/Replay/Data/ReplayFileInfo.cs'
+        ReplaceExact 'Features/Replay/Data/ReplayFileInfo.cs' 'speed.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)' 'speed.ToString(System.Globalization.CultureInfo.InvariantCulture)'
+    }
+    'MUT-KS-RELEASE' {
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'while (next < first) Track(events[next++], speed);' 'next = first;'
+    }
+    'MUT-KS-PREVIEW' {
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'intervalMs / 1000.0' '0.125'
+    }
+    'MUT-KS-ROUTE' {
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'KeySoundPlayer.UseSynth || data.KeybdSoundStartTick' 'data.KeybdSoundStartTick'
+    }
+    'MUT-KS-EXPORT' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'start + Correction(scrConductor.calibration_i, settings.OffsetMs) * rate' 'start'
+    }
+    'MUT-KS-QUEUE' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'VideoRender.VideoRender.Job?.KeySounds ?? new ExportSettings()' 'new ExportSettings()'
+    }
+    'MUT-KS-MUX' {
+        Backup 'Features/VideoRender/Pipeline/RenderMuxPolicy.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderMuxPolicy.cs' ' -map 2:a:0 ' ' -map 1:a:0 '
+    }
+    'MUT-KS-RECOVERY' {
+        Backup 'Features/VideoRender/Pipeline/RenderRecovery.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderRecovery.cs' 'return json["Keyboard"]?.Type == JTokenType.String && Path.IsPathRooted(json.Value<string>("Keyboard"));' 'return true;'
+    }
+    'MUT-KS-TRACK-SAVE' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'public bool KeybdSoundCompact { get; set; }' 'public bool KeybdSoundCompact { get; set; } public bool KeySoundSeparateTrack => true;'
+    }
+    'MUT-KS-LIVE' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'synth.SkipBefore(position - BlockSeconds * rate, rate);' 'synth = Create(data.KeyEvents, firstLiveKey, rate); synth.SkipBefore(position - BlockSeconds * rate, rate);'
+    }
+    'MUT-KS-CONFIG' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' 'KeySoundInterval = Settings.KeySoundInterval,' 'KeySoundInterval = 125,'
+    }
+    'MUT-KS-ANCHOR' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'double sincePin = (elapsed - pinnedElapsed) * pitch;' 'double sincePin = elapsed * pitch;'
+    }
+    'MUT-KS-WAV' {
+        Backup 'Features/VideoRender/Pipeline/VideoAudioTrack.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoAudioTrack.cs' 'MixKeySounds?.Invoke(managed, perChannel, Seconds);' ''
+    }
     'MUT-KBD-WAV-BUDGET' {
         Backup 'Features/Replay/Codec/KeybdAudioCodec.cs'
         ReplaceExact 'Features/Replay/Codec/KeybdAudioCodec.cs' 'ResampledCount(fmt.FrameCount, fmt.SampleRate, targetRate)' 'ResampledCount(ReadMono(wavFile, fmt).Length, fmt.SampleRate, targetRate)'
@@ -7358,6 +7615,7 @@ $runArgs = @('--no-build', '-c', 'Release')
 if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
 elseif ($Which -match '^MUT-RFIX13-' -or $Which -eq 'MUT-HELDVIEW') { $runArgs += @('--', '--replay-input') }
 elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
+elseif ($Which -match '^MUT-KS-') { $runArgs += @('--', '--key-sounds') }
 elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
 elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }
 elseif ($Which -match '^MUT-UI-RF-') { $runArgs += @('--', '--shipping-ui') }

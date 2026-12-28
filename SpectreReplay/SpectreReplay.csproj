@@ -36,6 +36,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Ui/MenuIcons/*.png" LogicalName="SpectreReplay.MenuIcons.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Features/Replay/KeySounds/*.wav" LogicalName="SpectreReplay.KeySounds.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Features/Replay/KeySounds/CREDITS.md" LogicalName="SpectreReplay.KeySounds.CREDITS.md" />
   </ItemGroup>
 
   <ItemDefinitionGroup>

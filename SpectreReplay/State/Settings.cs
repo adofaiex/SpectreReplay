@@ -117,6 +117,17 @@ public static class Settings
     public static int KeybdSoundVolume = 10;
     public static int MicrophoneOffset = 0;
 
+    // 0 关闭，1 仅缺少可播放的录音时补音，2 始终使用模拟音。
+    public static int KeySoundMode = 0;
+    public static int KeySoundStyle = 0;
+    public static int KeySoundVolume = 65;
+    public static int KeySoundOffsetMs = 0;
+    public static int KeySoundStrength = 75;
+    public static int KeySoundDynamics = 60;
+    public static int KeySoundRecoveryMs = 240;
+    public static int KeySoundRelease = 45;
+    public static int KeySoundInterval = 125;
+
     /// <summary>
     /// 键盘音嵌入回放时是否用「极限」档（8 kHz / 约 4 KB/s）。
     ///

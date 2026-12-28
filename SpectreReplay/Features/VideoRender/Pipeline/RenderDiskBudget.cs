@@ -65,9 +65,10 @@ internal static class RenderDiskBudget
         return warnings;
     }
 
-    internal static void CheckRecovery(string video, string audio, string output)
+    internal static void CheckRecovery(string video, string audio, string output, string keyboard = null)
     {
-        long bytes = checked(new FileInfo(video).Length + new FileInfo(audio).Length);
+        long bytes = checked(new FileInfo(video).Length + new FileInfo(audio).Length
+            + (keyboard == null ? 0 : new FileInfo(keyboard).Length));
         string warning = Check(Demand(output, output, 0, bytes));
         if (warning.Length > 0) throw new IOException(warning);
     }

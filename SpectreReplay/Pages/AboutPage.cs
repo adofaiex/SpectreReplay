@@ -54,6 +54,7 @@ namespace SpectreReplay.Pages
                 Gui.KeyValue("about.version", VersionText(), Gui.TextCol);
                 Gui.KeyValue("about.engine", Loc.T("about.engine.value"), Gui.DimCol);
                 Gui.KeyValue("about.path", BreakPathForDisplay(SaveDirText()), Gui.DimCol);
+                OnGui.Note("about.keysounds");
                 Gui.Divider();
                 DrawUpdateRow();
 

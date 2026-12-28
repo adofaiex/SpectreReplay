@@ -80,6 +80,7 @@ internal static class ReplayPlayer
 
     internal static void Stop(bool naturalEnd = false)
     {
+        if (!naturalEnd) KeySoundPlayer.Stop();
         if (!is_playing)
         {
             // 自然结束已经释放输入，重开、卸载或显式停止仍要取消延后起播的尾音。
@@ -324,6 +325,7 @@ internal static class ReplayPlayer
     /// </summary>
     private static void RebuildHeldInputs(int restoreFrom = 0)
     {
+        KeySoundPlayer.Stop();
         CurrKeyState = new byte[256];
         ManagedInput.Clear();
         Features.VideoRender.RenderOverlayCapture.ResetQuartzKeys();
@@ -551,6 +553,7 @@ internal static class ReplayPlayer
             if (KeyEventIndex >= data.KeyEvents.Count) return;
         }
 
+        KeySoundPlayer.Pump(songPosition, conductor);
         // 无待办事件时提前返回，避免空 List 分配
         if (songPosition < data.KeyEvents[KeyEventIndex].SongPosition)
             return;

@@ -79,6 +79,8 @@ namespace SpectreReplay
                 }
                 finally { Features.Cloud.CloudReplay.CompleteStartupConfigInitialization(); }
                 WavLoader.reset();
+                try { Features.Replay.KeySoundProfiles.Load(loader.Path); }
+                catch (Exception ex) { loader.LogWarning("[SpectreReplay] Keyboard profiles: " + ex.Message); }
 
                 loader.BindCallbacks(new ModLoaderCallbacks
                 {
@@ -245,6 +247,8 @@ namespace SpectreReplay
             // 否则它会带着钉扎时钟继续跑，而它依赖的补丁马上就不在了。
             // 三步都自带「没在跑就早退」的守卫，空闲时关模组只是三次空调用。
             try { SpectreState.PlayActions.StopPlaying(); }
+            catch (Exception ex) { CleanupError(ex); }
+            try { Features.Replay.KeySoundPlayer.Dispose(); }
             catch (Exception ex) { CleanupError(ex); }
             try { SpectreState.PlayActions.StopRecording(); }
             catch (Exception ex) { CleanupError(ex); }

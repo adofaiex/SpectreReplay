@@ -87,6 +87,7 @@ internal class Patch_StartRewind
         // 内部自带 CaptureInProgress 守卫：启动阶段的多次 Start_Rewind 是正常的，
         // 不会被误判（那时捕获循环还没开始）。
         VideoRender.VideoRender.NotifyPlaybackRestarted();
+        KeySoundCapture.Cancel();
         // 渲染期把倍速钉回回放记录值。scnEditor.Play() 在程序化调用时无条件
         // 写成 1x，而 Start_Rewind 是重开/换关的统一点——这里每轮补一次，
         // TryStartPlayback 的倍速校验才可能通过（详见 VideoRender 的说明）。
@@ -309,8 +310,8 @@ internal class Patch_StartRewind
                 }
                 if (actualSpeed != expectedSpeed)
                 {
-                    Reject(LocalizationManager.GetLocalizedText("note.play_error5") + expectedSpeed,
-                        "actual=" + actualSpeed);
+                    Reject(LocalizationManager.GetLocalizedText("note.play_error5") + ReplayFileInfo.FormatSpeed(expectedSpeed),
+                        "expected=" + expectedSpeed + " actual=" + actualSpeed);
                     return;
                 }
 

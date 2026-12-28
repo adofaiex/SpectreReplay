@@ -104,6 +104,7 @@ namespace SpectreReplay.Pages
     internal static class Pages
     {
         private static bool _pendingCommit;
+        private static void SaveSoundChanges() { }
         internal static void DrawCompat() { {{section}} }
         {{commit}}
         {{saveNow}}

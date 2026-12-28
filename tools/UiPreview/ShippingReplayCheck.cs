@@ -751,6 +751,7 @@ class Level { public List<Floor> listFloors = new(){new(), new(){entryTime=0.5, 
 static class ADOBase { public static Level lm = new(); }
 class Patch_MirrorEchoSuppressor { }
 namespace PatchShared { static class SpectrePatchHub { public static bool IsApplied(Type type) => true; } }
+static class KeySoundPlayer { public static void Stop() { } public static void Pump(double position, scrConductor conductor) { } }
 static class Settings{public static ushort[] key_code_convert=new ushort[256];public static ushort Hotkey;}
 struct AnyKeyCode{public readonly AsyncKeyCode Value;public AnyKeyCode(AsyncKeyCode k)=>Value=k;}
 struct AsyncKeyCode{public readonly ushort Vk;public readonly SkyHook.KeyLabel Label;public AsyncKeyCode(ushort vk,SkyHook.KeyLabel label=SkyHook.KeyLabel.Unknown){Vk=vk;Label=label;}}

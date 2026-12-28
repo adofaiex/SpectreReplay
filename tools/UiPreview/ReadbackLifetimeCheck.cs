@@ -150,7 +150,12 @@ public sealed class scrConductor
     public double dspTimeSong, addoffset; public static float calibration_i;
     public int countdownTicks = 4; public float countdownSpeedMultiplier = 1, crotchetAtStart = 0.5f;
 }
-public sealed class Mixdown { public int Captures; public void CaptureFrame() => Captures++; }
+public sealed class Mixdown
+{
+    public int Captures, SampleRate = 48000, Channels = 2;
+    public Func<double, double> MixKeySounds;
+    public void CaptureFrame() => Captures++;
+}
 public static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
 namespace SpectreReplay.Features.VideoRender
 {
@@ -381,6 +386,32 @@ public static class RenderRepairFixture_ReadbackLifetime
         }
         Check(r, callerPhase,
             "FPS05 production EOF caller preserves world/cursor phase across FPS, surfaces, first pin and destroyed conductor");
+        bool aligned = true;
+        foreach (bool bga in new[] { false, true })
+        {
+            AsyncGPUReadback.Reset();
+            var capture = new CaptureSubject { fps = 60, outputFps = 60, clock = new RenderClock(60),
+                anchorSongPosition = 0.5, pinnedElapsed = 0.5, reAnchors = 0, UseKeySounds = true,
+                frames = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1) };
+            capture.options.Bga = bga;
+            for (int i = 0; i < 30; i++) capture.clock.Advance();
+            // 第一帧强制重锚，随后改速。两条轨道必须在同一个渲染时刻读到同一个曲中位置。
+            for (int i = 0; i < 2; ++i)
+            {
+                capture.conductor.song.pitch = i == 0 ? 2 : 1;
+                UnityEngine.AudioSettings.dspTime = 2.0 + (31 + i) / 60.0;
+                var flow = capture.Step();
+                while (flow.MoveNext()) { }
+                double now = VideoRender.PinnedSongPosition;
+                aligned &= capture.reAnchors == i + 1 && Math.Abs(now - UnityEngine.AudioSettings.dspTime * capture.conductor.song.pitch) < 1e-8;
+                aligned &= bga ? capture.mixdown.MixKeySounds == null : capture.mixdown.MixKeySounds != null
+                    && Math.Abs(capture.mixdown.MixKeySounds(capture.clock.Time) - now) < 1e-8;
+                AsyncGPUReadback.Complete(i, 0x55, length: capture.frames.Width * capture.frames.Height * 4);
+                capture.frames.TryTake(out _, out _, out _);
+            }
+            capture.frames.Dispose();
+        }
+        Check(r, aligned, "KS-ANCHOR 非零起锚时间下重新对时及变速，按键音和画面都对齐歌曲，纯背景模式跳过合成");
         UnityEngine.Screen.width = 2;
         VideoRender.Pinned = false; VideoRender.PinnedSongPosition = 0;
         return r.ToArray();

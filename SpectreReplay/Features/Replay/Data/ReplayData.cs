@@ -125,6 +125,14 @@ public sealed class ReplayData
     public double? PercentXacc { get; set; }
     /// <summary>播放速度倍率。原键 playbackSpeed。</summary>
     public double? PlaybackSpeed { get; set; }
+
+    // 编辑器和游戏关卡分别保存变速。未开变速时，字段里可能还留着上一次的数值。
+    internal double RecordedSpeed()
+    {
+        if (SceneName == "scnEditor") return QuickPitched == true ? PlaybackSpeed ?? 1.0 : 1.0;
+        return SpeedTrailMode == true ? SpeedTrail ?? 1.0 : 1.0;
+    }
+
     /// <summary>
     /// 按键音的起始 tick。原键 keybdsound_start_tick。
     ///

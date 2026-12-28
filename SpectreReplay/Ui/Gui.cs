@@ -7,6 +7,7 @@ namespace SpectreReplay.Ui
 {
     internal static class Gui
     {
+        private static readonly Dictionary<GUIStyle, GUIStyle> TextShadowStyles = new();
         // ── 调色板（一处定义，四个页面共用）─────────────────────
         internal static readonly Color WindowBg = new Color(0.063f, 0.066f, 0.078f, 0.97f);
         internal static readonly Color CardBg = new Color(0.086f, 0.090f, 0.105f, 1f);
@@ -164,6 +165,7 @@ namespace SpectreReplay.Ui
                 if (_paletteRevision != AppearanceSettings.Revision) ApplyAppearance();
                 return;
             }
+            TextShadowStyles.Clear();
             _skin = GUI.skin;
             _font = GUI.skin.font;
             // 下面八个样式全部克隆自 skin.label，因此也继承了 UMM 改的 Overflow，
@@ -589,8 +591,57 @@ namespace SpectreReplay.Ui
         {
             Color old = GUI.color;
             GUI.color = c * Tint;
-            GUI.Label(r, s, st);
+            ShadowLabel(r, s, st);
             GUI.color = old;
+        }
+
+        internal static void ShadowLabel(Rect rect, string text, GUIStyle style)
+        {
+            GUIStyle shadow = ShadowStyle(style);
+            if (shadow != null)
+            {
+                rect.x += 1f;
+                rect.y += 1f;
+                GUI.Label(rect, text, shadow);
+                rect.x -= 1f;
+                rect.y -= 1f;
+            }
+            GUI.Label(rect, text, style);
+        }
+
+        internal static void ShadowLayoutLabel(string text, GUIStyle style, params GUILayoutOption[] options)
+        {
+            var content = new GUIContent(text ?? string.Empty);
+            Rect rect = GUILayoutUtility.GetRect(content, style, options);
+            ShadowLabel(rect, text, style);
+        }
+
+        private static GUIStyle ShadowStyle(GUIStyle source)
+        {
+            if (source == null) return null;
+            if (!TextShadowStyles.TryGetValue(source, out GUIStyle shadow))
+            {
+                shadow = new GUIStyle(source);
+                TextShadowStyles.Add(source, shadow);
+            }
+            shadow.font = source.font;
+            shadow.fontSize = source.fontSize;
+            shadow.fontStyle = source.fontStyle;
+            shadow.alignment = source.alignment;
+            shadow.wordWrap = source.wordWrap;
+            shadow.richText = source.richText;
+            shadow.clipping = source.clipping;
+            shadow.contentOffset = source.contentOffset;
+            var color = new Color(0f, 0f, 0f, 0.48f);
+            shadow.normal.textColor = color;
+            shadow.hover.textColor = color;
+            shadow.active.textColor = color;
+            shadow.focused.textColor = color;
+            shadow.onNormal.textColor = color;
+            shadow.onHover.textColor = color;
+            shadow.onActive.textColor = color;
+            shadow.onFocused.textColor = color;
+            return shadow;
         }
 
         /// <summary>一条 1px 分隔线，占一整行的布局高度。</summary>
@@ -672,7 +723,7 @@ namespace SpectreReplay.Ui
                     e.Use();
                 }
                 bool hov = e != null && e.type != EventType.Used && tab.Contains(e.mousePosition);
-                GUI.Label(tab, labels[i], hov && i != current ? _modernTabOn : st);
+                ShadowLabel(tab, labels[i], hov && i != current ? _modernTabOn : st);
                 x += w + 4f;
             }
             if (e != null && e.type == EventType.Repaint && selW > 0f)
@@ -919,11 +970,11 @@ namespace SpectreReplay.Ui
             if (ModernMode)
             {
                 GUILayout.BeginVertical();
-                GUILayout.Label(Loc.T(labelKey), _modernDesc,
+                ShadowLayoutLabel(Loc.T(labelKey), _modernDesc,
                     GUILayout.ExpandWidth(true));
                 Color old = GUI.color;
                 GUI.color = valueColor * Tint;
-                GUILayout.Label(value ?? "", _modernSubtitle,
+                ShadowLayoutLabel(value ?? "", _modernSubtitle,
                     GUILayout.ExpandWidth(true));
                 GUI.color = old;
                 GUILayout.EndVertical();
@@ -931,7 +982,7 @@ namespace SpectreReplay.Ui
                 return;
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T(labelKey), _label, GUILayout.Width(LabelW));
+            ShadowLayoutLabel(Loc.T(labelKey), _label, GUILayout.Width(LabelW));
             Text(GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true)), value, valueColor, _label);
             GUILayout.EndHorizontal();
         }
@@ -1042,7 +1093,7 @@ namespace SpectreReplay.Ui
         internal static void KeyValueNarrow(string labelKey, string value, Color valueColor)
         {
             Ensure();
-            GUILayout.Label(Loc.T(labelKey), _small, GUILayout.Width(LabelWNarrow), GUILayout.Height(20f));
+            ShadowLayoutLabel(Loc.T(labelKey), _small, GUILayout.Width(LabelWNarrow), GUILayout.Height(20f));
             Text(GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true), GUILayout.Height(20f)),
                 value ?? "", valueColor, _label);
         }
@@ -1390,7 +1441,7 @@ namespace SpectreReplay.Ui
         {
             Ensure();
             GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T(labelKey), _label, GUILayout.Width(LabelW));
+            ShadowLayoutLabel(Loc.T(labelKey), _label, GUILayout.Width(LabelW));
             GUILayout.FlexibleSpace();
             Rect hitArea = GUILayoutUtility.GetRect(SwitchWidth + 16f, 32f,
                 GUILayout.Width(SwitchWidth + 16f), GUILayout.Height(32f));

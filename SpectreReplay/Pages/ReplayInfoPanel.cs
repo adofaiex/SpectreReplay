@@ -464,10 +464,7 @@ namespace SpectreReplay.Pages
 
         private static string SpeedText(ReplayFileInfo info)
         {
-            // QuickPitched 时回放倍速才不等于 1；否则存档里那个值只是录制时的快照。
-            if (!info.QuickPitched) return "1.00x";
-            double s = info.PlaybackSpeed;
-            return s > 0.0 ? s.ToString("0.00", CultureInfo.InvariantCulture) + "x" : "1.00x";
+            return ReplayFileInfo.FormatSpeed(info.PlaybackSpeed) + "x";
         }
 
         private static string FloorText(ReplayFileInfo info)

@@ -51,6 +51,7 @@ namespace SpectreReplay.Ui
                 "render.queue.title", "render.recovery.title"),
             new("page.effects", "effects.master", "effects.presets", "effects.visual", "effects.decor", "effects.track",
                 "effects.planet", "effects.audio", "effects.gameplay"),
+            new("page.keysound"),
             new("page.about", "subtab.about.info"),
             new("page.appearance", "appearance.layout", "appearance.palette", "appearance.language"),
         };
@@ -59,7 +60,7 @@ namespace SpectreReplay.Ui
         private static readonly int[] _subSel = new int[TabKeys.Length];
 
         /// <summary>标签页固定宽度：页名长短不一，按内容伸缩会让整排跳动。</summary>
-        private const float TabW = 132f;
+        private const float TabW = 112f;
 
         /// <summary>重映射行中间箭头「→」的列宽：单个字形，固定即可，但宽度
         /// 纪律要求不写数字字面量，提出成常量。</summary>
@@ -294,6 +295,7 @@ namespace SpectreReplay.Ui
         // ── 分页 ────────────────────────────────────────────────
 
         internal static int TabCount => TabKeys.Length;
+        internal static string CurrentTabKey => TabKeys[_tab];
 
         internal static string TabLabel(int index)
             => index >= 0 && index < TabKeys.Length ? Loc.T(TabKeys[index]) : "";
@@ -321,7 +323,8 @@ namespace SpectreReplay.Ui
         {
             int page = Mathf.Clamp(_tab, 0, TabKeys.Length - 1);
             int sub = _subSel[page];
-            if (page == 0)
+            string pageKey = TabKeys[page];
+            if (pageKey == "page.record")
             {
                 if (sub == 0) return key == "page.record";
                 if (sub == 1) return key == "record.hotkeys";
@@ -330,17 +333,15 @@ namespace SpectreReplay.Ui
                 if (sub == 4) return key == "record.keymap";
                 return key == "page.record";
             }
-            if (page == 1 || page == 3 || page == 5)
-                return key == SubTabKeys[page][Mathf.Clamp(sub, 0, SubTabKeys[page].Length - 1)];
-            if (page == 2)
+            if (pageKey == "page.render")
             {
                 if (sub == 0)
                     return key == "render.enable" || key == "render.start" || key == "render.cancel";
                 if (sub == 1)
                     return key == "render.options";
-                return key == SubTabKeys[page][Mathf.Clamp(sub, 0, SubTabKeys[page].Length - 1)];
             }
-            return true;
+            var sections = SubTabKeys[page];
+            return sections.Length == 1 || key == sections[Mathf.Clamp(sub, 0, sections.Length - 1)];
         }
 
         internal static int CurrentTab
@@ -394,14 +395,15 @@ namespace SpectreReplay.Ui
             GUILayout.BeginVertical();
             try
             {
-                switch (_tab)
+                switch (CurrentTabKey)
                 {
-                    case 0: Pages.Pages.DrawRecord(); break;
-                    case 1: Pages.Pages.DrawPlayback(); break;
-                    case 2: Pages.Pages.DrawRender(); break;
-                    case 3: Pages.Pages.DrawEffects(); break;
-                    case 5: Pages.Pages.DrawAppearance(); break;
-                    default: Pages.Pages.DrawAbout(); break;
+                    case "page.record": Pages.Pages.DrawRecord(); break;
+                    case "page.playback": Pages.Pages.DrawPlayback(); break;
+                    case "page.render": Pages.Pages.DrawRender(); break;
+                    case "page.effects": Pages.Pages.DrawEffects(); break;
+                    case "page.keysound": Pages.Pages.DrawKeySounds(); break;
+                    case "page.about": Pages.Pages.DrawAbout(); break;
+                    case "page.appearance": Pages.Pages.DrawAppearance(); break;
                 }
             }
             finally
@@ -473,7 +475,7 @@ namespace SpectreReplay.Ui
             Gui.Dim(!enabled, () =>
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(InlineLabelW));
+                Gui.ShadowLayoutLabel(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(InlineLabelW));
                 // 自绘滑条：原生 HorizontalSlider 的贴图来自 GUI.skin.horizontalSlider，
                 // 而 UMM 只改它的 fixedHeight/border/padding/margin、**从不换贴图**，
                 // 所以它永远是 Unity 默认的圆头灰条（见 Gui.Slider 的说明）。
@@ -527,7 +529,7 @@ namespace SpectreReplay.Ui
                     float now = Gui.Slider(track, value, min, max, out bool sliderInput);
                     Rect field = GUILayoutUtility.GetRect(Gui.ModernValueW, 28f,
                         GUILayout.Width(Gui.ModernValueW), GUILayout.Height(28f));
-                    GUILayout.Label(UnitOf(fmt(now)), Gui.LabelStyle, GUILayout.Width(Gui.SliderUnitW), GUILayout.Height(28f));
+                    Gui.ShadowLayoutLabel(UnitOf(fmt(now)), Gui.LabelStyle, GUILayout.Width(Gui.SliderUnitW), GUILayout.Height(28f));
                     DrawSliderField(labelKey, field, value, now, sliderInput, min, max, fmt, onChange);
                 }
                 finally
@@ -553,10 +555,10 @@ namespace SpectreReplay.Ui
                 string note = LocalizedNote(key);
                 desc = note == key ? "" : note;
             }
-            GUILayout.Label(Loc.T(labelKey), Gui.ModernTitleStyle,
+            Gui.ShadowLayoutLabel(Loc.T(labelKey), Gui.ModernTitleStyle,
                 GUILayout.ExpandWidth(true));
             if (!string.IsNullOrEmpty(desc))
-                GUILayout.Label(desc, Gui.ModernDescStyle, GUILayout.ExpandWidth(true));
+                Gui.ShadowLayoutLabel(desc, Gui.ModernDescStyle, GUILayout.ExpandWidth(true));
         }
 
         private static string NoteKeyFor(string labelKey)
@@ -771,7 +773,7 @@ namespace SpectreReplay.Ui
             }
             int seq = _openSeq++;
             GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(LabelW));
+            Gui.ShadowLayoutLabel(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(LabelW));
             string shown = current >= 0 && current < options.Length ? options[current] : "—";
             Rect dd = GUILayoutUtility.GetRect(Gui.CtrlW, 24f,
                 GUILayout.Width(Gui.CtrlW), GUILayout.Height(24f));
@@ -861,7 +863,7 @@ namespace SpectreReplay.Ui
             Gui.Dim(!enabled, () =>
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(LabelW));
+                Gui.ShadowLayoutLabel(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(LabelW));
                 int cur = get();
                 bool waiting = _capturing == id;
                 string text = waiting
@@ -1030,7 +1032,7 @@ namespace SpectreReplay.Ui
             {
                 onStartCapture(true);
             }
-            GUILayout.Label("→", Gui.LabelStyle, GUILayout.Width(ArrowW), GUILayout.Height(26f));
+            Gui.ShadowLayoutLabel("→", Gui.LabelStyle, GUILayout.Width(ArrowW), GUILayout.Height(26f));
             Rect t = GUILayoutUtility.GetRect(slotW, 26f, GUILayout.Width(slotW), GUILayout.Height(26f));
             if (GUI.Button(t, waitingTo ? Loc.T("ui.presskey") : VkName(to),
                     waitingTo ? Gui.AccentButtonStyle : Gui.ButtonStyle))
@@ -1113,13 +1115,13 @@ namespace SpectreReplay.Ui
         {
             if (Gui.ModernMode)
             {
-                GUILayout.Label(text ?? "", Gui.ModernDescStyle,
+                Gui.ShadowLayoutLabel(text ?? "", Gui.ModernDescStyle,
                     GUILayout.ExpandWidth(true));
                 return;
             }
             GUILayout.BeginHorizontal();
             GUILayout.Space(LabelW);
-            GUILayout.Label(text, Gui.NoteStyle, GUILayout.ExpandWidth(true));
+            Gui.ShadowLayoutLabel(text, Gui.NoteStyle, GUILayout.ExpandWidth(true));
             GUILayout.EndHorizontal();
         }
 
@@ -1131,7 +1133,7 @@ namespace SpectreReplay.Ui
             {
                 Color old = GUI.color;
                 GUI.color = color * Gui.Tint;
-                GUILayout.Label(text ?? "", Gui.ModernDescStyle,
+                Gui.ShadowLayoutLabel(text ?? "", Gui.ModernDescStyle,
                     GUILayout.ExpandWidth(true));
                 GUI.color = old;
                 return;
@@ -1140,7 +1142,7 @@ namespace SpectreReplay.Ui
             GUILayout.Space(LabelW);
             Color oldClassic = GUI.color;
             GUI.color = color * Gui.Tint;
-            GUILayout.Label(text, Gui.NoteStyle, GUILayout.ExpandWidth(true));
+            Gui.ShadowLayoutLabel(text, Gui.NoteStyle, GUILayout.ExpandWidth(true));
             GUI.color = oldClassic;
             GUILayout.EndHorizontal();
         }
@@ -1229,7 +1231,7 @@ namespace SpectreReplay.Ui
             }
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(Gui.LabelW));
+            Gui.ShadowLayoutLabel(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(Gui.LabelW));
             Rect classicBox = GUILayoutUtility.GetRect(1f, 28f,
                 GUILayout.ExpandWidth(true), GUILayout.Height(28f));
             bool classicCanceled;
@@ -1279,7 +1281,7 @@ namespace SpectreReplay.Ui
                 return;
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(LabelW));
+            Gui.ShadowLayoutLabel(Loc.T(labelKey), Gui.LabelStyle, GUILayout.Width(LabelW));
             // **宽度必须走 Gui.CtrlW，不能写死 360。** 页面上每一行控件列
             // 都是 LabelW + CtrlW，写死 360 会让这一行的控件比上面几行宽一截——
             // 视觉上"这一行歪了"，而且整页包在 ScrollView 里，窗口窄一点时
@@ -1392,13 +1394,13 @@ namespace SpectreReplay.Ui
             Pages.Pages.RefreshAfterConfigRestore();
         }
 
-        internal static void CancelPendingInteraction()
+        internal static void CancelPendingInteraction(bool keepRecording = false)
         {
             _capturing = 0;
             _openRow = -1;
             _pickOutDirPending = false;
             _outDirPickVersion++;
-            Pages.Pages.CancelCaptures();
+            Pages.Pages.CancelCaptures(keepRecording);
         }
 
         private static void CancelText()

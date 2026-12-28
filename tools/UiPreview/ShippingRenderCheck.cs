@@ -6,6 +6,8 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Newtonsoft.Json.Linq;
+using SpectreReplay.Features.VideoRender;
 
 namespace UiPreview;
 
@@ -26,6 +28,7 @@ internal static class ShippingRenderCheck
         int fail = Fixture("F17", () => SubmissionSource(encoder, job) + SubmissionFixture);
         fail += Fixture("F18", () => ProbeSource(encoder, page, render) + ProbeFixture);
         fail += Fixture("F19", () => AudioSource(audio, job) + AudioFixture);
+        fail += CheckLegacyKeyboardRecovery();
         var audioConstructor = Class(audio, "VideoAudioTrack").Members.OfType<ConstructorDeclarationSyntax>().Single();
         string constructorBody = audioConstructor.Body?.ToFullString() ?? string.Empty;
         int headerAt = constructorBody.IndexOf("WriteHeader(0);", StringComparison.Ordinal);
@@ -40,6 +43,51 @@ internal static class ShippingRenderCheck
         if (!constructorFailureClosesFile) fail++;
         fail += Fixture("F20", () => RateSource(job, clock, settings) + RateFixture);
         return fail;
+    }
+
+    private static int CheckLegacyKeyboardRecovery()
+    {
+        string dir = Directory.CreateDirectory(Path.Combine(Directory.GetCurrentDirectory(),
+            ".tmp_ship_20261126", "render", "fixtures", "keys-mux-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            string video = Path.Combine(dir, "video.mp4"), game = Path.Combine(dir, "game.wav");
+            string keys = Path.Combine(dir, "键 盘.wav"), output = Path.Combine(dir, "final.mp4");
+            foreach (string path in new[] { video, game, keys }) File.WriteAllText(path, "input");
+            string marker = Path.Combine(dir, RenderRecovery.Marker);
+            RenderRecovery.Save(dir, video, game, output, 0.125, complete: false);
+            var json = JObject.Parse(File.ReadAllText(marker));
+            bool protectedLayout = json.Value<int>("Version") == 2 && json["Keyboard"] == null;
+            json["Version"] = 3;
+            json["Keyboard"] = keys;
+            File.WriteAllText(marker, json.ToString());
+            protectedLayout &= !RenderRecovery.RetainWorkspace(dir);
+            json["Complete"] = true;
+            File.WriteAllText(marker, json.ToString());
+            var record = RenderRecovery.Load(marker);
+            string args = RenderRecovery.Arguments(record, output);
+            bool ok = args.Contains("-itsoffset 0.125 -i \"" + game + "\" -itsoffset 0.125 -i \"" + keys + "\"")
+                && args.Contains("-map 0:v:0 -map 1:a:0 -map 2:a:0 -disposition:a:0 default -disposition:a:1 0")
+                && args.Contains("-metadata:s:a:1 title=Keyboard")
+                && args == RenderMuxPolicy.Arguments(video, game, output, 0.125, overwrite: false, keyboard: keys);
+            bool Rejected()
+            {
+                try { RenderRecovery.Load(marker); return false; }
+                catch (InvalidDataException) { return true; }
+            }
+            File.Delete(keys);
+            ok &= Rejected();
+            json.Remove("Keyboard");
+            File.WriteAllText(marker, json.ToString());
+            protectedLayout &= record.Version == 3 && Rejected();
+            json["Complete"] = false;
+            File.WriteAllText(marker, json.ToString());
+            protectedLayout &= RenderRecovery.RetainWorkspace(dir);
+            Console.WriteLine((protectedLayout ? "  ✓ " : "  ✗ ") + "KS-RECOVERY 新任务只写混音，旧 V3 记录缺少键盘轨字段时保留工作目录");
+            Console.WriteLine((ok ? "  ✓ " : "  ✗ ") + "KS-MUX 旧分轨任务恢复时保留两路音频和偏移，缺少键盘轨文件时拒绝恢复");
+            return (ok ? 0 : 1) + (protectedLayout ? 0 : 1);
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     private static ClassDeclarationSyntax Class(string source, string name)
@@ -616,6 +664,7 @@ namespace Unity.Collections
         public NativeArray(int n, Allocator a, NativeArrayOptions o = default) { data = new T[n]; }
         public bool IsCreated => data != null;
         public int Length => data.Length;
+        public T this[int i] { set => data[i] = value; }
         public void CopyTo(T[] dst) { Array.Copy(data, dst, data.Length); }
         public void Dispose() { data = null; }
     }
@@ -638,7 +687,8 @@ namespace UnityEngine
         public static bool Start() { MainOnly(); Starts++; return true; }
         public static bool Stop() { MainOnly(); Stops++; return true; }
         public static int GetSampleCountForCaptureFrame() { MainOnly(); return SampleCount; }
-        public static bool Render(Unity.Collections.NativeArray<float> data) { MainOnly(); Renders++; return true; }
+        public static bool Render(Unity.Collections.NativeArray<float> data)
+        { MainOnly(); Renders++; if (data.Length > 0) data[0] = 0.5f; return true; }
     }
     public static class Debug
     {
@@ -656,7 +706,7 @@ public sealed class VideoEncoder
 {
     public bool ReadFileOnWorker;
     public void FinishVideo(Func<bool> canceled) { }
-    public string MuxWith(string wav, double offset, Func<bool> canceled, int gainDb = 0)
+    public string MuxWith(string wav, double offset, Func<bool> canceled = null, int gainDb = 0)
     {
         if (UnityEngine.AudioRenderer.Stops != 1) throw new Exception("AudioRenderer still owns output during mux");
         if (System.Threading.Thread.CurrentThread.ManagedThreadId == UnityEngine.AudioRenderer.Owner) throw new Exception("mux on main");
@@ -696,6 +746,10 @@ public static class Fixture
         var audio = new VideoAudioTrack(path, 60);
         try
         {
+            audio.MixKeySounds = (samples, frames, seconds) =>
+            {
+                if (frames == 2 && seconds == 0) samples[0] += 0.375f;
+            };
             audio.CaptureFrame(); var job = new AudioJobSubject { mixdown = audio, wavPath = path };
             job.CaptureEnded();
             Check(UnityEngine.AudioRenderer.Stops == 1 && !VideoRender.CaptureInProgress,
@@ -703,6 +757,8 @@ public static class Fixture
             audio.Seal();
             Check(job.Finish(), "actual finalize lambda reads sealed audio off main before track Dispose");
             byte[] file = File.ReadAllBytes(path);
+            Check(BitConverter.ToSingle(file, 44) == 0.875f && BitConverter.ToSingle(file, 56) == 0f,
+                "KS-WAV 同一采样点的游戏声和模拟按键音叠加写入同一条音轨");
             bool noAppend = true;
             try { audio.CaptureFrame(); } catch { noAppend = false; }
             Check(noAppend && new FileInfo(path).Length == file.Length, "sealed capture cannot append samples while worker owns file");
@@ -746,6 +802,7 @@ public static class Fixture
 """;
 
     private const string RateFixture = """
+namespace SpectreReplay.Features.Replay { internal static class KeySoundPlayer { internal sealed class ExportSettings { } } }
 namespace SpectreReplay
 {
     public static class Settings

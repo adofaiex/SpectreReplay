@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -25,6 +26,9 @@ internal static class ReplayFixCheck
             .Single(i => i.Expression.ToString() == "OnGui.RowSlider" && i.ArgumentList.Arguments[0].ToString() == "\"" + key + "\"")
             .ArgumentList.Arguments[5].Expression.ToString();
         string code = Fixture
+            .Replace("__FILE_NAME__", Method("Features/Replay/Runtime/ReplayManager.cs", "RemoveInvalidPathChars"))
+            .Replace("__FORMAT_SPEED__", Method("Features/Replay/Data/ReplayFileInfo.cs", "FormatSpeed"))
+            .Replace("__SIMULATED_EXPORT__", Method("Pages/KeySoundsPage.cs", "DrawSimulatedExport"))
             .Replace("__GLOBAL_VOLUME__", RecordSlider("record.keybd.volume"))
             .Replace("__GLOBAL_OFFSET__", RecordSlider("record.keybd.offset"))
             .Replace("__PLAYBACK_STATE__", Method("Pages/PlaybackPage.cs", "DrawPlaybackState"))
@@ -37,12 +41,20 @@ internal static class ReplayFixCheck
                 + Method(patches, "SyncKeyboardSound") + "\n" + Method(patches, "RefreshKeyboardTail"))
             .Replace("__PLAY__", Method("State/WavLoader.cs", "Play_keybdsound"))
             .Replace("__STOP__", Method("State/WavLoader.cs", "Stop_keybdsound"));
-        return RenderRepairCheck.RunFixture("ReplayFix", code,
+        var sounds = Directory.GetFiles(Path.Combine(Driver.ProjectDir, "Features/Replay/KeySounds"), "*.wav")
+            .Select(path => new Microsoft.CodeAnalysis.ResourceDescription("SpectreReplay.KeySounds." + Path.GetFileName(path),
+                () => File.OpenRead(path), true));
+        return RenderRepairCheck.RunFixtureWithResources("ReplayFix", new[] { typeof(Newtonsoft.Json.Linq.JObject).Assembly.Location }, sounds, code,
+            Read("State/AtomicFile.cs"), Read("Features/Replay/Codec/KeybdAudioCodec.cs"),
+            Read("Features/Replay/Runtime/KeySoundProfiles.cs"),
+            Read("Features/Replay/Runtime/KeySoundBank.cs"), Read("Features/Replay/Runtime/KeySoundCapture.cs"),
             Read("State/AudioRecorder.cs"), Read("State/RecordingStop.cs"),
             Read("Features/Replay/Codec/MicrophoneDevicePolicy.cs"), Read("Features/Replay/Codec/StableHash.cs"),
             Read("Features/Replay/Data/ReplayData.cs"), Read("Features/Replay/Data/KeybdPrefs.cs"),
             Read("Features/Replay/Data/KeybdAudioBlob.cs"), Read("Features/Replay/Data/HitSnapshot.cs"),
             Read("Features/Replay/Data/keyEvent.cs"), Read("Features/Replay/Data/CursorSample.cs"),
+            Read("Features/Replay/Runtime/KeySoundSynth.cs"), Read("Features/Replay/Runtime/KeySoundPlayer.cs"),
+            Read("Features/Replay/Runtime/KeySoundWaveExport.cs"),
             Read("Features/Replay/Runtime/ReplayAnalyzer.cs"));
     }
 
@@ -50,7 +62,9 @@ internal static class ReplayFixCheck
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Text;
 using SpectreReplay;
 using SpectreReplay.Features.Compat;
 using SpectreReplay.Features.Replay;
@@ -69,6 +83,7 @@ public static class RenderRepairFixture_ReplayFix
         CheckPlayback();
         CheckEndOfPlayback();
         CheckAnalyzer();
+        CheckKeySounds();
         return results.ToArray();
     }
 
@@ -267,6 +282,11 @@ public static class RenderRepairFixture_ReplayFix
         static void DrawFullRunBadge() { }
         static void DrawUnloadButton() { }
         static void DrawExportKeybdButton() { }
+        public static bool ExportRequested;
+        static bool CanPreview => true;
+        static System.Threading.Tasks.Task<string> _waveExport;
+        static void ExportSimulatedSound() => ExportRequested = true;
+        __SIMULATED_EXPORT__
         static void DrawArmedHint() { }
         static void DrawTimingSummary() { }
         static void DrawOpenLevelRow() { }
@@ -510,6 +530,469 @@ public static class RenderRepairFixture_ReplayFix
             "RFIX10 单份偏移 +200/-200 ms 将一秒处的声音移到 1.2/0.8 秒，全局和输入校准各应用一次");
     }
 
+    static void CheckKeySounds()
+    {
+        const int hz = 48000;
+        static KeyEvent Edge(double t, bool down = true, ushort key = 70)
+            => new KeyEvent { SongPosition = t, IsPressed = down, KeyCode = key };
+        static double Energy(IEnumerable<float> samples) => samples.Sum(f => f * f);
+        float[] Play(List<KeyEvent> keys, int style = 0, int strength = 75, int dynamics = 0, int release = 0)
+        {
+            var output = new float[hz / 2];
+            new KeySoundSynth(keys, 0, style, strength, dynamics, release).Mix(output, output.Length, 1, hz, 0, 1, 1);
+            return output;
+        }
+        var single = new List<KeyEvent> { Edge(0), Edge(0.2, false) };
+        var voices = new[] { 0, 1, 2, 3, 5, 6 }.Select(i => Play(single, style: i)).ToArray();
+        Check(voices.All(a => Energy(a) > 0 && a.All(f => float.IsFinite(f) && Math.Abs(f) < 1))
+            && voices.Select(a => Energy(a)).Distinct().Count() == 6 && voices[0].SequenceEqual(Play(single))
+            && Energy(Play(single, strength: 100)) > Energy(Play(single, strength: 20)) * 2,
+            "KS-TONE 六种音色可重现，增大按键力度提升能量");
+        var red = KeySoundBank.Get(5);
+        var black = KeySoundBank.Get(6);
+        Check(new[] { red, black }.All(b => b.Press.Length == 8 && b.Release.Length == 8)
+            && Enumerable.Range(0, 8).All(i => !red.Press[i].SequenceEqual(black.Press[i])
+                && !red.Release[i].SequenceEqual(black.Release[i]) && !red.Press[i].SequenceEqual(KeySoundBank.Get(0).Press[i])),
+            "KS-MX 红轴和黑轴各有八对不同的按下与松开实录");
+        var repeat = new List<KeyEvent> { Edge(0), Edge(0.025, false), Edge(0.15) };
+        var fixedForce = Play(repeat);
+        var softer = Play(repeat, dynamics: 100);
+        var differentKey = Play(new List<KeyEvent> { Edge(0), Edge(0.025, false), Edge(0.15, key: 74) }, dynamics: 100);
+        Check(Energy(softer.Skip(7200)) < Energy(fixedForce.Skip(7200)) * 0.8
+            && Energy(differentKey.Skip(7200)) > Energy(softer.Skip(7200)) * 1.15,
+            "KS-FORCE 同键快速连按才减力，零变化时固定力度");
+        float forceStart = KeySoundSynth.LinearForce(1f, 1f, 0.0, 0.24);
+        float forceMiddle = KeySoundSynth.LinearForce(1f, 1f, 0.12, 0.24);
+        float forceEnd = KeySoundSynth.LinearForce(1f, 1f, 0.24, 0.24);
+        Check(Near(forceMiddle, (forceStart + forceEnd) * 0.5)
+            && Near(KeySoundSynth.LinearForce(0.73f, 0f, 0.0, 0.24), 0.73)
+            && Near(forceEnd, 1.0),
+            "KS-FORCE-LINEAR 间隔0至240毫秒按直线恢复力度，中点等于两端均值");
+        var chord = new List<KeyEvent> { Edge(0), Edge(0, key: 74) };
+        var stereo = new float[12000];
+        new KeySoundSynth(chord, 0, 1, 75, 0, 0).Mix(stereo, stereo.Length / 2, 2, hz, 0, 1, 1);
+        var left = stereo.Where((_, i) => i % 2 == 0).ToArray();
+        var right = stereo.Where((_, i) => i % 2 == 1).ToArray();
+        double dot = left.Zip(right, (a,b) => a * b).Sum();
+        Check(KeySoundBank.Get(1).Press.Length == 8 && KeySoundBank.Get(1).Release.Length == 8
+            && !fixedForce.Take(4000).SequenceEqual(fixedForce.Skip(7200).Take(4000))
+            && dot / Math.Sqrt(Energy(left) * Energy(right)) < 0.97 && Energy(left.Take(120)) > 0 && Energy(right.Take(120)) > 0,
+            "KS-CHORD 连打轮换八组实录，左右双押在同一时间产生不同声道波形");
+        var withUp = Play(single, release: 100);
+        var resumed = new float[hz / 4];
+        new KeySoundSynth(single, 1, 0, 75, 0, 100).Mix(resumed, resumed.Length, 1, hz, 0.18, 1, 1);
+        Check(Energy(voices[0].Skip(9600)) == 0 && Energy(withUp.Skip(9600)) > 0
+            && resumed.SequenceEqual(withUp.Skip(8640).Take(resumed.Length))
+            && Play(new List<KeyEvent> { Edge(0, false), Edge(0.1, key: 65535), Edge(0.2, key: 27) }, release: 90).All(f => f == 0),
+            "KS-RELEASE 长按中途跳转保留回弹，零回弹、孤立抬起和无效键保持静音");
+        var preview = KeySoundSynth.PreviewKeys(35);
+        var slow = KeySoundSynth.PreviewKeys(450);
+        Check(preview.Count == 18 && slow.Count == 18 && Near(preview[16].SongPosition, 0.245)
+            && Near(slow[16].SongPosition, 3.15) && preview[16].KeyCode == 32 && !preview[17].IsPressed
+            && preview[12].SongPosition == preview[13].SongPosition && preview[12].KeyCode != preview[13].KeyCode,
+            "KS-PREVIEW 试听间隔决定八组按键时刻并包含双押和空格回弹");
+
+        Settings.key_code_convert[70] = 70;
+        Settings.key_code_convert[74] = 74;
+        KeyEventIndex = 0;
+        Settings.KeySoundMode = 1;
+        data = new ReplayData { KeybdSoundStartTick = -0.2 };
+        HasKeybdSound = true;
+        WavLoader.loaded_clip = new AudioClip { length = 3 };
+        ADOBase.conductor.songposition_minusi = 0;
+        Patch_PlayerControlUpdate.Sync();
+        bool actual = !KeySoundPlayer.UseSynth && WavLoader.musicSource.isPlaying;
+        data.KeybdSoundStartTick = 0;
+        actual &= !KeySoundPlayer.UseSynth;
+        data.KeybdSoundStartTick = double.NaN;
+        bool fallback = KeySoundPlayer.UseSynth;
+        data.KeybdSoundStartTick = 0;
+        Settings.KeySoundMode = 2;
+        Patch_PlayerControlUpdate.Sync();
+        bool forced = KeySoundPlayer.UseSynth && !WavLoader.musicSource.isPlaying && HasKeybdSound && WavLoader.loaded_clip != null;
+        SpectreReplay.Features.VideoRender.VideoRender.Job = new() { UseKeySounds = true };
+        Settings.KeySoundMode = 0;
+        bool locked = KeySoundPlayer.UseSynth;
+        SpectreReplay.Features.VideoRender.VideoRender.Job = null;
+        Check(actual && fallback && forced && locked && !KeySoundPlayer.UseSynth,
+            "KS-ROUTE 录音优先识别负值与零起点，无效基准补音，强制合成停录音且导出期间固定来源");
+
+        Settings.KeySoundMode = 2;
+        data.KeyEvents = new() { Edge(-0.2), Edge(-0.18, false), Edge(-0.16), Edge(-0.15, false), Edge(0.18, key: 74) };
+        scrConductor.currentPreset.inputOffset = 100;
+        var whole = new float[hz];
+        KeySoundPlayer.ForExport(0, -0.6, 2, hz, 2)(whole, hz / 2, 0);
+        var mix = KeySoundPlayer.ForExport(0, -0.6, 2, hz, 2);
+        var split = new List<float>();
+        for (int i = 0; i < hz / 2;)
+        {
+            int frames = Math.Min(257, hz / 2 - i);
+            var block = new float[frames * 2];
+            mix(block, frames, i / (double)hz);
+            split.AddRange(block);
+            i += frames;
+        }
+        var options = new KeySoundPlayer.ExportSettings();
+        SpectreReplay.Features.VideoRender.VideoRender.Job = new() { UseKeySounds = options.Enabled, KeySounds = options };
+        Settings.KeySoundOffsetMs = 125;
+        Settings.key_code_convert[70] = 0;
+        var queued = new float[hz];
+        data.KeybdPrefs = new KeybdPrefs { IsMuted = true };
+        KeySoundPlayer.ForExport(0, -0.6, 2, hz, 2)(queued, hz / 2, 0);
+        SpectreReplay.Features.VideoRender.VideoRender.Job = null;
+        Settings.KeySoundOffsetMs = 0;
+        Settings.key_code_convert[70] = 70;
+        Check(queued.SequenceEqual(whole), "KS-QUEUE 导出沿用入队时的键位、音量和偏移");
+        var muted = new float[hz];
+        data.KeybdPrefs = new KeybdPrefs { IsMuted = true };
+        KeySoundPlayer.ForExport(0, -0.6, 2, hz, 2)(muted, hz / 2, 0);
+        Check(whole.Take(9600).All(f => f == 0) && Energy(whole.Skip(9600).Take(20)) > 0
+            && whole.SequenceEqual(split) && muted.All(f => f == 0) && KeyEventIndex == 0,
+            "KS-EXPORT 负时间与双倍速下补偿一次输入校准，可变分块波形逐样本相同且服从静音");
+
+        data.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 3 };
+        data.KeyEvents = new() { Edge(0.12), Edge(0.8, false) };
+        scrConductor.currentPreset.inputOffset = 0;
+        AudioSettings.dspTime = 0;
+        var conductor = new scrConductor();
+        KeySoundPlayer.Pump(0, conductor);
+        conductor.dspTime = AudioSettings.dspTime = 0.04;
+        KeySoundPlayer.Pump(0.04, conductor);
+        bool scheduled = AudioSource.Scheduled.Count == 3 && AudioSource.Scheduled.Count(a => a.Energy > 0) == 1
+            && Near(AudioSource.Scheduled.Last().Dsp, 0.1) && Near(AudioSource.Scheduled.Last().Source.volume, 0.3);
+        conductor.dspTime = AudioSettings.dspTime = 0.16;
+        KeySoundPlayer.Pump(0.16, conductor);
+        ReplayPlayer.Stop();
+        Check(scheduled && AudioSource.Scheduled.Count >= 5 && AudioSource.Scheduled.Skip(3).All(a => a.Energy == 0)
+            && AudioSource.Scheduled.All(a => !a.Source.isPlaying) && KeyEventIndex == 0,
+            "KS-LIVE 卡顿后不重复已出声的键，停止清空所有排程且未移动回放游标");
+        KeySoundPlayer.Dispose();
+        CheckSoundOffset();
+        CheckWaveExport();
+        CheckSamples();
+    }
+
+    __FORMAT_SPEED__
+    static void CheckWaveExport()
+    {
+        const int hz = 48000;
+        var source = new ReplayData { FileName = "../测试", SceneName = "scnGame", SpeedTrailMode = true,
+            SpeedTrail = (double)1.2f, QuickPitched = true, PlaybackSpeed = 1.125, Pitch = 125 };
+        bool precise = FormatSpeed(source.RecordedSpeed()) == "1.2";
+        source.SceneName = "scnEditor";
+        precise &= FormatSpeed(source.RecordedSpeed()) == "1.125";
+        source.QuickPitched = false;
+        Check(precise && FormatSpeed(source.RecordedSpeed()) == "1" && FormatSpeed(double.NaN) == "?",
+            "RFIX-SPEED 飙速及编辑器倍速去掉浮点尾数，保留有效小数，关闭后显示一倍");
+        source.SceneName = "scnGame";
+        source.SpeedTrail = 1.6;
+        source.KeyEvents = new() {
+            new KeyEvent { SongPosition = -0.2, KeyCode = 70, IsPressed = true },
+            new KeyEvent { SongPosition = -0.12, KeyCode = 70 },
+            new KeyEvent { SongPosition = 0.04, KeyCode = 70, IsPressed = true },
+            new KeyEvent { SongPosition = 0.6, KeyCode = 70 }
+        };
+        string dir = Directory.CreateTempSubdirectory("key-export-").FullName;
+        try
+        {
+            data = source;
+            HasKeybdSound = false;
+            is_playing = is_recording = false;
+            Settings.KeySoundMode = 0;
+            Settings.KeySoundOffsetMs = 50;
+            Settings.KeySoundRecoveryMs = 480;
+            PlaybackPage.Draw("keysound.export");
+            var job = new KeySoundWaveExport(source, dir);
+            var expected = new float[hz * 2];
+            new KeySoundSynth(source.KeyEvents, 0, Settings.KeySoundStyle, Settings.KeySoundStrength,
+                Settings.KeySoundDynamics, Settings.KeySoundRelease, recoveryMs: 480)
+                .Mix(expected, hz, 2, hz, -0.3, 2, Settings.KeySoundVolume * 0.01f);
+            var slower = new float[hz * 2];
+            new KeySoundSynth(source.KeyEvents, 0, Settings.KeySoundStyle, Settings.KeySoundStrength,
+                Settings.KeySoundDynamics, Settings.KeySoundRelease, recoveryMs: 1000)
+                .Mix(slower, hz, 2, hz, -0.3, 2, Settings.KeySoundVolume * 0.01f);
+            Check(!slower.SequenceEqual(expected) && slower.Take(16320).SequenceEqual(expected.Take(16320))
+                && Near(KeySoundSynth.LinearForce(1, 1, 0.24, 0.48), 0.675),
+                "KS-RECOVERY-MS 延长恢复时间只影响同键后续力度，真实间隔一半时线性恢复一半");
+            Settings.KeySoundRecoveryMs = 240;
+            Settings.KeySoundOffsetMs = -50;
+            var early = new KeySoundWaveExport(source, dir);
+            source.KeyEvents.Clear();
+            string saved = job.Write();
+            var bytes = File.ReadAllBytes(saved);
+            var earlyBytes = File.ReadAllBytes(early.Write());
+            int samples = (bytes.Length - 44) / 2;
+            bool matches = samples > 43200 && samples < expected.Length;
+            for (int i = 0; i < samples && matches; ++i)
+                matches &= BitConverter.ToInt16(bytes, 44 + 2 * i) == (short)Math.Round(expected[i] * 32768f);
+            Check(PlaybackPage.ExportRequested && Path.GetDirectoryName(saved) == Path.Combine(dir, "keybdsound")
+                && File.ReadAllBytes(saved).SequenceEqual(bytes) && Directory.GetFiles(Path.GetDirectoryName(saved)).Length == 2
+                && BitConverter.ToInt32(bytes, 4) == bytes.Length - 8 && BitConverter.ToInt32(bytes, 40) == bytes.Length - 44
+                && BitConverter.ToInt32(bytes, 24) == hz && BitConverter.ToInt16(bytes, 22) == 2 && matches
+                && earlyBytes.Skip(44).Take(80).Any(b => b != 0) && bytes.Skip(44 + 21600 * 4).Any(b => b != 0),
+                "KS-STANDALONE 无录音时可独立导出双声道，预备键、变速、偏移、回弹与整段合成相符，同名不覆盖");
+        }
+        finally
+        {
+            Settings.KeySoundMode = 2;
+            Settings.KeySoundOffsetMs = 0;
+            Directory.Delete(dir, true);
+        }
+    }
+
+    static void CheckSoundOffset()
+    {
+        const int hz = 48000;
+        var conductor = new scrConductor();
+        double Onset(int offset, float rate, bool live, bool legacy = false)
+        {
+            KeySoundPlayer.Stop();
+            AudioSource.Scheduled.Clear();
+            Settings.KeySoundOffsetMs = offset;
+            GCS.d_oldConductor = legacy;
+            scrConductor.currentPreset.inputOffset = 125;
+            conductor.song.pitch = rate;
+            AudioSettings.dspTime = 0;
+            double calibration = legacy ? 0.125 / rate : 0.125;
+            double start = -rate * (0.75 + calibration);
+            data.KeyEvents = new() { new KeyEvent { KeyCode = 70, IsPressed = true, SongPosition = 0 } };
+            KeyEventIndex = 0;
+            if (live)
+            {
+                for (int i = 0; i <= 110; i++)
+                {
+                    AudioSettings.dspTime = i / 100.0;
+                    conductor.dspTime = AudioSettings.dspTime + (legacy ? 0 : 0.012);
+                    double position = start + conductor.dspTime * rate;
+                    KeySoundPlayer.Pump(position, conductor);
+                    if (position >= 0) break;
+                }
+                ReplayPlayer.Stop(naturalEnd: true);
+                var hit = AudioSource.Scheduled.FirstOrDefault(s => s.FirstFrame >= 0);
+                return hit.Source == null ? -1 : hit.Dsp + hit.FirstFrame / (double)hz;
+            }
+            var samples = new float[hz * 2];
+            KeySoundPlayer.ForExport(0, start, rate, hz, 1)(samples, samples.Length, 0);
+            return Array.FindIndex(samples, f => Math.Abs(f) > 0.001f) / (double)hz;
+        }
+
+        bool aligned = true, tail = true;
+        foreach (float rate in new[] { 0.5f, 1f, 2f })
+        foreach (int offset in new[] { -500, -32, 0, 57, 500 })
+        {
+            double expected = 0.75 + offset / 1000.0;
+            double exported = Onset(offset, rate, false);
+            double live = Onset(offset, rate, true);
+            double legacy = Onset(offset, rate, true, legacy: true);
+            bool accurate = Math.Abs(live - expected) < 0.001 && Math.Abs(live - exported) < 1.1 / hz
+                && Math.Abs(live - legacy) < 1.1 / hz && KeyEventIndex == 0;
+            if (!accurate) Console.WriteLine($"    offset={offset} speed={rate} expected={expected} live={live} export={exported} legacy={legacy}");
+            if (offset == 500) tail &= accurate;
+            else aligned &= accurate;
+        }
+        Check(aligned, "KS-OFFSET 实时和导出同向按毫秒平移，0.5/1/2倍速及旧时钟仅补偿一次游戏校准");
+        Check(tail, "KS-DELAY +500 ms 的末键在输入结束后仍按目标时间发声");
+        KeySoundPlayer.Dispose();
+        scrConductor.currentPreset.inputOffset = 0;
+        GCS.d_oldConductor = false;
+        conductor.song.pitch = 1;
+        void PumpAt(double time, int offset)
+        {
+            conductor.dspTime = AudioSettings.dspTime = time;
+            Settings.KeySoundOffsetMs = offset;
+            KeySoundPlayer.Pump(time, conductor);
+        }
+        data.KeyEvents = new()
+        {
+            new KeyEvent { KeyCode = 70, IsPressed = true, SongPosition = 0.96 },
+            new KeyEvent { KeyCode = 70, IsPressed = false, SongPosition = 2.0 }
+        };
+        PumpAt(0.92, 0);
+        KeyEventIndex = 1;
+        PumpAt(1.02, 200);
+        PumpAt(1.04, 350);
+        AudioSource.Scheduled.Clear();
+        for (int i = 106; i < 140; i += 2) PumpAt(i / 100.0, 350);
+        Check(AudioSource.Scheduled.All(a => a.Energy == 0), "KS-DRAG 连续增大延迟时已经响过的键不会重复");
+        KeySoundPlayer.Stop();
+        AudioSource.Scheduled.Clear();
+        KeyEventIndex = 0;
+        PumpAt(0.48, -500);
+        Check(AudioSource.Scheduled.All(a => a.Energy == 0), "KS-CUT 负偏移早于播放起点的键不挤在首帧补播");
+        KeySoundPlayer.Stop();
+        AudioSource.Scheduled.Clear();
+        PumpAt(2, 500);
+        bool shown = PlaybackPage.Draw("playback.keybd.mute", 1);
+        bool muted = AudioSource.Scheduled.All(s => s.Source.volume == 0);
+        PlaybackPage.Draw("playback.keybd.mute", 0);
+        bool playing = AudioSource.Scheduled.Any(s => s.Source.isPlaying && s.Source.volume > 0);
+        PlaybackPage.Draw("playback.stop");
+        Check(shown && muted && playing && !KeySoundPlayer.HasScheduledAudio && AudioSource.Scheduled.All(s => !s.Source.isPlaying),
+            "KS-TAIL-CONTROL 延迟末键可用回放页静音、恢复和停止");
+        KeySoundPlayer.Dispose();
+        Settings.KeySoundOffsetMs = 0;
+        AudioSettings.dspTime = 0;
+    }
+
+    static void CheckSamples()
+    {
+        string directory = Directory.CreateTempSubdirectory("key-samples-").FullName;
+        Main.Loader.Path = directory;
+        KeySoundProfiles.Load(directory);
+        static float[] Strokes(int rate, int count)
+        {
+            var audio = new float[rate * 2];
+            for (int i = 0; i < count; ++i)
+            for (int n = 0; n < rate / 50; ++n)
+                audio[rate / 8 + i * rate / 3 + n] = (float)(Math.Sin(n * (0.2 + 0.1 * i)) * Math.Exp(-n * 0.004));
+            return audio;
+        }
+        try
+        {
+            string file = Path.Combine(directory, "按键.WAV");
+            string file2 = Path.Combine(directory, "second.wav");
+            File.WriteAllBytes(file, KeybdAudioCodec.BuildWav(Strokes(22050, 2), 22050));
+            File.WriteAllBytes(file2, KeybdAudioCodec.BuildWav(Strokes(48000, 1), 48000));
+            KeySoundBank.Import(new[] { file, file2 }, false);
+            KeySoundBank.Import(new[] { file2 }, true);
+            var custom = KeySoundBank.Custom;
+            File.Delete(file);
+            File.Delete(file2);
+            KeySoundProfiles.Load(directory);
+            var saved = KeySoundBank.Get(4);
+            Check(custom.Press.Length == 3 && saved.Press.Length == 3 && saved.Release.Length == 1
+                && saved.Press[0].Take(60).Any(f => Math.Abs(f) > 0.05) && saved.Press[0].SequenceEqual(custom.Press[0])
+                && !saved.Press[0].SequenceEqual(saved.Press[1]),
+                "KS-IMPORT 多选和多段 WAV 自动切片，移走原件后按下和回弹仍能分别恢复");
+            bool refused = true;
+            foreach (var bad in new[] { new byte[30], KeybdAudioCodec.BuildWav(new float[12000], 48000),
+                KeybdAudioCodec.BuildWav(Strokes(48000, 1), 48000).Take(17000).ToArray() })
+            {
+                File.WriteAllBytes(file, bad);
+                try { KeySoundBank.Import(new[] { file }, false); refused = false; }
+                catch (InvalidDataException) { }
+            }
+            Check(refused && ReferenceEquals(saved, KeySoundBank.Custom), "KS-INVALID 静音、截断和非 WAV 拒绝且旧采样仍可使用");
+            var adjacent = new float[12000];
+            adjacent[2400] = 0.8f;
+            adjacent[7200] = -0.8f;
+            KeySoundBank.SaveRecording(adjacent, 48000);
+            Check(KeySoundBank.Custom.Press.Single().Length <= 4801 && KeySoundBank.Custom.Release.Single().Min() < -0.7f,
+                "KS-SPLIT 间隔100毫秒的两声不串入前一段");
+            var tail = new float[12000];
+            for (int i = 0; i < tail.Length; ++i) tail[i] = (float)Math.Sin(0.2 * i);
+            File.WriteAllBytes(file, KeybdAudioCodec.BuildWav(tail, 48000));
+            KeySoundBank.Import(new[] { file }, false);
+            AudioSource.Scheduled.Clear();
+            Settings.KeySoundStyle = 4;
+            Settings.key_code_convert[32] = 32;
+            data.KeyEvents = new() { new KeyEvent { KeyCode = 32, SongPosition = 0.025, IsPressed = true } };
+            KeySoundPlayer.Pump(0, new scrConductor());
+            ReplayPlayer.Stop(naturalEnd: true);
+            bool fullTail = AudioSource.Scheduled.Count(a => a.Energy > 0 && a.Source.isPlaying) >= 6;
+            ReplayPlayer.Stop();
+            Check(fullTail && AudioSource.Scheduled.All(a => !a.Source.isPlaying),
+                "KS-TAIL 末键空格长采样自然结束后排完尾音，手动停止取消排程");
+            KeySoundBank.SaveRecording(Strokes(44100, 4), 44100);
+            var recorded = KeySoundBank.Custom;
+            Check(recorded.Press.Length == 2 && recorded.Release.Length == 2
+                && !recorded.Press[0].SequenceEqual(recorded.Release[0]) && !recorded.Press[0].SequenceEqual(recorded.Press[1]),
+                "KS-PAIR 录制片段交替分离按下和松开并保留多组录音");
+            bool callback = false;
+            Microphone.active = false;
+            is_playing = is_recording = false;
+            KeySoundCapture.Begin(_ => callback = true);
+            bool started = KeySoundCapture.Active && Microphone.active;
+            KeySoundCapture.Cancel();
+            KeySoundCapture.Begin(_ => callback = true);
+            var old = MainThread.Pending[0];
+            bool ignored = !old.MoveNext() && KeySoundCapture.Active && Microphone.active;
+            KeySoundCapture.Cancel();
+            Check(started && ignored && !Microphone.active && !callback && ReferenceEquals(recorded, KeySoundBank.Custom),
+                "KS-CANCEL 关闭与再次开始采样时旧协程不能结束新录音或覆盖音色");
+            var pending = AudioRecorder.Instance.LastStop;
+            Microphone.sampleAudio = Strokes(44100, 4);
+            Microphone.position = Microphone.sampleAudio.Length + 11025;
+            KeySoundCapture.Begin(ok => callback = ok);
+            var collect = MainThread.Pending.Last();
+            bool waited = collect.MoveNext() && KeySoundCapture.Remaining == 6;
+            Time.realtimeSinceStartupAsDouble = 6.1;
+            Check(waited && !collect.MoveNext() && callback && !KeySoundCapture.Active && !Microphone.active
+                && KeySoundBank.Custom.Press.Length == 2 && KeySoundBank.Custom.Release.Length == 2
+                && !ReferenceEquals(KeySoundBank.Custom, recorded) && ReferenceEquals(pending, AudioRecorder.Instance.LastStop),
+                "KS-MIC 六秒采样完成后读取设备实际采样率，释放麦克风并保留整局录音");
+
+            Settings.KeySoundOffsetMs = -19;
+            Settings.KeySoundVolume = 68;
+            string legacy = Path.Combine(directory, "KeySounds", "Custom.wav");
+            var original = File.ReadAllBytes(legacy);
+            string selection = Directory.CreateDirectory(Path.Combine(directory, "KeySounds", "Selection.json")).FullName;
+            bool rolledBack = false;
+            try { KeySoundProfiles.Create("黑轴 1"); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                var target = Path.Combine(directory, "KeySounds", "Profiles", "黑轴 1");
+                rolledBack = Directory.Exists(target) && Directory.GetFiles(target).Length == 0
+                    && KeySoundProfiles.Name == "" && File.ReadAllBytes(legacy).SequenceEqual(original);
+                foreach (var leftover in Directory.GetFiles(target)) File.Delete(leftover);
+            }
+            Directory.Delete(selection);
+            KeySoundProfiles.Create("黑轴 1");
+            Check(rolledBack && KeySoundProfiles.Name == "黑轴 1", "KS-ROLLBACK 选择记录写入失败时回滚新采样和参数，可用原名重试");
+            string profile = KeySoundProfiles.ActiveDirectory;
+            bool copied = File.ReadAllBytes(Path.Combine(profile, "Custom.wav")).SequenceEqual(original);
+            Settings.KeySoundOffsetMs = 32;
+            Settings.KeySoundVolume = 43;
+            Settings.KeySoundStrength = 81;
+            Settings.KeySoundRecoveryMs = 640;
+            KeySoundProfiles.Dirty = true;
+            KeySoundProfiles.SaveChanges();
+            KeySoundBank.SaveRecording(adjacent, 48000);
+            KeySoundProfiles.Select("");
+            bool restored = Settings.KeySoundOffsetMs == -19 && Settings.KeySoundVolume == 68 && Settings.KeySoundRecoveryMs == 240
+                && KeySoundBank.Custom.Press.Length == 2 && File.ReadAllBytes(legacy).SequenceEqual(original);
+            KeySoundProfiles.Select("黑轴 1");
+            Check(copied && restored && Settings.KeySoundOffsetMs == 32 && Settings.KeySoundVolume == 43
+                && Settings.KeySoundStrength == 81 && Settings.KeySoundRecoveryMs == 640 && KeySoundBank.Custom.Press.Length == 1
+                && KeySoundProfiles.Names.SequenceEqual(new[] { "", "黑轴 1" }),
+                "KS-PROFILE 旧 Custom.wav 作为默认方案，另存后录音、音量、力度及偏移各自独立");
+
+            string other = Directory.CreateDirectory(Path.Combine(directory, "我的音色")).FullName;
+            KeySoundProfiles.ChangeRoot(other);
+            bool imported = KeySoundBank.Custom?.Press.Length == 1;
+            File.WriteAllBytes(file, KeybdAudioCodec.BuildWav(Strokes(48000, 3), 48000));
+            KeySoundBank.Import(new[] { file }, false);
+            KeySoundProfiles.Create("红轴");
+            KeySoundProfiles.Load(directory);
+            Check(imported && KeySoundProfiles.Root == other && KeySoundProfiles.Name == "红轴"
+                && KeySoundBank.Custom.Press.Length == 3 && KeySoundBank.Custom.Release.Length == 1
+                && KeySoundBank.ReadCustom(profile).Press.Length == 1 && File.ReadAllBytes(legacy).SequenceEqual(original),
+                "KS-FOLDER 目录切换复制当前音色，导入只写新目录，重启恢复选中的目录和方案");
+
+            string active = KeySoundProfiles.ActiveDirectory;
+            var current = KeySoundBank.Custom;
+            bool rejected = true;
+            foreach (var invalid in new[] { "..", "../outside", "红轴", " ", Path.GetFullPath(directory) })
+            {
+                try { KeySoundProfiles.Create(invalid); rejected = false; }
+                catch (ArgumentException) { }
+                catch (IOException) { }
+            }
+            File.WriteAllText(Path.Combine(other, "SpectreReplay.keys.json"), "{}");
+            try { KeySoundProfiles.Select(""); rejected = false; }
+            catch (InvalidDataException) { }
+            byte[] external = new byte[] { 1, 2, 3 };
+            var activeWav = Path.Combine(active, "Custom.wav");
+            File.WriteAllBytes(activeWav, external);
+            try { KeySoundBank.Import(new[] { file }, false); rejected = false; }
+            catch (IOException) { }
+            Check(rejected && KeySoundProfiles.ActiveDirectory == active && ReferenceEquals(KeySoundBank.Custom, current)
+                && File.ReadAllBytes(activeWav).SequenceEqual(external),
+                "KS-PROTECT 重名、越界名称、坏参数与外部改写均保留当前方案及磁盘文件");
+        }
+        finally { KeySoundCapture.Cancel(); Directory.Delete(directory, true); }
+    }
+
     static void CheckAnalyzer()
     {
         var replay = new ReplayData {
@@ -556,11 +1039,22 @@ namespace SpectreReplay
         public static string MicrophoneDeviceName = "demo";
         public static bool KeybdSoundRecordActive = true;
         public static int KeybdSoundVolume = 10, MicrophoneOffset;
+        public static int KeySoundMode, KeySoundStyle, KeySoundOffsetMs, KeySoundVolume = 65, KeySoundStrength = 75,
+            KeySoundDynamics = 60, KeySoundRelease = 45, KeySoundInterval = 125, KeySoundRecoveryMs = 240;
+        public static ushort[] key_code_convert = new ushort[256];
         public static void CommitSafe() { }
     }
-    static class MainThread { public static void Run(Action task) => task(); }
+    class Loader { public string Path; }
+    static class Main { public static Loader Loader = new(); }
+    static class MainThread
+    {
+        public static void Run(Action task) => task();
+        public static List<System.Collections.IEnumerator> Pending = new();
+        public static object StartCoroutine(System.Collections.IEnumerator routine) { Pending.Add(routine); return routine; }
+    }
     static class SpectreState
     {
+        public static bool PlayMode = true;
         public static bool DebugMode, is_recording, HasKeybdSound = true;
         public static bool is_playing, HitLocked;
         public static int PlayIndex, KeyEventIndex;
@@ -575,7 +1069,17 @@ namespace SpectreReplay
         __STOP__
     }
 }
-namespace SpectreReplay.Features.Replay { class ReplaySaveOperation { } }
+namespace SpectreReplay.Features.Replay
+{
+    class ReplaySaveOperation { }
+    static class ReplayManager { __FILE_NAME__ }
+    static class ManagedInput { internal static bool IsModHotkey(int key) => false; }
+}
+namespace SpectreReplay.Features.VideoRender
+{
+    class VideoRenderJob { public bool? UseKeySounds; public KeySoundPlayer.ExportSettings KeySounds; }
+    static class VideoRender { public static VideoRenderJob Job; public static bool ReplayInputInUse => Job != null; }
+}
 namespace SpectreReplay.Features.Compat
 {
     static class GameCompat
@@ -600,8 +1104,12 @@ namespace UnityEngine
     class SerializeField : Attribute { }
     public class Object { public static void Destroy(object o) { } public static void DontDestroyOnLoad(object o) { } }
     public class MonoBehaviour : Object { public void StopAllCoroutines() { } public GameObject gameObject => null; }
+    public enum HideFlags { HideAndDontSave }
+    static class AudioListener { public static bool pause; }
+    static class Time { public static double realtimeSinceStartupAsDouble; }
     public class GameObject : Object
     {
+        public HideFlags hideFlags;
         private readonly string name;
         public static object AudioCleanup;
         public GameObject(string name) { this.name = name; }
@@ -614,11 +1122,27 @@ namespace UnityEngine
     }
     class AudioClip
     {
+        public static AudioClip Create(string name, int samples, int channels, int rate, bool stream) => new();
+        public double Energy;
+        public int FirstFrame;
+        public bool SetData(float[] samples, int offset)
+        {
+            Energy = samples.Sum(f => f * f);
+            int index = Array.FindIndex(samples, v => Math.Abs(v) > 0.001f);
+            FirstFrame = index < 0 ? -1 : index / 2;
+            return true;
+        }
         public int frequency = 44100, samples = 441000, channels = 1;
         public static int first = -1;
         public float length;
         public bool GetData(float[] buffer, int start)
         {
+            if (Microphone.sampleAudio != null)
+            {
+                if (start != frequency / 4 || buffer.Length != Microphone.sampleAudio.Length) return false;
+                Microphone.sampleAudio.CopyTo(buffer, 0);
+                return true;
+            }
             if (first < 0) first = start;
             for (int i = 0; i < buffer.Length; i++)
                 buffer[i] = start + i >= 11025 && start + i < 33075 ? -0.5f : 0.5f;
@@ -628,6 +1152,10 @@ namespace UnityEngine
     static class AudioSettings { public static double dspTime; }
     class AudioSource
     {
+        public GameObject gameObject;
+        public bool playOnAwake, ignoreListenerPause;
+        public static List<(double Dsp, double Energy, AudioSource Source, int FirstFrame)> Scheduled = new();
+        public void PlayScheduled(double dsp) { isPlaying = true; Scheduled.Add((dsp, clip.Energy, this, clip.FirstFrame)); }
         private AudioClip current;
         public AudioClip clip { get => current; set { current = value; time = 0; } }
         public float pitch = 0.5f, volume, time;
@@ -649,6 +1177,7 @@ namespace UnityEngine
     }
     static class Microphone
     {
+        public static float[] sampleAudio;
         public static int position;
         public static bool active;
         public static string[] devices => new[] { "demo" };
@@ -686,6 +1215,8 @@ namespace UnityEngine
     }
     class scrConductor
     {
+        public static float calibration_i => currentPreset.inputOffset / 1000f;
+        public double dspTime = AudioSettings.dspTime;
         public float bpm = 120;
         public double songposition_minusi;
         public AudioSource song = new() { pitch = 1 };
@@ -710,6 +1241,7 @@ namespace UnityEngine
     enum Difficulty { Normal, Pure }
     static class GCS
     {
+        public static bool d_oldConductor, d_webglConductor;
         public static int hitMarginLimit;
         public static Difficulty difficulty = Difficulty.Normal;
         public static float currentSpeedTrial = 1.5f;

@@ -165,6 +165,7 @@ namespace SpectreReplay.Pages
             // 显式恢复不是「把旧界面待办也重放一遍」。新配置已应用/保存，旧草稿作废。
             _pendingCommit = false;
             CancelCaptures();
+            SaveSoundChanges(restored: true);
         }
 
         /// <summary>
@@ -216,6 +217,7 @@ namespace SpectreReplay.Pages
                 {
                     Settings.CommitSafe();
                     Settings.check(Main.Loader.Path);
+                    SaveSoundChanges();
                 }
                 SpectrePatchHub.Refresh();
             }

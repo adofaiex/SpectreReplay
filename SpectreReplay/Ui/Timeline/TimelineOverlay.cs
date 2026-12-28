@@ -662,7 +662,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
             var rt = cam != null ? cam.targetTexture : null;
             if (rt != null)
             {
-                Toast.BlurInto(rt, ref _glassTexture, false);
+                LiveBackdrop.BlurInto(rt, ref _glassTexture, false);
                 updatedLive = _glassTexture != null;
             }
         }
@@ -704,7 +704,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
             full.filterMode = FilterMode.Bilinear;
             full.wrapMode = TextureWrapMode.Clamp;
             ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
-            Toast.BlurInto(full, ref _glassTexture, SystemInfo.graphicsUVStartsAtTop);
+            LiveBackdrop.BlurInto(full, ref _glassTexture, SystemInfo.graphicsUVStartsAtTop);
         }
         catch { }
         finally

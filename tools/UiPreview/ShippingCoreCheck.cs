@@ -53,7 +53,8 @@ internal static class ShippingCoreCheck
                 "OF15 真实配置缺键保留默认模拟/种子，已设值保存载入往返一致",
                 "UI-APPEARANCE 尺寸及独立 RGBA 经真实存取恢复，错误颜色不部分覆盖",
                 "UI-CLASSIC 默认和重置使用旧版灰白色；两套旧预设升级，自定义配色原样往返",
-                "LDR18 已迁移的回放与渲染目录随配置重定位，保留外部路径、未知字段和云恢复只读语义"
+                "LDR18 已迁移的回放与渲染目录随配置重定位，保留外部路径、未知字段和云恢复只读语义",
+                "KS-CONFIG 旧配置保持零偏移，按键音设置限幅并保存往返"
             };
             for (int i = 0; i < result.Length; i++) Check(result[i], labels[i]);
         }
@@ -300,7 +301,19 @@ public static class Fixture
             appearance &= ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.Windowed;
             File.WriteAllText(path, """{"Appearance":{"WidthPercent":94,"Accent":"invalid"}}""");
             appearance &= !ConfigManager.TryLoadConfigs(path, out e) && AppearanceSettings.WidthPercent == 77;
-            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette(), LegacyPaths(dir) };
+            bool sounds = Settings.KeySoundMode == 0 && Settings.KeySoundOffsetMs == 0 && Settings.KeySoundRecoveryMs == 240;
+            File.WriteAllText(path, """{"Sets":{"KeySoundSeparateTrack":true},"Ints":{"KeySoundMode":9,"KeySoundStyle":13,"KeySoundVolume":-2,"KeySoundStrength":212,"KeySoundDynamics":87,"KeySoundRecoveryMs":1200,"KeySoundRelease":51,"KeySoundInterval":-55,"KeySoundOffsetMs":-713}}""");
+            bool SoundValues() => Settings.KeySoundMode == 2 && Settings.KeySoundStyle == 6 && Settings.KeySoundOffsetMs == -500
+                && Settings.KeySoundVolume == 0 && Settings.KeySoundStrength == 100 && Settings.KeySoundDynamics == 87 && Settings.KeySoundRecoveryMs == 1000
+                && Settings.KeySoundRelease == 51 && Settings.KeySoundInterval == 35;
+            sounds &= ConfigManager.TryLoadConfigs(path, out e) && SoundValues() && ConfigManager.SaveConfigs(path)
+                && JObject.Parse(File.ReadAllText(path))["Sets"]?["KeySoundSeparateTrack"] == null;
+            Settings.KeySoundMode = Settings.KeySoundStyle = Settings.KeySoundStrength = Settings.KeySoundOffsetMs = 0;
+            Settings.KeySoundVolume = Settings.KeySoundDynamics = Settings.KeySoundRelease = Settings.KeySoundInterval = Settings.KeySoundRecoveryMs = 99;
+            sounds &= ConfigManager.TryLoadConfigs(path, out e) && SoundValues();
+            File.WriteAllText(path, """{"Ints":{"KeySoundStyle":4,"KeySoundOffsetMs":680}}""");
+            sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeySoundStyle == 4 && Settings.KeySoundOffsetMs == 500 && Settings.KeySoundRecoveryMs == 240;
+            return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette(), LegacyPaths(dir), sounds };
         }
         finally { Directory.Delete(dir, true); }
     }

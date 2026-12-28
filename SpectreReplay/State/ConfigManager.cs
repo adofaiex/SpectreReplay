@@ -93,6 +93,15 @@ public static class ConfigManager
         public int save_button { get; set; }
         public int cancel_save_button { get; set; }
         public int KeybdSoundVolume { get; set; }
+        public int KeySoundMode { get; set; }
+        public int KeySoundStyle { get; set; }
+        public int KeySoundVolume { get; set; }
+        public int KeySoundOffsetMs { get; set; }
+        public int KeySoundStrength { get; set; }
+        public int KeySoundDynamics { get; set; }
+        public int KeySoundRecoveryMs { get; set; }
+        public int KeySoundRelease { get; set; }
+        public int KeySoundInterval { get; set; }
         public int MicrophoneOffset { get; set; }
         public float EffectRemoverCameraZoomScale { get; set; }
         public int render_width { get; set; }
@@ -253,6 +262,15 @@ public static class ConfigManager
                 save_button = Settings.SaveButton,
                 cancel_save_button = Settings.CancelSaveButton,
                 KeybdSoundVolume = Settings.KeybdSoundVolume,
+                KeySoundMode = Settings.KeySoundMode,
+                KeySoundStyle = Settings.KeySoundStyle,
+                KeySoundVolume = Settings.KeySoundVolume,
+                KeySoundOffsetMs = Settings.KeySoundOffsetMs,
+                KeySoundStrength = Settings.KeySoundStrength,
+                KeySoundDynamics = Settings.KeySoundDynamics,
+                KeySoundRecoveryMs = Settings.KeySoundRecoveryMs,
+                KeySoundRelease = Settings.KeySoundRelease,
+                KeySoundInterval = Settings.KeySoundInterval,
                 MicrophoneOffset = Settings.MicrophoneOffset,
                 EffectRemoverCameraZoomScale = Settings.EffectRemoverCameraZoomScale,
                 render_width = Settings.RenderWidth,
@@ -701,6 +719,15 @@ public static class ConfigManager
                     Settings.WindowHOverride = ints.Value<float?>("window_h") ?? Settings.WindowHOverride;
                     Settings.CancelSaveButton = ints.Value<int?>("cancel_save_button") ?? Settings.CancelSaveButton;
                     Settings.KeybdSoundVolume = ints.Value<int?>("KeybdSoundVolume") ?? Settings.KeybdSoundVolume;
+                    Settings.KeySoundMode = Mathf.Clamp(ints.Value<int?>("KeySoundMode") ?? Settings.KeySoundMode, 0, 2);
+                    Settings.KeySoundStyle = Mathf.Clamp(ints.Value<int?>("KeySoundStyle") ?? Settings.KeySoundStyle, 0, 6);
+                    Settings.KeySoundVolume = Mathf.Clamp(ints.Value<int?>("KeySoundVolume") ?? Settings.KeySoundVolume, 0, 100);
+                    Settings.KeySoundOffsetMs = Mathf.Clamp(ints.Value<int?>("KeySoundOffsetMs") ?? Settings.KeySoundOffsetMs, -500, 500);
+                    Settings.KeySoundStrength = Mathf.Clamp(ints.Value<int?>("KeySoundStrength") ?? Settings.KeySoundStrength, 0, 100);
+                    Settings.KeySoundDynamics = Mathf.Clamp(ints.Value<int?>("KeySoundDynamics") ?? Settings.KeySoundDynamics, 0, 100);
+                    Settings.KeySoundRecoveryMs = Mathf.Clamp(ints.Value<int?>("KeySoundRecoveryMs") ?? 240, 10, 1000);
+                    Settings.KeySoundRelease = Mathf.Clamp(ints.Value<int?>("KeySoundRelease") ?? Settings.KeySoundRelease, 0, 100);
+                    Settings.KeySoundInterval = Mathf.Clamp(ints.Value<int?>("KeySoundInterval") ?? Settings.KeySoundInterval, 35, 450);
                     Settings.MicrophoneOffset = ints.Value<int?>("MicrophoneOffset") ?? Settings.MicrophoneOffset;
                     Settings.EffectRemoverCameraZoomScale = ints.Value<float?>("EffectRemoverCameraZoomScale") ?? Settings.EffectRemoverCameraZoomScale;
                     Settings.RenderWidth = Mathf.Clamp(ints.Value<int?>("render_width") ?? Settings.RenderWidth, 320, 7680);

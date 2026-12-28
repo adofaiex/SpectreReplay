@@ -67,6 +67,7 @@ internal static class RenderFrameTimingCheck
             || s is LocalDeclarationStatementSyntax local && local.Declaration.Variables
                 .Any(v => v.Identifier.ValueText is "frameSongPosition" or "repeats")
             || s is IfStatementSyntax branch && (branch.Condition.ToString() == "conductor != null && conductor.song != null"
+                || branch.Condition.ToString().StartsWith("UseKeySounds == true", StringComparison.Ordinal)
                 || branch.Condition.ToString() == "repeats > 0")
             || s.ToString() is "mixdown.CaptureFrame();" or "frameIndex++;");
         return """
@@ -85,6 +86,16 @@ internal sealed class CaptureSubject
     public int outputFrameIndex;
     public bool rangeCaptureStarted = true;
     public double anchorSongPosition, pinnedElapsed, replayEndSongPosition = 10;
+    public bool UseKeySounds;
+    public int firstSoundKey;
+    public double soundStart = double.NaN, soundRate;
+    public sealed class Options { public bool Bga; }
+    public Options options = new();
+    private static class KeySoundPlayer
+    {
+        public static Func<double, double> ForExport(int first, double start, double rate, int sampleRate, int channels)
+            => seconds => start + seconds * rate;
+    }
     public RenderClock clock;
     public Queue<int> captureRepeats = new();
     public Mixdown mixdown = new();
