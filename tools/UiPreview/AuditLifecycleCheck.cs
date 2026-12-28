@@ -20,7 +20,22 @@ internal static class AuditLifecycleCheck
             "AH12 stopped seek retains exact target across floor setup and final music scheduling",
             "AH13 playing seek commits only the newest request and preserves the original callback",
             "AH14 a stale seek cannot mutate a different replay",
-            "AH16 scheduled seek restores every player's floor phase after the audio scrub");
+            "AH16 scheduled seek restores every player's floor phase after the audio scrub",
+            "AH17 timeline game restart restores recorded speed-trial mode and multiplier",
+            "AH18 normal-speed replay clears a stale speed-trial multiplier before restart",
+            "AH19 editor timeline seek restores quick-pitched speed before rebuilding the song path",
+            "AH20 a seek after Won restarts the editor at floor 304 and the recorded 1.2x speed",
+            "AH21 a stopped editor seek selects the intended floor and waits for Play before applying speed and keys",
+            "AH22 rejected starts cannot pass a seek to a fresh attempt on the same replay",
+            "AH23 a different game checkpoint cancels the seek before audio, planets or replay keys change",
+            "AH24 a second start invalidates a delayed music callback even at the same checkpoint",
+            "AH25 a practice seek retains its mode and nonzero checkpoint through reload",
+            "AH26 a speed trial restores both the level start and the checkpoint after Awake resets it",
+            "AH27 selecting a timeline floor leaves the editor undo and redo history intact",
+            "AH28 the game hit sounds are rescheduled on the final seek clock",
+            "AH29 a different level cannot inherit the pending game start or its music scrub",
+            "AH30 plain editor Play after a completed seek restores 1.2x at the selected floor and at zero without scrubbing again",
+            "AH31 editor replay speed stays local to the loaded chart and replay and yields to recording, rendering and Ctrl-Play");
         failed += RunFixture("timeline markers", MarkerSource(), MarkerFixture,
             "AM01 dense markers use half-open buckets and include the last visible endpoint",
             "AM02 sparse markers exclude offscreen keys without clamping the lower bound",
@@ -40,19 +55,29 @@ internal static class AuditLifecycleCheck
         + Methods("Features/VideoRender/Patches/VideoRenderPatches.cs", "Uninstall", "ScheduleCleanup", "RetryCleanup")
         + "}";
 
+    private static string TimelineTypes(string file)
+    {
+        var timeline = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
+            "Features/Replay/Timeline/" + file)).GetRoot().DescendantNodes()
+            .OfType<FileScopedNamespaceDeclarationSyntax>().Single();
+        return string.Join("\n", timeline.Members);
+    }
+
     private static string SeekSource() =>
-        "using System; using System.Collections.Generic; public static partial class TimelineController { "
-        + Methods("Features/Replay/Timeline/TimelineController.cs", "Seek", "ApplyScheduledSeek", "Tick") + "}"
-        + CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Patches/Patch_Lifecycle.cs"))
+        "using System; using System.Collections.Generic; using System.IO; " + TimelineTypes("ReplayTimeline.cs")
+        + "\n" + TimelineTypes("TimelineController.cs")
+        + "\nstatic class ReplayAnalyzer { "
+        + Methods("Features/Replay/Runtime/ReplayAnalyzer.cs", "PathsEqual", "PathComparison") + "}"
+        + "\npublic static partial class ReplayPlayer { "
+        + Methods("Features/Replay/Runtime/ReplayPlayer.cs", "FindFloorAtTime", "SeekToTime") + "}"
+        + "\n" + string.Join("\n", CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Patches/Patch_Lifecycle.cs"))
             .GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
-            .Single(c => c.Identifier.ValueText == "Patch_TimelineMusicSchedule").ToFullString();
+            .Where(c => c.Identifier.ValueText is "Patch_TimelineMusicSchedule" or "Patch_TimelineEditorSpeed" or "Patch_TimelineGameStart")
+            .Select(c => c.ToFullString()));
 
     private static string MarkerSource()
     {
-        var timeline = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
-            "Features/Replay/Timeline/ReplayTimeline.cs")).GetRoot().DescendantNodes()
-            .OfType<FileScopedNamespaceDeclarationSyntax>().Single();
-        return "using System; using System.Collections.Generic; " + string.Join("\n", timeline.Members)
+        return "using System; using System.Collections.Generic; " + TimelineTypes("ReplayTimeline.cs")
             + "public partial class Subject { "
             + Methods("Ui/Timeline/TimelineOverlay.cs", "RefreshMarkers", "AddMarker") + "}";
     }
@@ -173,55 +198,306 @@ public static class Probe {
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-public class ReplayData {}
+using static TimelineController;
+public class KeyEvent { public double SongPosition; }
+public class ReplayData {
+    public string SceneName, LevelPath;
+    public bool? SpeedTrailMode, QuickPitched;
+    public double? SpeedTrail, PlaybackSpeed;
+    public List<KeyEvent> KeyEvents = new() { new() { SongPosition=0.5 }, new() { SongPosition=35.065 } };
+}
 public class Floor { public double entryTime; }
-public class Level { public List<Floor> listFloors=new List<Floor>{new Floor{entryTime=0.4}}; }
-public static class ADOBase { public static Level lm=new Level(); public static Editor editor; public static List<scrPlayer> playerManager=new List<scrPlayer>{new scrPlayer(),new scrPlayer()}; }
+public class Level {
+    public List<Floor> listFloors = new() { new() { entryTime=0.4 } };
+    public Level() {
+        for (int i=1; i<304; i++) listFloors.Add(new Floor { entryTime=1+i/10.0 });
+        listFloors.Add(new Floor { entryTime=34.759 });
+        listFloors.Add(new Floor { entryTime=35.065 });
+    }
+}
+public static class ADOBase {
+    public static Level lm=new Level();
+    public static scnEditor editor;
+    public static scnGame customLevel=new scnGame();
+    public static List<scrPlayer> playerManager=new() { new(), new() };
+}
+public class SaveStateScope : IDisposable {
+    readonly scnEditor editor;
+    public SaveStateScope(scnEditor editor, bool skipSaving=false) {
+        this.editor=editor;
+        if (!skipSaving && editor.changingState==0) editor.HistoryWrites++;
+        editor.changingState++;
+    }
+    public void Dispose() { editor.changingState--; }
+}
 public class scrPlayer { public double lastHit; public PlanetarySystem planetarySystem=new PlanetarySystem(); }
-public class PlanetarySystem { public int Calls; public double Anchor; public void ScrubToFloorNumber(int floor) { Calls++; Anchor=ADOBase.playerManager.Find(p=>p.planetarySystem==this).lastHit; } }
-public class Editor { public List<Floor> floors=new List<Floor>(); public void SelectFloor(Floor f,bool cameraJump) {} public void Play() {} }
+public class PlanetarySystem {
+    public int Calls, Floor;
+    public double Anchor;
+    public void ScrubToFloorNumber(int floor) {
+        Calls++;
+        Floor=floor;
+        Anchor=ADOBase.playerManager.Find(p=>p.planetarySystem==this).lastHit;
+    }
+}
+public class scnEditor {
+    public scnGame customLevel=new scnGame();
+    public List<Floor> floors=ADOBase.lm.listFloors;
+    public int Selected, selectedFloorCached, Plays, HistoryWrites, changingState;
+    public float playbackSpeed=1f, PathSpeed;
+    public bool playMode, PathQuickPitched;
+    public void SelectFloor(Floor f,bool cameraJump) {
+        using (new SaveStateScope(this)) Selected=floors.IndexOf(f);
+    }
+    public void Play(float? ctrlSpeed=null) {
+        Plays++;
+        playbackSpeed=ctrlSpeed ?? 1f;
+        GCS.editorQuickPitchedPlaying=ctrlSpeed.HasValue;
+        selectedFloorCached=Selected;
+        Selected=0;
+        RemakePath(false);
+        GCS.checkpointNum=selectedFloorCached;
+        playMode=true;
+    }
+    public void RemakePath(bool applyEventsToFloors=true) {
+        Patch_TimelineEditorSpeed.Prefix(this, applyEventsToFloors);
+        PathSpeed=playbackSpeed;
+        PathQuickPitched=GCS.editorQuickPitchedPlaying;
+    }
+}
+public enum RuntimePlatform { WindowsPlayer, WindowsEditor }
+public static class Application { public static RuntimePlatform platform=RuntimePlatform.WindowsPlayer; }
 public static class Mathf { public static int Clamp(int n,int lo,int hi)=>Math.Max(lo,Math.Min(hi,n)); }
-namespace UnityEngine.SceneManagement { public struct Scene { public string name; } public static class SceneManager { public static Scene GetActiveScene()=>new Scene{name="scnGame"}; } }
-public static class GCS { public static int checkpointNum; }
-public static class SpectreState { public static bool is_playing; public static ReplayData data=new ReplayData(); }
+namespace UnityEngine.SceneManagement { public struct Scene { public string name; } public static class SceneManager { public static string Name="scnGame"; public static Scene GetActiveScene()=>new Scene{name=Name}; } }
+namespace VideoRender { public static class VideoRender { public static bool ReplayInputInUse; } }
+public static class GCS { public static int checkpointNum; public static bool speedTrialMode,practiceMode,editorQuickPitchedPlaying; public static float currentSpeedTrial=1f,nextSpeedRun=1f; }
+public static class SpectreState { public static bool PlayMode=true, is_playing; public static ReplayData data=new ReplayData(); }
+public static class Settings { public static bool ReplayOn=true; }
 public static class MainThread { public static void Defer(Action action) { action(); } }
-public class scrController { public static scrController instance=new scrController(); public int Restarts; public void Restart() { Restarts++; ReplayPlayer.Cursor=0; } }
-public class scnEditor { public static scnEditor instance; public void SelectFloor(int n) {} public void Play() {} }
-public class scrConductor { public double Requested=-1; public void ScrubMusicToTime(double time) { Requested=time; foreach(var p in ADOBase.playerManager) p.lastHit=time; } }
-public static class ReplayPlayer { public static double Cursor; public static bool SeekToTime(double t) { Cursor=t; return true; } }
+public class scnGame {
+    public string levelPath="Utopia Garden/main.adofai";
+    public int StartFloor;
+    public void Play(int seqID=0) {
+        Patch_TimelineGameStart.Prefix(this, ref seqID);
+        StartFloor=seqID;
+    }
+}
+public class scrController {
+    public static scrController instance=new scrController();
+    public int Restarts;
+    public string NextLevel;
+    public void Restart() {
+        Restarts++;
+        if (GCS.speedTrialMode) GCS.checkpointNum=0;
+        if (!GCS.practiceMode) GCS.currentSpeedTrial=GCS.nextSpeedRun;
+        ADOBase.customLevel=new scnGame { levelPath=NextLevel ?? ADOBase.customLevel.levelPath };
+        ADOBase.customLevel.Play();
+    }
+}
+public class scrConductor {
+    public double Requested=-1, HitSoundClock=-1;
+    public int Callbacks;
+    public Action Schedule() {
+        Action original=()=>Callbacks++;
+        object[] args={this,original};
+        typeof(Patch_TimelineMusicSchedule).GetMethod("Prefix",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,args);
+        return (Action)args[1];
+    }
+    public void ScrubMusicToTime(double time) {
+        Requested=time;
+        foreach(var p in ADOBase.playerManager) p.lastHit=time;
+    }
+    public void PlayHitTimes() { HitSoundClock=Requested; }
+}
+public static partial class ReplayPlayer {
+    static ReplayData data => SpectreState.data;
+    public static int Floor, KeyEventIndex, Rebuilds;
+    static bool _pendingFirstKeyLog;
+    public static void FastForward(int floor) { Floor=floor; }
+    static void RebuildHeldInputs() { Rebuilds++; }
+}
 public static class Debug { public static void LogWarning(string s) {} public static void LogError(string s) {} }
 public enum PatchType { Prefix }
 public class SpectrePatchAttribute : Attribute { public SpectrePatchAttribute(Type t,string s,PatchType p) {} }
-public class Index { public double Clamp(double t)=>t; public int FindFloorIndexAtOrBefore(double t)=>0; }
-public class Selection { public double Start,End=10; }
-public class StateData { public ReplayData Source=SpectreState.data; public Index Index=new Index(); public Selection Selection=new Selection(); public double Cursor; public void SetCursor(double t){Cursor=t;} }
-public static partial class TimelineController {
-    public static StateData State=new StateData();
-    static ReplayData pendingReplay; static double pendingSongPosition;
-    static int seekRequestGeneration;
-    internal static int PendingSeekGeneration => seekRequestGeneration;
-    static bool SelectionActive=>false; static double ClampToSelection(double t)=>t;
-    public static bool[] Probe() {
+public static class Probe {
+    public static bool[] Run() {
+        var replay = SpectreState.data;
+        Load(replay, null);
         var conductor=new scrConductor();
-        SpectreState.is_playing=false; Seek(0.75); ReplayPlayer.Cursor=0;
-        SpectreState.is_playing=true; ApplyScheduledSeek(conductor);
-        bool a=conductor.Requested==0.75 && ReplayPlayer.Cursor==0.75 && GCS.checkpointNum==0;
-        Seek(0.25); Seek(0.875); Tick(0);
-        int callbacks=0; Action original=()=>callbacks++;
-        object[] args={conductor,original};
-        typeof(Patch_TimelineMusicSchedule).GetMethod("Prefix",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,args);
-        ((Action)args[1])();
-        bool b=callbacks==1 && conductor.Requested==0.875 && ReplayPlayer.Cursor==0.875 && State.Cursor==0.875;
-        Seek(0.5); SpectreState.data=new ReplayData(); ApplyScheduledSeek(conductor);
+        SpectreState.is_playing=false;
+        Seek(0.75);
+        var first=conductor.Schedule();
+        RefreshCurrentLevel();
+        SpectreState.is_playing=true;
+        first();
+        bool a=conductor.Requested==0.75 && ReplayPlayer.KeyEventIndex==1 && GCS.checkpointNum==0;
+        Seek(0.25);
+        var superseded=conductor.Schedule();
+        Seek(0.875);
+        Tick(0);
+        superseded();
+        bool latest=conductor.Requested==0.75;
+        conductor.Schedule()();
+        bool b=latest && conductor.Callbacks==3 && conductor.Requested==0.875 && State.Cursor==0.875;
+        Seek(0.5);
+        var stale=conductor.Schedule();
+        SpectreState.data=new ReplayData();
+        stale();
         bool c=conductor.Requested==0.875;
         bool phase=true;
         foreach(var p in ADOBase.playerManager)
             phase &= p.lastHit==0.4 && p.planetarySystem.Calls==2 && p.planetarySystem.Anchor==0.4;
-        return new[]{a,b,c,phase};
+        SpectreState.data = replay;
+        replay.SceneName="scnGame"; replay.SpeedTrailMode=true; replay.SpeedTrail=(double)1.4f;
+        GCS.practiceMode=false;
+        int restarts = scrController.instance.Restarts;
+        bool speedSeek = Seek(0.65);
+        bool speed=speedSeek && scrController.instance.Restarts==restarts+1 && GCS.speedTrialMode
+            && !GCS.practiceMode && (double)GCS.currentSpeedTrial==replay.SpeedTrail
+            && (double)GCS.nextSpeedRun==replay.SpeedTrail;
+        replay.SpeedTrailMode=false; replay.SpeedTrail=1.8;
+        restarts = scrController.instance.Restarts;
+        bool normalSeek = Seek(0.45);
+        bool normalSpeed=normalSeek && scrController.instance.Restarts==restarts+1
+            && !GCS.speedTrialMode && GCS.currentSpeedTrial==1f && GCS.nextSpeedRun==1f;
+        const double target=34.89;
+        replay.SpeedTrailMode=true; replay.SpeedTrail=(double)1.2f;
+        GCS.practiceMode=true;
+        Seek(target);
+        bool practice=GCS.practiceMode && !GCS.speedTrialMode && GCS.currentSpeedTrial==1.2f
+            && GCS.checkpointNum==304 && ADOBase.customLevel.StartFloor==304;
+        conductor.Schedule()();
+        GCS.practiceMode=false;
+        Seek(target);
+        conductor.Requested=-1;
+        conductor.Schedule()();
+        bool trial=GCS.speedTrialMode && GCS.checkpointNum==304 && ADOBase.customLevel.StartFloor==304
+            && conductor.Requested==target && ReplayPlayer.Floor==304;
+        scrController.instance.NextLevel="Other/main.adofai";
+        Seek(target);
+        conductor.Requested=-1;
+        conductor.Schedule()();
+        Tick(0.2);
+        bool other=GCS.checkpointNum==0 && ADOBase.customLevel.StartFloor==0
+            && conductor.Requested==-1 && State.Cursor==0.2;
+        replay.SceneName="scnEditor"; replay.QuickPitched=true; replay.PlaybackSpeed=(double)1.2f;
+        UnityEngine.SceneManagement.SceneManager.Name="scnEditor";
+        var editor=ADOBase.editor=new scnEditor();
+        bool editorSpeed=Seek(0.55) && editor.PathQuickPitched && editor.PathSpeed==1.2f;
+        conductor.Schedule()();
+
+        // The replay ended in Won, but the editor is still in its playtest.
+        SpectreState.is_playing=false;
+        int plays=editor.Plays;
+        Seek(target);
+        bool won=editor.Plays==plays+1 && editor.PathQuickPitched && editor.PathSpeed==1.2f
+            && GCS.checkpointNum==304 && editor.selectedFloorCached==304;
+        SpectreState.is_playing=true;
+        conductor.Schedule()();
+        won &= conductor.Requested==target && ReplayPlayer.Floor==304 && ReplayPlayer.KeyEventIndex==1
+            && ADOBase.playerManager.TrueForAll(p=>p.planetarySystem.Floor==304 && p.lastHit==34.759);
+
+        SpectreState.is_playing=false;
+        editor.playMode=false;
+        editor.playbackSpeed=1f;
+        GCS.editorQuickPitchedPlaying=false;
+        plays=editor.Plays;
+        int rebuilds=ReplayPlayer.Rebuilds;
+        Load(replay, null);
+        Seek(target);
+        editor.RemakePath();
+        bool stopped=editor.Selected==304 && editor.Plays==plays && ReplayPlayer.Rebuilds==rebuilds
+            && editor.PathSpeed==1f && !editor.PathQuickPitched;
+        editor.Play();
+        var scheduled=conductor.Schedule();
+        RefreshCurrentLevel();
+        SpectreState.is_playing=true;
+        conductor.Requested=-1;
+        conductor.HitSoundClock=-1;
+        scheduled();
+        bool audio=conductor.HitSoundClock==target;
+        stopped &= GCS.checkpointNum==304 && editor.PathSpeed==1.2f && editor.PathQuickPitched
+            && conductor.Requested==target && ReplayPlayer.Floor==304;
+
+        SpectreState.is_playing=false;
+        conductor.Requested=-1;
+        Seek(target);
+        conductor.Schedule()();
+        Tick(0);
+        bool rejected=State.Cursor==0;
+        GCS.checkpointNum=0;
+        conductor.Schedule()();
+        SpectreState.is_playing=true;
+        ReplayPlayer.FastForward(0);
+        conductor.Schedule()();
+        rejected &= conductor.Requested==-1 && ReplayPlayer.Floor==0;
+
+        Seek(target);
+        var mismatch=conductor.Schedule();
+        GCS.checkpointNum=0;
+        ReplayPlayer.FastForward(0);
+        conductor.Requested=-1;
+        int calls=ADOBase.playerManager[0].planetarySystem.Calls;
+        mismatch();
+        Tick(0.1);
+        bool checkpoint=conductor.Requested==-1 && ReplayPlayer.Floor==0 && State.Cursor==0.1
+            && ADOBase.playerManager[0].planetarySystem.Calls==calls;
+
+        Seek(target);
+        var delayed=conductor.Schedule();
+        var next=conductor.Schedule();
+        conductor.Requested=-1;
+        delayed();
+        next();
+        bool retry=conductor.Requested==-1;
+        bool history=editor.HistoryWrites==0 && editor.changingState==0;
+
+        // A completed seek releases its callback. Play again from the selected floor, then zero.
+        replay.LevelPath="Utopia Garden/main.adofai";
+        editor.customLevel.levelPath="Utopia Garden/MAIN.adofai";
+        Seek(target);
+        conductor.Schedule()();
+        bool replaySpeed=conductor.Requested==target;
+        foreach (int start in new[] {304,0}) {
+            SpectreState.is_playing=false;
+            editor.playMode=false;
+            CancelPendingSeek();
+            editor.Selected=start;
+            editor.Play();
+            conductor.Requested=-1;
+            SpectreState.is_playing=true;
+            conductor.Schedule()();
+            replaySpeed &= editor.PathQuickPitched && editor.PathSpeed==1.2f
+                && GCS.checkpointNum==start && conductor.Requested==-1;
+        }
+
+        bool NativeSpeed() {
+            editor.Play();
+            return !editor.PathQuickPitched && editor.PathSpeed==1f;
+        }
+        SpectreState.is_playing=false;
+        editor.customLevel.levelPath="Other/main.adofai";
+        bool isolated=NativeSpeed();
+        editor.customLevel.levelPath=replay.LevelPath;
+        Settings.ReplayOn=false;
+        isolated &= NativeSpeed();
+        Settings.ReplayOn=true;
+        SpectreState.PlayMode=false;
+        isolated &= NativeSpeed();
+        SpectreState.PlayMode=true;
+        VideoRender.VideoRender.ReplayInputInUse=true;
+        isolated &= NativeSpeed();
+        VideoRender.VideoRender.ReplayInputInUse=false;
+        SpectreState.data=new ReplayData();
+        isolated &= NativeSpeed();
+        SpectreState.data=replay;
+        editor.Play(1.5f);
+        isolated &= editor.PathQuickPitched && editor.PathSpeed==1.5f;
+        Clear();
+        isolated &= NativeSpeed();
+        return new[]{a,b,c,phase,speed,normalSpeed,editorSpeed,won,stopped,rejected,checkpoint,retry,
+            practice,trial,history,audio,other,replaySpeed,isolated};
     }
-}
-public static class Probe {
-    public static bool[] Run() => TimelineController.Probe();
 }
 """;
 }

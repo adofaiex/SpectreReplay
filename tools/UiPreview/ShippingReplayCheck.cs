@@ -333,7 +333,7 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
         var viewer = Type("Features/Replay/Runtime/KeyViewerBridge.cs", "KeyViewerBridge");
         string playback = string.Join("\n", player.Members.OfType<FieldDeclarationSyntax>())
             + "\n" + Method(player, "FastForward") + "\n" + Method(player, "RebuildHeldInputs")
-            + "\n" + Method(player, "SeekToTime") + "\n" + pump;
+            + "\n" + Method(player, "FindFloorAtTime") + "\n" + Method(player, "SeekToTime") + "\n" + pump;
         string clearKeys = Type("Features/Replay/Patches/Patch_InputInjection.cs", "Patch_RDInput")
             .Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "ClearKeys_Postfix")
             .WithAttributeLists(default).ToString();

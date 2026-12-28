@@ -49,7 +49,7 @@ internal static class ReplayAnalyzer
             currentHasStableFloorHash, currentAngles, currentFloors);
     }
 
-    private static bool PathsEqual(string recorded, string current)
+    internal static bool PathsEqual(string recorded, string current)
     {
         if (string.IsNullOrWhiteSpace(recorded) || string.IsNullOrWhiteSpace(current))
             return false;

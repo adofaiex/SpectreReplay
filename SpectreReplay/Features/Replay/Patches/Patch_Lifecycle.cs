@@ -18,15 +18,24 @@ internal static class Patch_TimelineMusicSchedule
 {
     [SpectrePatch(typeof(scrConductor), "StartMusic", PatchType.Prefix)]
     private static void Prefix(scrConductor __instance, ref Action onSongScheduled)
+        => TimelineController.ScheduleSeek(__instance, ref onSongScheduled);
+}
+
+internal static class Patch_TimelineEditorSpeed
+{
+    [SpectrePatch(typeof(scnEditor), nameof(scnEditor.RemakePath), PatchType.Prefix)]
+    internal static void Prefix(scnEditor __instance, bool applyEventsToFloors)
     {
-        Action original = onSongScheduled;
-        int seekGeneration = TimelineController.PendingSeekGeneration;
-        onSongScheduled = () =>
-        {
-            try { original?.Invoke(); }
-            finally { TimelineController.ApplyScheduledSeek(__instance, seekGeneration); }
-        };
+        // Play 调用 RemakePath(false)，编辑谱面时的普通重建不应消耗待跳转请求。
+        if (!applyEventsToFloors) TimelineController.ApplyEditorSpeedBeforePath(__instance);
     }
+}
+
+internal static class Patch_TimelineGameStart
+{
+    [SpectrePatch(typeof(scnGame), nameof(scnGame.Play), PatchType.Prefix)]
+    internal static void Prefix(scnGame __instance, ref int seqID)
+        => TimelineController.ApplyGameStartFloor(__instance, ref seqID);
 }
 
 // ——— scrUIController.WipeToBlack ——————————————————————————
@@ -42,6 +51,7 @@ internal class Patch_SwitchToEditMode
     [SpectrePatch(typeof(scnEditor), "SwitchToEditMode", PatchType.Prefix)]
     internal static void Prefix(scnEditor __instance)
     {
+        TimelineController.CancelPendingSeek();
         Features.VideoRender.VideoRender.CancelForSceneExit();
         // 编辑器试玩过关（LateSave）后退出试玩也走这条路：场景切换的三个
         // case（scnLevelSelect/scnLoading/scnTaroMenu0）在编辑器里永不经过，
@@ -69,7 +79,11 @@ internal class Patch_Restart
 internal class Patch_QuitToMainMenu
 {
     [SpectrePatch(typeof(scrController), "QuitToMainMenu", PatchType.Prefix)]
-    internal static void Prefix(scrController __instance) => StopAll();
+    internal static void Prefix(scrController __instance)
+    {
+        TimelineController.CancelPendingSeek();
+        StopAll();
+    }
 }
 
 // ——— scrController.Start_Rewind ————————————————————————————
@@ -144,6 +158,8 @@ internal class Patch_StartRewind
                 if (RecordMode) TryStartRecording();
                 break;
         }
+        // 拒播后音乐协程可能直接被重开中断，不能等它的回调清理旧跳转。
+        if (!is_playing) TimelineController.CancelPendingSeek();
     }
 
     private static void Reject(string userMessage, string detail = null)

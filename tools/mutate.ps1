@@ -1270,6 +1270,77 @@ switch ($Which) {
         Backup 'Features\VideoRender\Pipeline\VideoRenderJob.cs'
         ReplaceExact 'Features\VideoRender\Pipeline\VideoRenderJob.cs' 'replayEndSong = replayEndSongPosition;' ''
     }
+    'MUT-TL9' {
+        # 普通速度回放不能沿用未启用的旧倍率。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'double speed = speedTrialMode ? replay.SpeedTrail ?? 1.0 : 1.0;' 'double speed = replay.SpeedTrail ?? 1.0;'
+    }
+    'MUT-TL10' {
+        # 编辑器 Play 重写 Ctrl 倍速后，RemakePath 前必须恢复回放倍率。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'editor.playbackSpeed = (float)speed;' 'editor.playbackSpeed = 1f;'
+    }
+    'MUT-TL11' {
+        # 结算后回放已停止，编辑器仍在试玩，跳转要能从选中砖重开。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'bool restart = SpectreState.is_playing || editor != null && editor.playMode;' 'bool restart = SpectreState.is_playing;'
+    }
+    'MUT-TL12' {
+        # 编辑模式仅写 checkpointNum，下一次 Play 会按原选区覆盖它。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'editor.SelectFloor(editor.floors[floor], cameraJump: false);' 'if (restart) editor.SelectFloor(editor.floors[floor], cameraJump: false); else GCS.checkpointNum = floor;'
+    }
+    'MUT-TL13' {
+        # 被拒的开局在回调里遗留请求，时间轴继续忽略 Tick。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceAfter 'Features/Replay/Timeline/TimelineController.cs' 'onSongScheduled = () =>' 'if (pendingSeek == request) pendingSeek = null;' 'if (pendingSeek == request && SpectreState.is_playing) pendingSeek = null;'
+    }
+    'MUT-TL14' {
+        # 只核对回放对象，不检查本次实际起点与目标所在砖。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'if (floor != request.Floor || floor != ReplayPlayer.FindFloorAtTime(target))' 'if (floor < 0 || floor >= ADOBase.lm.listFloors.Count)'
+    }
+    'MUT-TL15' {
+        # 前一次音乐回调尚未到达，同一请求被下一次开局重复接管。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'if (request.Scheduled || !SpectreState.PlayMode || VideoRender.VideoRender.ReplayInputInUse)' 'if (!SpectreState.PlayMode || VideoRender.VideoRender.ReplayInputInUse)'
+    }
+    'MUT-TL16' {
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'GCS.speedTrialMode = speedTrialMode && !GCS.practiceMode;' 'GCS.speedTrialMode = speedTrialMode;'
+    }
+    'MUT-TL17' {
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'GCS.checkpointNum = request.Floor;' '// mutant: leave the reset speed-trial checkpoint'
+    }
+    'MUT-TL18' {
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'using (new SaveStateScope(editor, skipSaving: true))' ''
+    }
+    'MUT-TL19' {
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'conductor.PlayHitTimes();' ''
+    }
+    'MUT-TL20' {
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'request.RestartLevelPath != game.levelPath || ' ''
+    }
+    'MUT-TL21' {
+        # AH30：回放重开时，旧跳转已完成，仍需在重建音乐前恢复倍速。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' 'bool quickPitched = replay.QuickPitched == true;' 'if (pendingSeek == null) return; bool quickPitched = replay.QuickPitched == true;'
+    }
+    'MUT-TL22' {
+        # AH31：在编辑器里换谱后不能沿用上一首的回放倍速。
+        Backup 'Features/Replay/Timeline/TimelineController.cs'
+        ReplaceExact 'Features/Replay/Timeline/TimelineController.cs' '|| !ReplayAnalyzer.PathsEqual(replay.LevelPath, editor.customLevel.levelPath)' ''
+    }
+    'MUT-TL8' {
+        Backup 'Features\Replay\Timeline\TimelineController.cs'
+        # 退回只切模式、不写回本次练习和下一次飙速所需倍率的重启路径。
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'GCS.currentSpeedTrial = recordedSpeed;' '// mutant: preserve reset multiplier'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'GCS.nextSpeedRun = recordedSpeed;' '// mutant: keep the pre-restart multiplier'
+    }
 
     'MUT-TL6' {
         Backup 'Features\Replay\Patches\Patch_InputInjection.cs'
@@ -3488,7 +3559,7 @@ switch ($Which) {
     }
     'MUT-AH13' {
         Backup 'Features\Replay\Timeline\TimelineController.cs'
-        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'pendingSongPosition = target;' 'pendingSongPosition = 0;'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'SongPosition = target,' 'SongPosition = 0,'
     }
     'MUT-AM1' {
         Backup 'Ui\Timeline\TimelineOverlay.cs'
@@ -3496,7 +3567,7 @@ switch ($Which) {
     }
     'MUT-AH14' {
         Backup 'Features\Replay\Timeline\TimelineController.cs'
-        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'if (!ReferenceEquals(requested, SpectreState.data)) return;' 'if (false) return;'
+        ReplaceExact 'Features\Replay\Timeline\TimelineController.cs' 'if (!ReferenceEquals(request.Replay, SpectreState.data)) return;' ''
     }
     'MUT-AM2' {
         Backup 'Features\Replay\Timeline\ReplayTimeline.cs'

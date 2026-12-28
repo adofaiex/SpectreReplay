@@ -11,10 +11,18 @@ namespace SpectreReplay.Features.Replay;
 internal static class TimelineController
 {
     internal static readonly ReplayTimelineState State = new ReplayTimelineState();
-    private static ReplayData pendingReplay;
-    private static double pendingSongPosition;
-    private static int seekRequestGeneration;
-    internal static int PendingSeekGeneration => seekRequestGeneration;
+
+    private sealed class SeekRequest
+    {
+        internal ReplayData Replay;
+        internal double SongPosition;
+        internal int Floor;
+        internal scnEditor Editor;
+        internal string RestartLevelPath;
+        internal bool Scheduled;
+    }
+
+    private static SeekRequest pendingSeek;
 
     internal static bool InputCaptured { get; private set; }
 
@@ -72,8 +80,7 @@ internal static class TimelineController
 
     internal static void Load(ReplayData source, IReadOnlyList<double> floorTimes)
     {
-        seekRequestGeneration++;
-        pendingReplay = null;
+        pendingSeek = null;
         if (source == null)
         {
             State.Clear();
@@ -84,14 +91,13 @@ internal static class TimelineController
 
     internal static void Clear()
     {
-        seekRequestGeneration++;
-        pendingReplay = null;
+        pendingSeek = null;
         State.Clear();
     }
 
     internal static void Tick(double songPosition)
     {
-        if (pendingReplay != null) return;
+        if (pendingSeek != null) return;
         State.SetCursor(songPosition);
         // 循环：选区激活且游标越过终点 → seek 回起点
         if (SelectionActive && SpectreState.is_playing)
@@ -126,109 +132,199 @@ internal static class TimelineController
         State.SetCursor(t);
     }
 
-    /// <summary>
-    /// 拖拽结束/点击后提交 seek。正在回放时通过 scrController.Restart 从目标砖重启；
-    /// Start_Rewind 补丁的 TryStartPlayback 会调 FastForward(GCS.checkpointNum) 对齐回放。
-    /// </summary>
+    /// <summary>提交跳转。结算后回放已经停止，但编辑器可能仍在试玩。</summary>
     internal static bool Seek(double songPosition)
     {
-        if (State.Source == null)
+        pendingSeek = null;
+        if (State.Source == null || !ReferenceEquals(State.Source, SpectreState.data))
             return false;
-        int generation = ++seekRequestGeneration;
-        pendingReplay = null;
+
         double target = State.Index.Clamp(songPosition);
         if (SelectionActive)
             target = ClampToSelection(target);
         State.SetCursor(target);
 
-        var floors = ADOBase.lm?.listFloors;
-        if (floors == null || floors.Count == 0)
-            return false;
+        int floor = ReplayPlayer.FindFloorAtTime(target);
+        if (floor < 0) return false;
+        bool inEditor = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "scnEditor";
+        var editor = inEditor ? ADOBase.editor : null;
+        if (inEditor && editor == null) return false;
 
-        int targetFloor = State.Index.FindFloorIndexAtOrBefore(target);
-        pendingReplay = State.Source;
-        pendingSongPosition = target;
-        GCS.checkpointNum = targetFloor;
-
-        if (!SpectreState.is_playing)
+        var request = new SeekRequest
         {
-            bool sought = ReplayPlayer.SeekToTime(target);
-            if (!sought)
-            {
-                pendingReplay = null;
-                Debug.LogWarning("[SpectreReplay] Timeline seek could not align replay cursors while stopped");
-            }
-            return sought;
+            Replay = State.Source,
+            SongPosition = target,
+            Floor = floor,
+            Editor = editor
+        };
+        pendingSeek = request;
+        if (!inEditor && !SpectreState.is_playing)
+        {
+            GCS.checkpointNum = floor;
+            return true;
         }
 
-        // 通过延迟到下一帧执行，避免在 UI Update 内直接触发场景重载。
-        // **按场景分支**：
-        //   scnEditor → editor.SelectFloor + editor.Play()（不会卸载已载入的关卡）
-        //   scnGame   → scrController.Restart()（游戏内重开，用 checkpointNum 对齐）
-        // 绝对不能在 scnEditor 里调 scrController.Restart()——那会清掉已载入的关卡。
-        int floor = targetFloor;
+        // 脱离 UI 回调再选砖或重启。编辑模式只选砖，等用户按播放才改倍速和按键。
+        bool restart = SpectreState.is_playing || editor != null && editor.playMode;
         MainThread.Defer(() =>
         {
-            if (generation != seekRequestGeneration) return;
-            if (!ReferenceEquals(State.Source, pendingReplay)) return;
+            if (pendingSeek != request || request.Scheduled) return;
+            if (!SpectreState.PlayMode || !ReferenceEquals(request.Replay, SpectreState.data)
+                || VideoRender.VideoRender.ReplayInputInUse)
+            {
+                pendingSeek = null;
+                return;
+            }
             try
             {
-                var fl = ADOBase.lm?.listFloors;
-                if (fl == null || fl.Count == 0)
+                if (inEditor)
                 {
-                    pendingReplay = null;
-                    Debug.LogWarning("[SpectreReplay] Timeline seek canceled: level floors unavailable");
-                    return;
-                }
-                int clamped = Mathf.Clamp(floor, 0, fl.Count - 1);
-                GCS.checkpointNum = clamped;
-
-                string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-                if (sceneName == "scnEditor")
-                {
-                    if (ADOBase.editor == null || ADOBase.editor.floors == null
-                        || ADOBase.editor.floors.Count <= clamped)
-                        throw new InvalidOperationException("editor floor list unavailable");
-                    ADOBase.editor.SelectFloor(ADOBase.editor.floors[clamped], cameraJump: false);
-                    ADOBase.editor.Play();
+                    if (editor == null || editor != ADOBase.editor || editor.floors == null
+                        || editor.floors.Count <= 1 || floor >= editor.floors.Count)
+                        throw new InvalidOperationException("editor floor unavailable");
+                    // Play 按选中砖重写 checkpointNum，提前单写 checkpointNum 无效。
+                    // 时间轴选砖不应写入编辑器撤销栈，也不应清空重做记录。
+                    using (new SaveStateScope(editor, skipSaving: true))
+                        editor.SelectFloor(editor.floors[floor], cameraJump: false);
+                    if (restart) editor.Play();
                 }
                 else
                 {
-                    // scnGame / 其他场景：用游戏自己的 Restart（走 checkpoint 机制）
-                    if (scrController.instance == null)
-                        throw new InvalidOperationException("scrController unavailable");
+                    request.RestartLevelPath = ADOBase.customLevel?.levelPath;
+                    if (scrController.instance == null || ADOBase.editor != null
+                        || string.IsNullOrEmpty(request.RestartLevelPath))
+                        throw new InvalidOperationException("game level unavailable");
+                    ApplyRecordedSpeedForRestart(request.Replay);
                     scrController.instance.Restart();
                 }
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
-                if (generation == seekRequestGeneration) pendingReplay = null;
+                if (pendingSeek == request) pendingSeek = null;
                 Debug.LogWarning("[SpectreReplay] Timeline seek restart failed: " + ex.Message);
             }
         });
         return true;
     }
 
-    // StartMusic rewrites dspTimeSong in a coroutine. Do not consume this in
-    // Start_Rewind: the final music scheduling would overwrite the exact time.
-    internal static void ApplyScheduledSeek(scrConductor conductor, int generation)
+    private static void ApplyRecordedSpeedForRestart(ReplayData replay)
     {
-        if (generation != seekRequestGeneration) return;
-        if (pendingReplay == null || !SpectreState.is_playing || conductor == null) return;
-        ReplayData requested = pendingReplay;
-        double target = pendingSongPosition;
-        pendingReplay = null;
-        if (!ReferenceEquals(requested, SpectreState.data)) return;
+        if (replay == null || replay.SceneName == "scnEditor") return;
+
+        bool speedTrialMode = replay.SpeedTrailMode == true;
+        double speed = speedTrialMode ? replay.SpeedTrail ?? 1.0 : 1.0;
+        if (!(speed > 0.0) || double.IsNaN(speed) || double.IsInfinity(speed)
+            || speed > float.MaxValue)
+            throw new InvalidOperationException("recorded speed trial is invalid");
+
+        float recordedSpeed = (float)speed;
+        // 录像共用 SpeedTrailMode 表示练习或飙速，游戏内两种模式互斥。
+        GCS.speedTrialMode = speedTrialMode && !GCS.practiceMode;
+        GCS.currentSpeedTrial = recordedSpeed;
+        GCS.nextSpeedRun = recordedSpeed;
+    }
+
+    internal static void ApplyGameStartFloor(scnGame game, ref int seqID)
+    {
+        var request = pendingSeek;
+        if (request?.RestartLevelPath == null) return;
+
+        // scrController.Awake 会清零飙速局的检查点。重载完成后，Play 的 seqID
+        // 决定起始砖和特效，WaitForStartCo 则读取 checkpointNum，两者须同时恢复。
+        if (game == null || request.RestartLevelPath != game.levelPath || request.Scheduled
+            || !SpectreState.PlayMode || !ReferenceEquals(request.Replay, SpectreState.data)
+            || VideoRender.VideoRender.ReplayInputInUse || ADOBase.editor != null
+            || request.Floor != ReplayPlayer.FindFloorAtTime(request.SongPosition))
+        {
+            pendingSeek = null;
+            Debug.LogWarning("[SpectreReplay] Timeline seek canceled: level changed during restart");
+            return;
+        }
+        request.RestartLevelPath = null;
+        seqID = request.Floor;
+        GCS.checkpointNum = request.Floor;
+    }
+
+    internal static void ApplyEditorSpeedBeforePath(scnEditor editor)
+    {
+        ReplayData replay = State.Source;
+        if (!Settings.ReplayOn || !SpectreState.PlayMode || replay == null || !ReferenceEquals(replay, SpectreState.data)
+            || editor == null || editor != ADOBase.editor || VideoRender.VideoRender.ReplayInputInUse)
+        {
+            pendingSeek = null;
+            return;
+        }
+
+        var request = pendingSeek;
+        if (request != null && (request.Scheduled || request.Editor != editor
+            || request.Replay != replay || editor.selectedFloorCached != request.Floor))
+            pendingSeek = null;
+
+        // 时间轴请求只用一次。普通播放或重新选砖后，从同一谱面的回放读取倍速，
+        // 起点仍由编辑器决定。Ctrl 播放显式指定的倍率交给原来的开局校验。
+        bool quickPitched = replay.QuickPitched == true;
+        if (pendingSeek == null && (!quickPitched || GCS.editorQuickPitchedPlaying
+            || replay.SceneName != "scnEditor" || editor.customLevel == null
+            || !ReplayAnalyzer.PathsEqual(replay.LevelPath, editor.customLevel.levelPath)))
+            return;
+
+        // Play() 根据当前 Ctrl 状态重写这两个字段。RemakePath 会立即用它们
+        // 推导音乐 pitch，必须在重建前恢复，不能等 Play() 返回或歌曲排程后再改。
+        double speed = quickPitched ? replay.PlaybackSpeed ?? 1.0 : 1.0;
+        if (!(speed > 0.0) || double.IsNaN(speed) || double.IsInfinity(speed)
+            || speed > float.MaxValue)
+            return;
+
+        GCS.editorQuickPitchedPlaying = quickPitched;
+        editor.playbackSpeed = (float)speed;
+    }
+
+    internal static void CancelPendingSeek() => pendingSeek = null;
+
+    // StartMusic 的协程会重写 dspTimeSong。每次跳转只能交给一次开局的音乐回调，
+    // 即便下一局用同一个回放、同一个检查点，也不能继续使用上一局的目标时间。
+    internal static void ScheduleSeek(scrConductor conductor, ref Action onSongScheduled)
+    {
+        var request = pendingSeek;
+        if (request == null) return;
+        if (request.Scheduled || !SpectreState.PlayMode || VideoRender.VideoRender.ReplayInputInUse)
+        {
+            pendingSeek = null;
+            return;
+        }
+        request.Scheduled = true;
+        Action original = onSongScheduled;
+        onSongScheduled = () =>
+        {
+            try
+            {
+                original?.Invoke();
+                if (pendingSeek == request) ApplyScheduledSeek(conductor, request);
+            }
+            finally
+            {
+                if (pendingSeek == request) pendingSeek = null;
+            }
+        };
+    }
+
+    private static void ApplyScheduledSeek(scrConductor conductor, SeekRequest request)
+    {
+        if (!SpectreState.is_playing || conductor == null || VideoRender.VideoRender.ReplayInputInUse) return;
+        if (!ReferenceEquals(request.Replay, SpectreState.data)) return;
         try
         {
-            conductor.ScrubMusicToTime(target);
-            // ScrubMusicToTime sets lastHit to target, but checkpoint Scrub left
-            // the planets wound back for its countdown. Restore both anchors:
-            // changing only the music clock leaves replay judgment on that tile.
+            double target = request.SongPosition;
             int floor = GCS.checkpointNum;
-            var floors = ADOBase.lm?.listFloors;
-            if (floors == null || floor < 0 || floor >= floors.Count)
-                throw new InvalidOperationException("replay seek floor unavailable after music scheduling");
+            if (floor != request.Floor || floor != ReplayPlayer.FindFloorAtTime(target))
+            {
+                Debug.LogWarning("[SpectreReplay] Timeline seek canceled: target floor=" + request.Floor
+                    + " checkpoint=" + floor);
+                return;
+            }
+            var floors = ADOBase.lm.listFloors;
+            conductor.ScrubMusicToTime(target);
+            // ScrubMusicToTime 把 lastHit 设成目标时间，判定和行星的相位仍要从入砖时算起。
             foreach (scrPlayer player in ADOBase.playerManager)
             {
                 player.lastHit = floors[floor].entryTime;
@@ -237,15 +333,14 @@ internal static class TimelineController
             if (!ReplayPlayer.SeekToTime(target))
                 throw new InvalidOperationException("replay seek cursors unavailable after music scheduling");
             State.SetCursor(target);
+            // 游戏原先按检查点预卷时间安排拍打音。精确定位改变了 DSP 起点。
+            conductor.PlayHitTimes();
         }
         catch (Exception ex)
         {
             Debug.LogError("[SpectreReplay] Timeline scheduled seek failed: " + ex);
         }
     }
-
-    internal static void ApplyScheduledSeek(scrConductor conductor)
-        => ApplyScheduledSeek(conductor, seekRequestGeneration);
 
     /// <summary>把时间钳制到选区范围内。</summary>
     private static double ClampToSelection(double time)

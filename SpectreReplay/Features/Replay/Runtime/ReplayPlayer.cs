@@ -278,19 +278,11 @@ internal static class ReplayPlayer
 
     }
 
-    /// <summary>
-    /// 从任意歌曲时间继续回放。按键游标按时间二分，命中游标按目标砖块对齐。
-    /// </summary>
-    internal static bool SeekToTime(double targetSongPosition)
+    // 重建关卡前后都用游戏的实际砖时间。首次开播前时间轴索引可能还没有楼层。
+    internal static int FindFloorAtTime(double target)
     {
-        if (data == null || ADOBase.lm == null || ADOBase.lm.listFloors == null)
-            return false;
-
-        double target = targetSongPosition;
-        if (double.IsNaN(target) || double.IsInfinity(target))
-            target = 0.0;
-
-        var floors = ADOBase.lm.listFloors;
+        var floors = ADOBase.lm?.listFloors;
+        if (floors == null || floors.Count == 0) return -1;
         int targetFloor = 0;
         for (int i = 0; i < floors.Count; i++)
         {
@@ -300,6 +292,21 @@ internal static class ReplayPlayer
                 break;
         }
 
+        return targetFloor;
+    }
+
+    /// <summary>
+    /// 从任意歌曲时间继续回放。按键游标按时间二分，命中游标按目标砖块对齐。
+    /// </summary>
+    internal static bool SeekToTime(double targetSongPosition)
+    {
+        if (data == null) return false;
+        double target = targetSongPosition;
+        if (double.IsNaN(target) || double.IsInfinity(target))
+            target = 0.0;
+
+        int targetFloor = FindFloorAtTime(target);
+        if (targetFloor < 0) return false;
         FastForward(targetFloor);
 
         int keyIndex = 0;
