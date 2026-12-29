@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Não foi possível gravar o arquivo.",
     "playback.keybd.section": "Som de teclado desta gravação",
     "playback.keybd.volume": "Volume do som",
-    "playback.keybd.volume.tip": "Altera apenas o volume do som de teclado desta gravação (0-100%). Vale na hora ao arrastar; clique em «Salvar no arquivo» para manter.",
+    "playback.keybd.volume.tip": "Altera apenas o volume do som de teclado desta gravação (0-200%). Vale na hora ao arrastar; clique em «Salvar no arquivo» para manter.",
     "playback.keybd.mute": "Silenciar",
     "playback.keybd.mute.tip": "Silencia apenas o teclado desta gravação; a música continua. Mover o volume não tira o silêncio.",
     "playback.keybd.offset": "Deslocamento",

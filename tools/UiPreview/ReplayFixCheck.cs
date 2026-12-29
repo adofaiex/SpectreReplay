@@ -40,12 +40,17 @@ internal static class ReplayFixCheck
             .Replace("__SYNC__", string.Join("\n", members.OfType<FieldDeclarationSyntax>()) + "\n"
                 + Method(patches, "SyncKeyboardSound") + "\n" + Method(patches, "RefreshKeyboardTail"))
             .Replace("__PLAY__", Method("State/WavLoader.cs", "Play_keybdsound"))
-            .Replace("__STOP__", Method("State/WavLoader.cs", "Stop_keybdsound"));
+            .Replace("__STOP__", Method("State/WavLoader.cs", "Stop_keybdsound"))
+            .Replace("__WAV_VOLUME__", Method("State/WavLoader.cs", "SetKeyboardVolume"))
+            .Replace("__WAV_RESET__", Method("State/WavLoader.cs", "reset"))
+            .Replace("__RECORDED_FILTER__", CSharpSyntaxTree.ParseText(Read("State/WavLoader.cs")).GetRoot()
+                .DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.Text == "RecordedKeybdGain").ToString());
         var sounds = Directory.GetFiles(Path.Combine(Driver.ProjectDir, "Features/Replay/KeySounds"), "*.wav")
             .Select(path => new Microsoft.CodeAnalysis.ResourceDescription("SpectreReplay.KeySounds." + Path.GetFileName(path),
                 () => File.OpenRead(path), true));
         return RenderRepairCheck.RunFixtureWithResources("ReplayFix", new[] { typeof(Newtonsoft.Json.Linq.JObject).Assembly.Location }, sounds, code,
             Read("State/AtomicFile.cs"), Read("Features/Replay/Codec/KeybdAudioCodec.cs"),
+            Read("Features/Replay/Codec/WavAudioTransform.cs"),
             Read("Features/Replay/Runtime/KeySoundProfiles.cs"),
             Read("Features/Replay/Runtime/KeySoundBank.cs"), Read("Features/Replay/Runtime/KeySoundCapture.cs"),
             Read("State/AudioRecorder.cs"), Read("State/RecordingStop.cs"),
@@ -69,6 +74,7 @@ using SpectreReplay;
 using SpectreReplay.Features.Compat;
 using SpectreReplay.Features.Replay;
 using UnityEngine;
+using Object = UnityEngine.Object;
 using static SpectreReplay.SpectreState;
 
 public static class RenderRepairFixture_ReplayFix
@@ -82,6 +88,7 @@ public static class RenderRepairFixture_ReplayFix
         CheckMicrophone();
         CheckPlayback();
         CheckEndOfPlayback();
+        CheckRecordedVolume();
         CheckAnalyzer();
         CheckKeySounds();
         return results.ToArray();
@@ -405,6 +412,16 @@ public static class RenderRepairFixture_ReplayFix
         PlaybackPage.Draw("playback.keybd.reset");
         Check(adjusted && muted && resumed && silent && Near(source.volume, 1) && !is_playing,
             $"RFIX09V 结算后尾音响应音量、静音、解除静音和重置，调音={adjusted}，静音={muted}");
+        double tailPosition = source.time;
+        PlaybackPage.Draw("playback.keybd.volume", 200);
+        bool louderTail = source.volume == 1 && RecordedKeybdGain.Boost == 2f
+            && data.KeybdPrefs.Volume == 20 && source.isPlaying && Near(source.time, tailPosition);
+        PlaybackPage.Draw("playback.keybd.mute", 1);
+        bool quietTail = source.volume == 0;
+        PlaybackPage.Draw("playback.keybd.mute", 0);
+        Check(louderTail && quietTail && RecordedKeybdGain.Boost == 2f && source.volume == 1
+            && Near(source.time, tailPosition),
+            "RK-VOLUME-TAIL 录音尾音支持200%、静音及恢复，调节音量保留播放进度");
         PlaybackPage.Draw("playback.stop");
         Check(visible && !source.isPlaying && !PlaybackPage.Draw(null) && SpectreAPI.stops == 1,
             "RFIX09U 回放页可停止长尾音且只归还一次输入");
@@ -929,6 +946,55 @@ public static class RenderRepairFixture_ReplayFix
         AudioSettings.dspTime = 0;
     }
 
+    static void CheckRecordedVolume()
+    {
+        var oldData = data;
+        try
+        {
+            WavLoader.musicSource = null;
+            GameObject.AddedComponents.Clear();
+            WavLoader.reset();
+            bool attached = GameObject.AddedComponents.Contains(typeof(RecordedKeybdGain));
+            var source = WavLoader.musicSource;
+            WavLoader.loaded_clip = new AudioClip { length = 2 };
+            data = new ReplayData { KeybdSoundStartTick = 0 };
+            HasKeybdSound = true;
+            Settings.KeySoundMode = 0;
+            Settings.MicrophoneOffset = 0;
+            scrConductor.currentPreset.inputOffset = 0;
+            ADOBase.conductor = new scrConductor { songposition_minusi = 0.2 };
+            ADOBase.conductor.song.pitch = 1;
+            PlaybackPage.GlobalVolume(200);
+            Patch_PlayerControlUpdate.Sync();
+            double position = source.time;
+            var input = new[] { 0.1f, -0.2f, 0.8f, -1f, 1.5f, float.NaN };
+            var filter = new RecordedKeybdGain();
+            filter.OnAudioFilterRead(input, 2);
+            bool boosted = RecordedKeybdGain.Boost == 2f && source.volume == 1 && source.isPlaying
+                && input[0] > 0.19f && input[1] < -0.35f
+                && input.All(f => float.IsFinite(f) && Math.Abs(f) <= 1f);
+            PlaybackPage.GlobalVolume(100);
+            Patch_PlayerControlUpdate.Sync();
+            var original = new[] { 0.1f, -0.2f, 0.8f };
+            var unchanged = (float[])original.Clone();
+            filter.OnAudioFilterRead(unchanged, 1);
+            bool normal = source.volume == 1 && RecordedKeybdGain.Boost == 1
+                && unchanged.SequenceEqual(original) && Near(source.time, position);
+            PlaybackPage.Draw("playback.keybd.volume", 50);
+            Patch_PlayerControlUpdate.Sync();
+            Check(attached && boosted && normal && source.volume == 0.5f && RecordedKeybdGain.Boost == 1
+                && Near(source.time, position),
+                "RK-VOLUME-LIVE 录音挂载音频滤波器，200%实际增响，100/50%保持旧行为且不重启音源");
+        }
+        finally
+        {
+            WavLoader.Stop_keybdsound();
+            Settings.KeybdSoundVolume = 10;
+            WavLoader.SetKeyboardVolume(1);
+            data = oldData;
+        }
+    }
+
     static void CheckSamples()
     {
         string directory = Directory.CreateTempSubdirectory("key-samples-").FullName;
@@ -1159,10 +1225,14 @@ namespace SpectreReplay
     {
         public static AudioClip loaded_clip;
         public static AudioSource musicSource = new();
+        public static GameObject audioGO;
         public static void ClearLoadedClip() => loaded_clip = null;
         __PLAY__
         __STOP__
+        __WAV_VOLUME__
+        __WAV_RESET__
     }
+    __RECORDED_FILTER__
 }
 namespace SpectreReplay.Features.Replay
 {
@@ -1207,10 +1277,12 @@ namespace UnityEngine
         public HideFlags hideFlags;
         private readonly string name;
         public static object AudioCleanup;
+        public static readonly List<Type> AddedComponents = new();
         public GameObject(string name) { this.name = name; }
         public T AddComponent<T>() where T : new()
         {
             var component = new T();
+            AddedComponents.Add(typeof(T));
             if (name == "SpectreReplay.AudioCleanup") AudioCleanup = component;
             return component;
         }

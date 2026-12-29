@@ -52,7 +52,7 @@ namespace UiPreview
         private static int RoundTrip()
         {
             int fail = 0;
-            fail += RoundTripOne("⑴a 只有音量", new KeybdPrefs { HasVolume = true, Volume = 7 });
+            fail += RoundTripOne("⑴a 只有音量（200%）", new KeybdPrefs { HasVolume = true, Volume = 20 });
             fail += RoundTripOne("⑴b 只有偏移", new KeybdPrefs { HasOffset = true, OffsetMs = -120 });
             fail += RoundTripOne("⑴c 只有静音", new KeybdPrefs { IsMuted = true });
             fail += RoundTripOne("⑴d 音量+偏移", new KeybdPrefs

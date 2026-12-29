@@ -27,6 +27,7 @@ internal static class AudioRepairCheck
         OddChunkAndPadding();
         WavParserBehavior();
         VolumeOffsetMuteStereo();
+        RecordedVolume200();
         ExportBoundaryBehavior();
         MemoryBackedExportBehavior();
         MicrophoneFallback();
@@ -59,10 +60,12 @@ internal static class AudioRepairCheck
                     var previous = new FakeClip(); var next = new FakeClip();
                     loaded_clip = previous; musicSource = new FakeSource { clip = previous, isPlaying = true };
                     ReplaceLoadedClip(next);
-                    return previous.Destroyed && musicSource.Stopped && musicSource.clip == null && loaded_clip == next;
+                    return previous.Destroyed && musicSource.Stopped && musicSource.clip == null && loaded_clip == next
+                        && RecordedKeybdGain.Boost == 1f;
                 }
                 }
                 class FakeClip { public bool Destroyed; }
+                static class RecordedKeybdGain { public static float Boost = 2f; }
                 class FakeSource { public FakeClip clip; public bool isPlaying, Stopped; public void Stop() { isPlaying = false; Stopped = true; } }
                 static class FakeObject { public static void Destroy(FakeClip clip) { clip.Destroyed = true; } }
                 static class Debug { public static void LogError(string value) { } }
@@ -315,6 +318,16 @@ namespace SpectreReplay.Features.Replay
                 && BitConverter.ToInt16(early, 2) == 1000
                 && BitConverter.ToInt16(early, 4) == -1000;
 
+            loaded.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 20 };
+            byte[] expectedBoost = { 205, 7, 51, 248, 138, 15, 118, 240 };
+            volumeAndOffsetApplied &= ExportKeybdSound(loaded, out string boostedPath, out _)
+                && DataBytes(File.ReadAllBytes(boostedPath)).SequenceEqual(expectedBoost);
+            loaded.KeybdPrefs = default;
+            Settings.KeybdSoundVolume = 20;
+            volumeAndOffsetApplied &= ExportKeybdSound(loaded, out string globalBoostedPath, out _)
+                && DataBytes(File.ReadAllBytes(globalBoostedPath)).SequenceEqual(expectedBoost);
+            Settings.KeybdSoundVolume = 10;
+
             AudioRecorder.VerificationResult = false;
             var badHash = new ReplayData
             {
@@ -392,7 +405,7 @@ public static class ADOBase { public static scrConductor conductor; }
                 Check(results[1], "AR26 实际内存装载验证/clip 成功后缓存 WAV", "");
                 Check(results[2], "AR27 调用方后续修改输入数组不污染缓存", "");
                 Check(results[3], "AR33 只有文件名的旧回放仍能装载合法 WAV", "");
-                Check(results[4], "AR28 缓存 WAV 导出真实应用回放音量与偏移", "");
+                Check(results[4], "AR28 缓存 WAV 导出真实应用0–200%回放音量与偏移", "");
                 Check(results[5], "AR29 缓存 WAV 导出真实应用回放静音覆盖", "");
                 Check(results[6], "AR30 哈希验证失败时清除且不缓存内存 WAV", "");
                 Check(results[7], "AR31 clip 创建失败时不缓存内存 WAV", "");
@@ -426,6 +439,80 @@ public static class ADOBase { public static scrConductor conductor; }
         Check(pcm != null && pcm.Length == 4 && ReadI16(pcm, 0) == 1000
             && ReadI16(pcm, 2) == -1000,
             "④ odd chunk 后的 PCM 完整保留", "");
+    }
+
+    private static void RecordedVolume200()
+    {
+        foreach (var (bits, floating) in new[] { (8, false), (16, false), (24, false), (32, false), (32, true) })
+        {
+            int width = bits / 8;
+            double fullScale = Math.Pow(2, bits - 1);
+            double[] values = { -1, -0.75, -0.25, 0, 0.25, 0.75, floating ? 1 : 1 - 1 / fullScale };
+            if (floating) values = values.Concat(new[] { double.NaN, double.PositiveInfinity, 2d, -2d }).ToArray();
+            int length = values.Length * width;
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
+            writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+            writer.Write(36 + length + (length & 1));
+            writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+            writer.Write(16);
+            writer.Write((ushort)(floating ? 3 : 1));
+            writer.Write((ushort)1);
+            writer.Write(1000);
+            writer.Write(1000 * width);
+            writer.Write((ushort)width);
+            writer.Write((ushort)bits);
+            writer.Write(Encoding.ASCII.GetBytes("data"));
+            writer.Write(length);
+            foreach (double value in values)
+            {
+                if (floating) writer.Write((float)value);
+                else
+                {
+                    long encoded = (long)Math.Round(value * fullScale, MidpointRounding.AwayFromZero);
+                    if (bits == 8) writer.Write((byte)(encoded + 128));
+                    else for (int b = 0; b < width; b++) writer.Write((byte)(encoded >> (8 * b)));
+                }
+            }
+            if ((length & 1) != 0) writer.Write((byte)0);
+            byte[] input = stream.ToArray();
+            double[] ReadSamples(byte[] wav)
+            {
+                byte[] samples = FirstData(wav);
+                var decoded = new double[samples.Length / width];
+                for (int i = 0; i < decoded.Length; i++)
+                {
+                    int offset = i * width;
+                    if (floating) decoded[i] = BitConverter.ToSingle(samples, offset);
+                    else if (bits == 8) decoded[i] = (samples[offset] - 128) / fullScale;
+                    else
+                    {
+                        long raw = 0;
+                        for (int b = 0; b < width; b++) raw |= (long)samples[offset + b] << (8 * b);
+                        if ((raw & (1L << (bits - 1))) != 0) raw -= 1L << bits;
+                        decoded[i] = raw / fullScale;
+                    }
+                }
+                return decoded;
+            }
+            bool identity = WavAudioTransform.TryApply(input, 10, 0, false, out var normal, out var normalError);
+            bool raised = WavAudioTransform.TryApply(input, 20, 0, false, out var loud, out var loudError);
+            bool reduced = WavAudioTransform.TryApply(input, 5, 0, false, out var half, out var halfError);
+            bool muted = WavAudioTransform.TryApply(input, 20, 0, true, out var mute, out var muteError);
+            double[] loudSamples = raised ? ReadSamples(loud) : Array.Empty<double>();
+            double[] halfSamples = reduced ? ReadSamples(half) : Array.Empty<double>();
+            double tolerance = floating ? 0.000001 : 1 / fullScale;
+            bool boosted = loudSamples.Length == values.Length
+                && Math.Abs(loudSamples[4] - 0.4588314677411235) <= tolerance
+                && Math.Abs(loudSamples[5] - 0.914991421995628) <= tolerance
+                && Math.Abs(loudSamples[2] + loudSamples[4]) <= tolerance
+                && loudSamples.All(s => double.IsFinite(s) && Math.Abs(s) <= 1);
+            Check(identity && normal.SequenceEqual(input) && raised && boosted
+                && reduced && halfSamples.Length == values.Length && Math.Abs(halfSamples[4] - 0.125) <= tolerance
+                && muted && ReadSamples(mute).All(s => s == 0),
+                $"AR42-{(floating ? "FLOAT" : "PCM")}{bits} 录音200%增响并限幅，100%原样、50%兼容、200%可静音",
+                string.Join("; ", new[] { normalError, loudError, halfError, muteError }));
+        }
     }
 
     private static void VolumeOffsetMuteStereo()
@@ -687,7 +774,7 @@ public static class ADOBase { public static scrConductor conductor; }
             && wav.Contains("Object.Destroy(previous)", StringComparison.Ordinal)
             && wav.Contains("ReplaceLoadedClip", StringComparison.Ordinal),
             "⑯ 替换/卸载先停 source、清引用、Destroy 动态 clip", "");
-        Check(patch.Contains("WavLoader.musicSource.volume = effectiveVolume;", StringComparison.Ordinal)
+        Check(patch.Contains("WavLoader.SetKeyboardVolume(effectiveVolume);", StringComparison.Ordinal)
             && patch.Contains("effectiveOffsetMs", StringComparison.Ordinal)
             && patch.Contains("if (offsetChanged ||", StringComparison.Ordinal),
             "⑰ 播放每帧应用 volume，offset 改变强制重定位", "");

@@ -718,7 +718,7 @@ public static class ConfigManager
                     Settings.WindowWOverride = ints.Value<float?>("window_w") ?? Settings.WindowWOverride;
                     Settings.WindowHOverride = ints.Value<float?>("window_h") ?? Settings.WindowHOverride;
                     Settings.CancelSaveButton = ints.Value<int?>("cancel_save_button") ?? Settings.CancelSaveButton;
-                    Settings.KeybdSoundVolume = ints.Value<int?>("KeybdSoundVolume") ?? Settings.KeybdSoundVolume;
+                    Settings.KeybdSoundVolume = Mathf.Clamp(ints.Value<int?>("KeybdSoundVolume") ?? Settings.KeybdSoundVolume, 0, 20);
                     Settings.KeySoundMode = Mathf.Clamp(ints.Value<int?>("KeySoundMode") ?? Settings.KeySoundMode, 0, 2);
                     Settings.KeySoundStyle = Mathf.Clamp(ints.Value<int?>("KeySoundStyle") ?? Settings.KeySoundStyle, 0, 6);
                     Settings.KeySoundVolume = Mathf.Clamp(ints.Value<int?>("KeySoundVolume") ?? Settings.KeySoundVolume, 0, 200);

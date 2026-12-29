@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "ファイルの書き込みに失敗しました。",
     "playback.keybd.section": "このリプレイのキーボード音",
     "playback.keybd.volume": "音量",
-    "playback.keybd.volume.tip": "このリプレイのキーボード音の音量だけを変えます(0～100%)。ドラッグ中はすぐ反映されますが、残すには「リプレイファイルに保存」を押してください。",
+    "playback.keybd.volume.tip": "このリプレイのキーボード音の音量だけを変えます(0～200%)。ドラッグ中はすぐ反映されますが、残すには「リプレイファイルに保存」を押してください。",
     "playback.keybd.mute": "ミュート",
     "playback.keybd.mute.tip": "このリプレイのキーボード音だけを消します(曲はそのまま)。ミュート中に音量を動かしてもミュートは解除されません。",
     "playback.keybd.offset": "タイミング調整",

@@ -324,6 +324,13 @@ $followupExpected = @{
     'MUT-KS-VOLUME-GAIN' = 'KS-VOLUME-BOOST'
     'MUT-KS-VOLUME-CACHE' = 'KS-VOLUME-PREVIEW'
     'MUT-KS-VOLUME-CONFIG' = 'KS-CONFIG'
+    'MUT-RK-VOLUME-LIVE' = 'RK-VOLUME-LIVE'
+    'MUT-RK-VOLUME-TAIL' = 'RK-VOLUME-TAIL'
+    'MUT-RK-VOLUME-GAIN' = 'AR42'
+    'MUT-RK-VOLUME-EXPORT' = 'AR28'
+    'MUT-RK-VOLUME-CONFIG' = 'KS-CONFIG'
+    'MUT-RK-VOLUME-PREFS' = '⑴a'
+    'MUT-RK-VOLUME-RESET' = 'AR21'
     'MUT-KS-FORCE' = 'KS-FORCE'
     'MUT-KS-FORCE-LINEAR' = 'KS-FORCE-LINEAR'
     'MUT-UI-RF-WINDOW-LIVE' = 'UI-WINDOW-LIVE'
@@ -489,6 +496,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-RANGE[123]$' { 'all'; break }
         '^MUT-V(CONVERT|OUTPUT)' { 'output'; break }
         '^MUT-(TOOLING|RECORD|AUDIO-FAULT|API-BLOCK)' { 'all'; break }
+        '^MUT-RK-VOLUME-' { 'all'; break }
         '^MUT-(TIMING1|TIMING2|TIMING3|CLOUD1|CLOUD2|CLOUD3|CLOUD4|WAVRATE1|ATOMIC1|CURSOR1|RIBRIDGE1|ASYNCFIELD1|INJECTTAKEOVER1|ASYNCFALLBACK1|ASYNCQUEUE1|ASYNCRELEASE1|ASYNCRELEASE2|ASYNCREALINPUT1|ASYNCEDGE1|ASYNCINFLIGHT1|ASYNCINJECTEX1|KEYSAMPLEFAIL1|UNITYEVENTLOCK1|ASYNCENABLED1|ISUP1|ISUP2|ISUP3|NOSOUND1|LDR32|MAINTHREAD1|MAINTHREAD2|AUDIOTRACK1)$' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
@@ -7501,6 +7509,36 @@ switch ($Which) {
         Backup 'State/ConfigManager.cs'
         ReplaceExact 'State/ConfigManager.cs' '?? Settings.KeySoundVolume, 0, 200);' '?? Settings.KeySoundVolume, 0, 100);'
     }
+    'MUT-RK-VOLUME-LIVE' {
+        Backup 'State/WavLoader.cs'
+        ReplaceExact 'State/WavLoader.cs' 'samples[i] = (float)WavAudioTransform.ApplyGain(samples[i], gain);' 'samples[i] = samples[i];'
+    }
+    'MUT-RK-VOLUME-TAIL' {
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Playback.cs' 'WavLoader.SetKeyboardVolume(prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 20) / 10f);' 'WavLoader.SetKeyboardVolume(prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 10) / 10f);'
+    }
+    'MUT-RK-VOLUME-GAIN' {
+        Backup 'Features/Replay/Codec/WavAudioTransform.cs'
+        ReplaceExact 'Features/Replay/Codec/WavAudioTransform.cs' 'return sample * gain / Math.Sqrt(1.0 + (gain * gain - 1.0) * sample * sample);' 'return sample * gain;'
+    }
+    'MUT-RK-VOLUME-EXPORT' {
+        Backup 'Features/Replay/Runtime/ReplayManager.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' 'int volumeStep = Math.Max(0, Math.Min(20,' 'int volumeStep = Math.Max(0, Math.Min(10,'
+    }
+    'MUT-RK-VOLUME-CONFIG' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' '?? Settings.KeybdSoundVolume, 0, 20);' '?? Settings.KeybdSoundVolume, 0, 10);'
+    }
+    'MUT-RK-VOLUME-PREFS' {
+        Backup 'Features/Replay/Codec/ReplayEncoder.cs'
+        ReplaceExact 'Features/Replay/Codec/ReplayEncoder.cs' 'w.Write(prefs.HasVolume ? prefs.Volume : 0);' 'w.Write(prefs.HasVolume ? System.Math.Min(10, prefs.Volume) : 0);'
+    }
+    'MUT-RK-VOLUME-RESET' {
+        Backup 'State/WavLoader.cs'
+        $beforeReset = [string]::Join([char]10, @('        RecordedKeybdGain.Boost = 1f;', '        AudioClip previous = loaded_clip;'))
+        $afterReset = [string]::Join([char]10, @('        RecordedKeybdGain.Boost = 2f;', '        AudioClip previous = loaded_clip;'))
+        ReplaceExact 'State/WavLoader.cs' $beforeReset $afterReset
+    }
     'MUT-KS-FORCE' {
         # 忽略力度变化。
         Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
@@ -7816,7 +7854,10 @@ if ($Which -match '^MUT-TOOLING-') {
         exit 2
     }
     $runArgs = @('--no-build', '-c', 'Release')
-    if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
+    if ($Which -eq 'MUT-RK-VOLUME-PREFS') { $runArgs += @() }
+    elseif ($Which -eq 'MUT-RK-VOLUME-CONFIG') { $runArgs += @('--', '--key-sounds') }
+    elseif ($Which -match '^MUT-RK-VOLUME-') { $runArgs += @('--', '--replay-fixes') }
+    elseif ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
     elseif ($Which -match '^MUT-RFIX13-' -or $Which -eq 'MUT-HELDVIEW') { $runArgs += @('--', '--replay-input') }
     elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
     elseif ($Which -match '^MUT-KS-') { $runArgs += @('--', '--key-sounds') }
@@ -7862,6 +7903,14 @@ if ($followupExpected.ContainsKey($Which) -and -not $ExpectGreen -and $bad.Count
     if ($targetHits.Count -eq 0) {
         Write-Host ('✗ 其他检查变红，但未命中目标断言 ' + $followupExpected[$Which]) -ForegroundColor Red
         exit 2
+    }
+    if ($Which -eq 'MUT-RK-VOLUME-GAIN') {
+        foreach ($format in @('PCM8', 'PCM16', 'PCM24', 'PCM32', 'FLOAT32')) {
+            if (@($targetHits | Where-Object { $_ -match ('\bAR42-' + $format + '\b') }).Count -eq 0) {
+                Write-Host ('✗ 未命中音频格式增益断言 AR42-' + $format) -ForegroundColor Red
+                exit 2
+            }
+        }
     }
     foreach ($hit in $targetHits) { Write-Host ('TARGET-HIT ' + $hit.Trim()) }
 }

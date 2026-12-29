@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Fișierul nu a putut fi scris.",
     "playback.keybd.section": "Sunetele de tastatură ale acestei reluări",
     "playback.keybd.volume": "Volum",
-    "playback.keybd.volume.tip": "Schimbă doar volumul sunetelor de tastatură ale acestei reluări (0-100 %). Se aplică imediat la tragere; pentru a păstra, apasă apoi Salvează.",
+    "playback.keybd.volume.tip": "Schimbă doar volumul sunetelor de tastatură ale acestei reluări (0-200 %). Se aplică imediat la tragere; pentru a păstra, apasă apoi Salvează.",
     "playback.keybd.mute": "Fără sunet",
     "playback.keybd.mute.tip": "Mut doar tastatura acestei reluări; muzica continuă. Modificarea volumului nu anulează mut.",
     "playback.keybd.offset": "Decalaj",

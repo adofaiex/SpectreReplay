@@ -382,10 +382,10 @@ internal class Patch_PlayerControlUpdate
         // 时间压缩 n 倍（倍速谱面键盘声提前跑完、音调变尖），两个 offset 也只在真实时间域有效
         // 单回放的覆盖值优先，没有才用全局设置（「回放文件优先、本地配置兜底」）。
         // 偏移是**替换**不是叠加：覆盖值就是这一份该用的偏移，再叠一次全局偏移
-        // 会让调好的人反复对不上。音量单位 0..10（10 = 满），与全局设置同量纲。
+        // 会让调好的人反复对不上。音量单位 0..20（10 = 100%），与全局设置同量纲。
         KeybdPrefs prefs = data.KeybdPrefs;
         int volumeStep = Mathf.Clamp(
-            prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume, 0, 10);
+            prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume, 0, 20);
 
         // 输入泵运行时可以在解除静音后重新定位。最后一帧必须交给音频时钟继续走。
         if (!finishing && (prefs.IsMuted || volumeStep <= 0))
@@ -410,8 +410,7 @@ internal class Patch_PlayerControlUpdate
 
         float effectiveVolume = prefs.IsMuted ? 0f : volumeStep / 10f;
         // volume 是实时设置：播放已经开始时也必须更新，不能只在 Play 时写一次。
-        if (Math.Abs(WavLoader.musicSource.volume - effectiveVolume) > 0.0001f)
-            WavLoader.musicSource.volume = effectiveVolume;
+        WavLoader.SetKeyboardVolume(effectiveVolume);
         if (finishing && num < 0f && num >= -1f && conductor.songposition_minusi >= keybdStartTick)
         {
             // 短录音可能在最后一击之后才应起播。输入泵已结束，交由音频时钟调度。
@@ -456,7 +455,7 @@ internal class Patch_PlayerControlUpdate
             {
                 // 拖动滑条暂时越界时，保留上一次有效排程的寿命。调回可听区间时
                 // 仍可定位，手动停止、换局或自然播完则照常由 isPlaying 终止。
-                source.volume = 0f;
+                WavLoader.SetKeyboardVolume(0f);
                 return;
             }
 
@@ -467,6 +466,6 @@ internal class Patch_PlayerControlUpdate
             else source.Play();
         }
         int volume = prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume;
-        source.volume = prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 10) / 10f;
+        WavLoader.SetKeyboardVolume(prefs.IsMuted ? 0f : Mathf.Clamp(volume, 0, 20) / 10f);
     }
 }

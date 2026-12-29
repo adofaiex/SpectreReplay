@@ -1048,19 +1048,19 @@ namespace SpectreReplay.Pages
             // 算），再拖一下数值就从那个越界位置往回跳。夹的只是**显示值**，
             // 不回写文件——玩家没动过就不该被悄悄改掉。
             KeybdPrefs vol = data.KeybdPrefs;
-            // 滑条量程就是 0..100（百分比），内部只存 0..10 档 —— 两端折算一次，
+            // 滑条量程就是 0..200（百分比），内部只存 0..20 档 —— 两端折算一次，
             // 右侧那个**可编辑**的数值框才不会被玩家当成百分比输错（框里的数
             // 与显示的单位必须同量纲，否则输入 "50" 会被夹成满音量）。
             OnGui.RowSlider("playback.keybd.volume",
-                (vol.HasVolume ? Mathf.Clamp(vol.Volume, 0, 10) : Mathf.Clamp(KeybdSoundVolume, 0, 10)) * 10f,
-                0f, 100f,
+                (vol.HasVolume ? Mathf.Clamp(vol.Volume, 0, 20) : Mathf.Clamp(KeybdSoundVolume, 0, 20)) * 10f,
+                0f, 200f,
                 v => ((int)v) + " %", v =>
                 {
                     KeybdPrefs p = data.KeybdPrefs;
                     // 拖动即视为「这一份自己说了算」：只改 Volume 不置 HasVolume
                     // 的话，播放侧仍读全局值，滑条动了却听不出变化。
                     p.HasVolume = true;
-                    p.Volume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 10);
+                    p.Volume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 20);
                     data.KeybdPrefs = p;
                 });
 

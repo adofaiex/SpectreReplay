@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Impossible d'écrire le fichier.",
     "playback.keybd.section": "Sons de clavier de ce replay",
     "playback.keybd.volume": "Volume sonore",
-    "playback.keybd.volume.tip": "Règle uniquement le volume des sons de clavier de ce replay (0-100 %). S'applique pendant le glissement ; cliquez sur « Enregistrer dans le fichier » pour le conserver.",
+    "playback.keybd.volume.tip": "Règle uniquement le volume des sons de clavier de ce replay (0-200 %). S'applique pendant le glissement ; cliquez sur « Enregistrer dans le fichier » pour le conserver.",
     "playback.keybd.mute": "Couper le son",
     "playback.keybd.mute.tip": "Coupe seulement le clavier de ce replay ; la musique continue. Bouger le volume ne réactive pas le son.",
     "playback.keybd.offset": "Décalage",

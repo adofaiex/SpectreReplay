@@ -112,17 +112,13 @@ namespace SpectreReplay.Pages
                 // `if (Settings.KeybdSoundRecordActive …)` 里面
                 // （Patch_Playback.cs:65/93、Patch_Lifecycle.cs:52）。
                 // 录音关掉时调它们不会产生任何效果。
-                // 音量：**内部量纲是 0..10（10 = 满）**，Patch_Playback 用它 /10f
-                // 当 AudioSource.volume（Patch_Playback.cs:253 还会再 Clamp 到 0..10）。
-                // 滑条原先写的是 0..100 且显示 "xx %"：值域比真实量纲宽十倍，于是
-                // 拖到 10 就已经满音量，剩下 90 的行程完全无效——玩家只会觉得
-                // "音量键坏了"。改成 0..10、显示时乘 10 换成百分比，行程就与
-                // 实际音量一一对应；配置里已存的 10 仍然表示满音量，听感不变。
-                OnGui.RowSlider("record.keybd.volume", Mathf.Clamp(KeybdSoundVolume, 0, 10) * 10f, 0f, 100f,
+                // 内部量纲是 0..20（10 = 100%），播放侧 /10f 换算增益。
+                // UI 读写百分比，两端各折算一次，旧配置的 10 仍表示 100%。
+                OnGui.RowSlider("record.keybd.volume", Mathf.Clamp(KeybdSoundVolume, 0, 20) * 10f, 0f, 200f,
                     v => ((int)v) + " %",
                     v =>
                     {
-                        KeybdSoundVolume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 10);
+                        KeybdSoundVolume = Mathf.Clamp((int)Mathf.Round(v / 10f), 0, 20);
                         Patch_PlayerControlUpdate.RefreshKeyboardTail();
                         Commit();
                     },

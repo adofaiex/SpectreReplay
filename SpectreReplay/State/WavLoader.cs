@@ -245,6 +245,7 @@ public static class WavLoader
     /// </summary>
     internal static void ReplaceLoadedClip(AudioClip next)
     {
+        RecordedKeybdGain.Boost = 1f;
         AudioClip previous = loaded_clip;
         if (musicSource != null)
         {
@@ -328,9 +329,16 @@ public static class WavLoader
     {
         if (musicSource == null || snd == null) return;
         if (musicSource.clip != snd) musicSource.clip = snd;
-        musicSource.volume = Mathf.Clamp01(volume);
+        SetKeyboardVolume(volume);
         musicSource.Play();
         Debug.Log("开始播放！");
+    }
+
+    internal static void SetKeyboardVolume(float volume)
+    {
+        if (musicSource == null) return;
+        RecordedKeybdGain.Boost = Math.Max(1f, Math.Min(2f, volume));
+        musicSource.volume = Mathf.Clamp01(volume);
     }
 
     internal static void Stop_keybdsound()
@@ -348,7 +356,22 @@ public static class WavLoader
             audioGO.hideFlags = (HideFlags)61;
             Object.DontDestroyOnLoad(audioGO);
             musicSource = audioGO.AddComponent<AudioSource>();
+            audioGO.AddComponent<RecordedKeybdGain>();
             musicSource.playOnAwake = false;
         }
+    }
+}
+
+// 音频线程逐块处理录音增益，避免调音时重写整段录音或重启播放。
+internal sealed class RecordedKeybdGain : MonoBehaviour
+{
+    internal static volatile float Boost = 1f;
+
+    internal void OnAudioFilterRead(float[] samples, int channels)
+    {
+        float gain = Boost;
+        if (gain <= 1f) return;
+        for (int i = 0; i < samples.Length; ++i)
+            samples[i] = (float)WavAudioTransform.ApplyGain(samples[i], gain);
     }
 }

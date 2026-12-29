@@ -78,7 +78,7 @@ internal static class KeySoundPlayer
     private static float ReplayVolume(ReplayData source)
     {
         KeybdPrefs prefs = source.KeybdPrefs;
-        float level = prefs.HasVolume ? Mathf.Clamp(prefs.Volume, 0, 10) * 0.1f : Settings.KeySoundVolume * 0.01f;
+        float level = prefs.HasVolume ? Mathf.Clamp(prefs.Volume, 0, 20) * 0.1f : Settings.KeySoundVolume * 0.01f;
         return prefs.IsMuted ? 0f : level;
     }
 

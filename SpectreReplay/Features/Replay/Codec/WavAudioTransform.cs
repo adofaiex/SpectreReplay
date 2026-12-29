@@ -88,7 +88,7 @@ internal static class WavAudioTransform
             return false;
         }
 
-        int step = Math.Max(0, Math.Min(10, volumeStep));
+        int step = Math.Max(0, Math.Min(20, volumeStep));
         bool silence = muted || step == 0;
         byte[] transformed = new byte[(int)outputPcmLength];
         double gain = step / 10.0;
@@ -162,6 +162,15 @@ internal static class WavAudioTransform
             if ((chunk.Payload.Length & 1) != 0) output[cursor++] = 0;
         }
         return true;
+    }
+
+    // 实时录音轨与独立 WAV 导出共用：100% 以下保持原缩放，额外增益在满量程内软限幅。
+    internal static double ApplyGain(double sample, double gain)
+    {
+        if (gain <= 1.0) return sample * gain;
+        if (double.IsNaN(sample) || double.IsInfinity(sample)) sample = 0.0;
+        sample = Math.Max(-1.0, Math.Min(1.0, sample));
+        return sample * gain / Math.Sqrt(1.0 + (gain * gain - 1.0) * sample * sample);
     }
 
     private static long OffsetToFrames(int offsetMs, int sampleRate)
@@ -314,7 +323,7 @@ internal static class WavAudioTransform
                 case IeeeFloat:
                     float value = BitConverter.ToSingle(source, from);
                     if (float.IsNaN(value) || float.IsInfinity(value)) value = 0f;
-                    WriteInt32(output, to, BitConverter.SingleToInt32Bits((float)(value * gain)));
+                    WriteInt32(output, to, BitConverter.SingleToInt32Bits((float)ApplyGain(value, gain)));
                     break;
             }
         }
@@ -328,17 +337,17 @@ internal static class WavAudioTransform
             case 8:
                 int u8 = source[from] - 128;
                 output[to] = (byte)Math.Max(0, Math.Min(255,
-                    (int)Math.Round(u8 * gain, MidpointRounding.AwayFromZero) + 128));
+                    (int)Math.Round(ScalePcmValue(u8, 128.0, gain), MidpointRounding.AwayFromZero) + 128));
                 break;
             case 16:
                 short i16 = (short)(source[from] | (source[from + 1] << 8));
-                long s16 = (long)Math.Round(i16 * gain, MidpointRounding.AwayFromZero);
+                long s16 = (long)Math.Round(ScalePcmValue(i16, 32768.0, gain), MidpointRounding.AwayFromZero);
                 WriteInt16(output, to, (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, s16)));
                 break;
             case 24:
                 int i24 = source[from] | (source[from + 1] << 8) | (source[from + 2] << 16);
                 if ((i24 & 0x800000) != 0) i24 |= unchecked((int)0xFF000000);
-                long s24 = (long)Math.Round(i24 * gain, MidpointRounding.AwayFromZero);
+                long s24 = (long)Math.Round(ScalePcmValue(i24, 8388608.0, gain), MidpointRounding.AwayFromZero);
                 s24 = Math.Max(-8388608L, Math.Min(8388607L, s24));
                 output[to] = (byte)s24;
                 output[to + 1] = (byte)(s24 >> 8);
@@ -346,13 +355,16 @@ internal static class WavAudioTransform
                 break;
             case 32:
                 int i32 = BitConverter.ToInt32(source, from);
-                double scaled = Math.Round(i32 * gain, MidpointRounding.AwayFromZero);
+                double scaled = Math.Round(ScalePcmValue(i32, 2147483648.0, gain), MidpointRounding.AwayFromZero);
                 if (scaled < int.MinValue) scaled = int.MinValue;
                 if (scaled > int.MaxValue) scaled = int.MaxValue;
                 WriteInt32(output, to, (int)scaled);
                 break;
         }
     }
+
+    private static double ScalePcmValue(double sample, double fullScale, double gain)
+        => gain <= 1.0 ? sample * gain : ApplyGain(sample / fullScale, gain) * fullScale;
 
     private static void WriteSilentFrame(byte[] bytes, int offset, Format format)
     {

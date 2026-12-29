@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "파일을 쓰지 못했습니다.",
     "playback.keybd.section": "이 리플레이의 키보드 소리",
     "playback.keybd.volume": "볼륨",
-    "playback.keybd.volume.tip": "이 리플레이의 키보드 소리 볼륨만 바꿉니다(0~100%). 드래그하면 바로 적용되며, 남기려면 '리플레이 파일에 저장'을 누르세요.",
+    "playback.keybd.volume.tip": "이 리플레이의 키보드 소리 볼륨만 바꿉니다(0~200%). 드래그하면 바로 적용되며, 남기려면 '리플레이 파일에 저장'을 누르세요.",
     "playback.keybd.mute": "음소거",
     "playback.keybd.mute.tip": "이 리플레이의 키보드 소리만 끕니다(곡은 그대로). 음소거 중에 볼륨을 움직여도 음소거는 풀리지 않습니다.",
     "playback.keybd.offset": "시간 오프셋",

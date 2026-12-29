@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Nie udało się zapisać pliku.",
     "playback.keybd.section": "Dźwięki klawiatury tego zapisu",
     "playback.keybd.volume": "Głośność",
-    "playback.keybd.volume.tip": "Zmienia tylko głośność dźwięków klawiatury tego zapisu (0-100%). Działa od razu podczas przeciągania; aby zachować, kliknij potem Zapisz.",
+    "playback.keybd.volume.tip": "Zmienia tylko głośność dźwięków klawiatury tego zapisu (0-200%). Działa od razu podczas przeciągania; aby zachować, kliknij potem Zapisz.",
     "playback.keybd.mute": "Wycisz",
     "playback.keybd.mute.tip": "Wycisza tylko klawiaturę tego zapisu; muzyka gra dalej. Zmiana głośności nie wyłącza wyciszenia.",
     "playback.keybd.offset": "Przesunięcie",

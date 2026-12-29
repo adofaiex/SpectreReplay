@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "No se pudo escribir el archivo.",
     "playback.keybd.section": "Sonido de teclado de esta repetición",
     "playback.keybd.volume": "Volumen",
-    "playback.keybd.volume.tip": "Cambia solo el volumen del sonido de teclado de esta repetición (0-100 %). Se aplica al arrastrar; pulsa «Guardar en el archivo» para conservarlo.",
+    "playback.keybd.volume.tip": "Cambia solo el volumen del sonido de teclado de esta repetición (0-200 %). Se aplica al arrastrar; pulsa «Guardar en el archivo» para conservarlo.",
     "playback.keybd.mute": "Silenciar",
     "playback.keybd.mute.tip": "Silencia solo el teclado de esta repetición; la canción sigue sonando. Mover el volumen no quita el silencio.",
     "playback.keybd.offset": "Desplazamiento",

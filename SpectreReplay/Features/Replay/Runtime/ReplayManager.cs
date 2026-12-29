@@ -510,7 +510,7 @@ internal static class ReplayManager
         // 导出与实时播放共用同一组有效设置：覆盖值有 Has 标志才替换全局值；
         // 源游标为正时裁头，为负时补静音。
         KeybdPrefs prefs = source.KeybdPrefs;
-        int volumeStep = Math.Max(0, Math.Min(10,
+        int volumeStep = Math.Max(0, Math.Min(20,
             prefs.HasVolume ? prefs.Volume : Settings.KeybdSoundVolume));
         int offsetMs = prefs.CursorOffsetMs(Settings.MicrophoneOffset,
             ADOBase.conductor != null ? scrConductor.currentPreset.inputOffset : 0);

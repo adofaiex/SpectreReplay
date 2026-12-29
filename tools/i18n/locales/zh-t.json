@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "寫入檔案失敗",
     "playback.keybd.section": "這份回放的鍵盤音",
     "playback.keybd.volume": "音量",
-    "playback.keybd.volume.tip": "只改這份回放的鍵盤音音量(0-100%)。拖動即時生效;要留下來得點「儲存到回放檔案」。",
+    "playback.keybd.volume.tip": "只改這份回放的鍵盤音音量(0-200%)。拖動即時生效;要留下來得點「儲存到回放檔案」。",
     "playback.keybd.mute": "靜音",
     "playback.keybd.mute.tip": "只讓這份回放的鍵盤音靜音，譜面音樂照常。靜音時調音量不會解除靜音。",
     "playback.keybd.offset": "時間偏移",

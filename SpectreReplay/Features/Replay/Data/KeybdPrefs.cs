@@ -19,7 +19,7 @@ public struct KeybdPrefs
     /// <summary>是否覆盖音量。false 时 <see cref="Volume"/> 无意义（段里仍占 4 字节，恒写 0）。</summary>
     public bool HasVolume;
 
-    /// <summary>音量 0..10，10 = 满音量（与 Settings.KeybdSoundVolume 同量纲；播放侧 /10f → AudioSource.volume）。</summary>
+    /// <summary>音量 0..20，10 = 100%（与 Settings.KeybdSoundVolume 同量纲；播放侧 /10f 换算增益）。</summary>
     public int Volume;
 
     /// <summary>是否覆盖偏移。false 时 <see cref="OffsetMs"/> 无意义（段里仍占 4 字节，恒写 0）。</summary>

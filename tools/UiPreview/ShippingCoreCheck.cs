@@ -54,7 +54,7 @@ internal static class ShippingCoreCheck
                 "UI-APPEARANCE 尺寸及独立 RGBA 经真实存取恢复，错误颜色不部分覆盖",
                 "UI-CLASSIC 默认和重置使用旧版灰白色；两套旧预设升级，自定义配色原样往返",
                 "LDR18 已迁移的回放与渲染目录随配置重定位，保留外部路径、未知字段和云恢复只读语义",
-                "KS-CONFIG 旧100%配置兼容，按键音0–200%限幅并保存往返"
+                "KS-CONFIG 两种键盘音200%配置往返，旧100%配置兼容及限幅"
             };
             for (int i = 0; i < result.Length; i++) Check(result[i], labels[i]);
         }
@@ -319,6 +319,15 @@ public static class Fixture
                     && JObject.Parse(File.ReadAllText(path))["Ints"]?["KeySoundVolume"]?.Value<int>() == expected;
                 Settings.KeySoundVolume = -1;
                 sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeySoundVolume == expected;
+            }
+            foreach (var (input, expected) in new[] { (10, 10), (18, 18), (20, 20), (21, 20), (-1, 0) })
+            {
+                File.WriteAllText(path, new JObject { ["Ints"] = new JObject { ["KeybdSoundVolume"] = input } }.ToString());
+                sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeybdSoundVolume == expected;
+                sounds &= ConfigManager.SaveConfigs(path)
+                    && JObject.Parse(File.ReadAllText(path))["Ints"]?["KeybdSoundVolume"]?.Value<int>() == expected;
+                Settings.KeybdSoundVolume = -1;
+                sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeybdSoundVolume == expected;
             }
             File.WriteAllText(path, """{"Ints":{"KeySoundStyle":4,"KeySoundOffsetMs":680}}""");
             sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeySoundStyle == 4 && Settings.KeySoundOffsetMs == 500 && Settings.KeySoundRecoveryMs == 240;

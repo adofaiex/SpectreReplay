@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Die Datei konnte nicht geschrieben werden.",
     "playback.keybd.section": "Tastaturklänge dieser Aufzeichnung",
     "playback.keybd.volume": "Lautstärke",
-    "playback.keybd.volume.tip": "Ändert nur die Lautstärke der Tastaturklänge dieser Aufzeichnung (0-100 %). Wirkt sofort beim Ziehen; zum Behalten danach auf Speichern klicken.",
+    "playback.keybd.volume.tip": "Ändert nur die Lautstärke der Tastaturklänge dieser Aufzeichnung (0-200 %). Wirkt sofort beim Ziehen; zum Behalten danach auf Speichern klicken.",
     "playback.keybd.mute": "Stumm",
     "playback.keybd.mute.tip": "Schaltet nur die Tastaturklänge dieser Aufzeichnung stumm; der Song läuft weiter. Lautstärke ändern hebt die Stummschaltung nicht auf.",
     "playback.keybd.offset": "Zeitversatz",

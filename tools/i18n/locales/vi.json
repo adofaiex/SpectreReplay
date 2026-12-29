@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Ghi tệp thất bại.",
     "playback.keybd.section": "Âm thanh bàn phím của bản ghi này",
     "playback.keybd.volume": "Âm lượng",
-    "playback.keybd.volume.tip": "Chỉ đổi âm lượng tiếng bàn phím của bản ghi này (0-100%). Có hiệu lực ngay khi kéo; để giữ lại hãy bấm «Lưu».",
+    "playback.keybd.volume.tip": "Chỉ đổi âm lượng tiếng bàn phím của bản ghi này (0-200%). Có hiệu lực ngay khi kéo; để giữ lại hãy bấm «Lưu».",
     "playback.keybd.mute": "Tắt tiếng",
     "playback.keybd.mute.tip": "Chỉ tắt tiếng bàn phím của bản ghi này; nhạc vẫn phát. Kéo âm lượng không bỏ tắt tiếng.",
     "playback.keybd.offset": "Độ lệch thời gian",

@@ -256,7 +256,7 @@
     "playback.keybd.export.writefail": "Soubor se nepodařilo zapsat.",
     "playback.keybd.section": "Zvuky klávesnice této nahrávky",
     "playback.keybd.volume": "Hlasitost",
-    "playback.keybd.volume.tip": "Mění jen hlasitost zvuků klávesnice této nahrávky (0-100 %). Projeví se hned při tažení; pro uložení pak klikněte na Uložit.",
+    "playback.keybd.volume.tip": "Mění jen hlasitost zvuků klávesnice této nahrávky (0-200 %). Projeví se hned při tažení; pro uložení pak klikněte na Uložit.",
     "playback.keybd.mute": "Ztlumit",
     "playback.keybd.mute.tip": "Ztlumí jen klávesnici této nahrávky; hudba hraje dál. Změna hlasitosti ztlumení nezruší.",
     "playback.keybd.offset": "Posun času",
