@@ -60,6 +60,9 @@ internal static class VideoConverter
     {
         string[] files = Directory.EnumerateFiles(dir)
             .Where(p => VideoExtensions.Contains(Path.GetExtension(p).ToLowerInvariant()))
+            // Mux and conversion workers write beside their final outputs. FFmpeg may
+            // successfully read an unfinished staging file, so only scan published names.
+            .Where(p => !RenderOutputCommit.IsStagingPath(p))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         state.Total = files.Length;

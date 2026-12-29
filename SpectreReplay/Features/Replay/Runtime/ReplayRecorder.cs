@@ -208,8 +208,8 @@ internal static class ReplayRecorder
     /// 把本帧的指针位置按歌曲时间记进轨迹。
     ///
     /// 坐标除以当时的 Screen 尺寸归一化后再存——成片分辨率、CleanCamera 的任意
-    /// 输出尺寸都只是乘回各自的尺度，录制分辨率不进格式。静止去重：位置没变
-    /// 就不占字节，渲染端两个相邻样本之间的线性插值天然复现静止段。
+    /// 输出尺寸都只是乘回各自的尺度，录制分辨率不进格式。静止段只保留首尾
+    /// 两个时间锚，供渲染端线性插值，同时避免每个静止帧都占字节。
     /// songposition 为负（倒计时）照录，与按键同一语义。
     /// </summary>
     private static void RecordCursor()
@@ -223,16 +223,36 @@ internal static class ReplayRecorder
         float nx = mp.x / Screen.width;
         float ny = mp.y / Screen.height;
 
+        double time = conductor.songposition_minusi;
         var track = data.CursorTrack;
         if (track.Count > 0)
         {
             var last = track[^1];
-            if (Math.Abs(nx - last.X) < 1e-4f && Math.Abs(ny - last.Y) < 1e-4f)
+            // 同刻或倒退时仍按原静止去重语义保留旧锚，不引入乱序样本。
+            if (time <= last.SongPosition
+                && Math.Abs(nx - last.X) < 1e-4f && Math.Abs(ny - last.Y) < 1e-4f)
                 return;
+            if (time > last.SongPosition
+                && Math.Abs(nx - last.X) < 1e-4f && Math.Abs(ny - last.Y) < 1e-4f)
+            {
+                // 下一次移动只能从静止末帧开始插值，不能提前漂过整段静止。
+                if (track.Count > 1)
+                {
+                    var previous = track[^2];
+                    if (previous.X == last.X && previous.Y == last.Y
+                        && previous.SongPosition < last.SongPosition)
+                    {
+                        last.SongPosition = time;
+                        return;
+                    }
+                }
+                track.Add(new CursorSample { SongPosition = time, X = last.X, Y = last.Y });
+                return;
+            }
         }
         track.Add(new CursorSample
         {
-            SongPosition = conductor.songposition_minusi,
+            SongPosition = time,
             X = nx,
             Y = ny
         });

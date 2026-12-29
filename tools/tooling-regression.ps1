@@ -53,5 +53,8 @@ $ok = $namesBody.Contains('int fail = 0;') -and
       $namesBody.Contains('return fail == 0 ? 0 : 1;')
 Check $ok 'TOOL-STEAMNAMES Steam names probe propagates write and existence failures'
 
-if ($fail -ne 0) { exit 1 }
-Write-Host '全部工具回归检查通过'
+$toolExit = if ($fail -eq 0) { 0 } else { 1 }
+if ($toolExit -eq 0) { Write-Host '全部工具回归检查通过' }
+# Emit this only after every check; partial output must never prove a mutation.
+Write-Host ('SRM_TOOLING_COMPLETE exit=' + $toolExit)
+exit $toolExit

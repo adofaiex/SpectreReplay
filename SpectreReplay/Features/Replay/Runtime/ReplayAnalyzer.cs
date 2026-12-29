@@ -270,7 +270,9 @@ internal static class ReplayAnalyzer
                 // 形状差异（r150 起返回结构体、之前按判定档返回单个 double）由兼容层吸收。
                 // 解析不出来时填 0：HitScatterMath.Windows 见非正值会自动退回 25/60ms 兜底，
                 // 所以这里不需要让整个分析失败——误差值本身仍然是对的。
-                if (GameCompat.AngleBoundary(GCS.difficulty, bpmTimesSpeed, pitch, 1.0,
+                // 判定的是下一块地板；与 scrPlanet.GetHitMargin 的 ScaleMargin 链一致。
+                double marginScale = floor.nextfloor != null ? floor.nextfloor.marginScale : 1.0;
+                if (GameCompat.AngleBoundary(GCS.difficulty, bpmTimesSpeed, pitch, marginScale,
                         out _, out double perfectDeg, out double pureDeg))
                 {
                     perfectWins.Add((float)(perfectDeg * degToMs));

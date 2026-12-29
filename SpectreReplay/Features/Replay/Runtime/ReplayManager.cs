@@ -540,7 +540,7 @@ internal static class ReplayManager
                 baseName = "keybdsound";
             string target = Path.Combine(outDir, baseName + ".wav");
             // 重名不覆盖：玩家的用途多半是「再存一份听听」，覆盖上一份等于悄悄毁掉它。
-            for (int i = 2; File.Exists(target) && i < 1000; i++)
+            for (long i = 1; File.Exists(target); i++)
                 target = Path.Combine(outDir, baseName + "_" + i + ".wav");
 
             AtomicFile.WriteAllBytes(target, wav);

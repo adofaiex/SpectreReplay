@@ -473,8 +473,8 @@ internal static class EffectRemover
 
         if (Settings.EffectRemoverResetTrackAnimation && levelData.trackSettings != null)
         {
-            levelData.trackSettings["trackAppearAnimation"] = TrackAnimationType.Fade;
-            levelData.trackSettings["trackDisappearAnimation"] = TrackAnimationType.Fade;
+            levelData.trackSettings["trackAnimation"] = TrackAnimationType.Fade;
+            levelData.trackSettings["trackDisappearAnimation"] = TrackAnimationType2.Fade;
             levelData.trackSettings["beatsAhead"] = 8.0f;
             levelData.trackSettings["beatsBehind"] = 0.0f;
         }

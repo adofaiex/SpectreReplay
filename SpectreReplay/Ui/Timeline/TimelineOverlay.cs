@@ -442,7 +442,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
         {
             _inputCaptured = true;
             TimelineController.SetInputCaptured(true);
-            Vector2 rdelta = mouse - _lastMouse;
+            Vector2 rdelta = PointerDelta(_root.parent as RectTransform, _lastMouse, mouse);
             _panelWidth = Mathf.Clamp(_panelWidth + rdelta.x * 2f, MinPanelWidth, MaxPanelWidth);
             _root.sizeDelta = new Vector2(_panelWidth, PanelHeight);
             _lastMouse = mouse;
@@ -465,7 +465,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
         {
             _inputCaptured = true;
             TimelineController.SetInputCaptured(true);
-            Vector2 delta = mouse - _lastMouse;
+            Vector2 delta = PointerDelta(_root.parent as RectTransform, _lastMouse, mouse);
             _root.anchoredPosition += delta;
             // 钳制在屏幕内
             var canvasRect = (_canvas.transform as RectTransform).rect;
@@ -518,7 +518,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
         {
             _inputCaptured = true;
             TimelineController.SetInputCaptured(true);
-            Vector2 delta = mouse - _lastMouse;
+            Vector2 delta = PointerDelta(_track, _lastMouse, mouse);
             if (_dragMode == 1) TimelineController.PreviewSeek(TimeAtPointer(state, mouse));
             else if (_dragMode == 2) state.MoveSelectionStart(TimeAtPointer(state, mouse));
             else if (_dragMode == 3) state.MoveSelectionEnd(TimeAtPointer(state, mouse));
@@ -547,6 +547,16 @@ internal sealed class TimelineOverlay : MonoBehaviour
             state.Zoom(wheel > 0f ? 0.85f : 1.18f, TimeAtPointer(state, mouse));
     }
 
+
+    // 屏幕像素先投到实际使用位移的 RectTransform；CanvasScaler 的缩放不能再算一遍。
+    private static Vector2 PointerDelta(RectTransform space, Vector2 previous, Vector2 current)
+    {
+        if (space != null
+            && RectTransformUtility.ScreenPointToLocalPointInRectangle(space, previous, null, out Vector2 from)
+            && RectTransformUtility.ScreenPointToLocalPointInRectangle(space, current, null, out Vector2 to))
+            return to - from;
+        return Vector2.zero;
+    }
 
     private double TimeAtPointer(ReplayTimelineState state, Vector2 mouse)
     {

@@ -187,11 +187,21 @@ namespace UiPreview
             total += RenderPresetCheck.Run();
             total += RenderControlCheck.Run();
             total += RenderFrameTimingCheck.Run();
+            total += RunSwarmRepairs();
             Console.WriteLine();
             Console.WriteLine(total == 0
                 ? "  全部通过"
                 : $"  {total} 项不通过");
             return total;
+        }
+
+        private static int RunSwarmRepairs()
+        {
+            int failed = SwarmReplayRepairCheck.Run(ProjectDir);
+            failed += SwarmLifecycleRepairCheck.Run(ProjectDir);
+            failed += SwarmToolRepairCheck.Run(ProjectDir);
+            failed += SwarmRenderRepairCheck.Run();
+            return failed;
         }
 
         private static int RunRenderFollowup(string group)
@@ -225,6 +235,17 @@ namespace UiPreview
 
         internal static int Main(string[] args)
         {
+            int exit = RunMain(args);
+            // Mutation verdicts must distinguish completed assertions from a process
+            // that printed a few successes and then crashed. Exceptions emit no marker.
+            Console.WriteLine("SRM_CHECK_COMPLETE exit=" + exit);
+            return exit;
+        }
+
+        private static int RunMain(string[] args)
+        {
+            if (args.Length == 1 && args[0] == "--swarm-repairs")
+                return RunSwarmRepairs();
             if (args.Length == 3 && args[0] == "--hold-mux-staging")
                 return RenderOutputCheck.HoldStaging(args[1], args[2]);
             if (args.Length == 1 && args[0] == "--render-window")

@@ -368,13 +368,12 @@ public static class Probe {
         /// </summary>
         private static int CheckStubEnumValues()
         {
-            string dll = SrcUtil.GameAssembly(
-                Path.Combine("..", "..", "UnityEngine.CoreModule.dll"));
-            // GameAssembly 拼的是 adofai-libs 下的名字；UnityEngine 在游戏
-            // Managed 目录，不在 adofai-libs。这里按绝对路径找。
-            string candidates = @"D:\Program Files (x86)\Steam\steamapps\common\"
+            // 共享依赖发现优先：ADOFAI_LIBS 可指向依赖包或自定义安装的 Managed。
+            string dll = SrcUtil.GameAssembly("UnityEngine.CoreModule.dll");
+            string legacy = @"D:\Program Files (x86)\Steam\steamapps\common\"
                 + @"A Dance of Fire and Ice\A Dance of Fire and Ice_Data\Managed\UnityEngine.CoreModule.dll";
-            if (!File.Exists(candidates))
+            if (!File.Exists(dll)) dll = legacy;
+            if (!File.Exists(dll))
             {
                 Console.WriteLine("    · 找不到游戏 UnityEngine.CoreModule.dll，跳过桩件枚举值比对");
                 Console.WriteLine("      （桩件与真值脱节时，离线套件会自洽地全绿——这条判据只在有游戏的机器上生效）");
@@ -391,9 +390,7 @@ public static class Probe {
             int fail = 0;
             try
             {
-                // 在**独立** AssemblyLoadContext 里读，避免把 UnityEngine
-                // 真程序集加载进本进程（会与桩件的 UnityEngine 命名空间冲突）。
-                var asm = Assembly.LoadFrom(candidates);
+                var asm = Assembly.LoadFrom(dll);
                 var t = asm.GetType("UnityEngine.SystemLanguage");
                 if (t == null)
                 {

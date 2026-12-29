@@ -1047,12 +1047,11 @@ namespace SpectreReplay.Pages
             // 超范围的 Volume=99 会让滑块的旋钮算到轨道外面（k 按 (v-min)/(max-min)
             // 算），再拖一下数值就从那个越界位置往回跳。夹的只是**显示值**，
             // 不回写文件——玩家没动过就不该被悄悄改掉。
-            KeybdPrefs vol = data.KeybdPrefs;
             // 滑条量程就是 0..200（百分比），内部只存 0..20 档 —— 两端折算一次，
             // 右侧那个**可编辑**的数值框才不会被玩家当成百分比输错（框里的数
             // 与显示的单位必须同量纲，否则输入 "50" 会被夹成满音量）。
             OnGui.RowSlider("playback.keybd.volume",
-                (vol.HasVolume ? Mathf.Clamp(vol.Volume, 0, 20) : Mathf.Clamp(KeybdSoundVolume, 0, 20)) * 10f,
+                KeySoundPlayer.ReplayVolumePercent(data, KeySoundPlayer.UseSynth),
                 0f, 200f,
                 v => ((int)v) + " %", v =>
                 {

@@ -115,7 +115,14 @@ function WriteLinesTo([string]$path, $out) {
     # Windows 上把整文件 LF 改成 CRLF；而仓库 .gitattributes 强制 eol=lf，
     # 多行锚点判据（Contains 带 "\n"）随即假红——2026-11-15 实测：MUT-U130
     # 改 VideoRenderJob.cs 后，毫不相干的 ㊴g 一起变红。
-    [IO.File]::WriteAllText($path, ($out -join "`n") + "`n", $utf8)
+    # PowerShell 5.1 parses a BOM-less script as ANSI. Preserve the preamble
+    # while applying a mutation, just as backup restoration preserves its bytes.
+    $original = [IO.File]::ReadAllBytes($path)
+    $writeEncoding = $utf8
+    if ($original.Length -ge 3 -and $original[0] -eq 0xEF -and $original[1] -eq 0xBB -and $original[2] -eq 0xBF) {
+        $writeEncoding = New-Object Text.UTF8Encoding($true)
+    }
+    [IO.File]::WriteAllText($path, ($out -join "`n") + "`n", $writeEncoding)
 }
 
 function SetLines([string]$rel, [string[]]$out) {
@@ -484,6 +491,11 @@ $followupExpected = @{
     'MUT-UI-RF-WINDOW-CROP' = 'UI-WINDOW-GLASS'; 'MUT-UI-RF-WINDOW-RELEASE' = 'UI-WINDOW-GLASS-RELEASE'
     'MUT-UI-RF-WINDOW-SHADOW' = 'UI-WINDOW-SHADOW'
     'MUT-UI-RF-TOAST-SHADOW' = 'UI-TOAST-SHADOW'
+    'MUT-SW01' = 'SWR01'; 'MUT-SW02' = 'SRR01'; 'MUT-SW03' = 'SRR02'
+    'MUT-SW04' = 'SRR03'; 'MUT-SW05' = 'SRR04'; 'MUT-SW06' = 'LU01'
+    'MUT-SW07' = 'LU02'; 'MUT-SW08' = 'LU03'; 'MUT-SW09' = 'LU04'; 'MUT-SW10' = 'LU05'
+    'MUT-SW11' = 'TOOL-MUT-COMPLETION'; 'MUT-SW12' = 'TOOL-CLOUD-CLEANUP'; 'MUT-SW13' = 'TOOL-LOC-CORE'
+    'MUT-SW14' = 'TOOL-MUT-COMPLETION'
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
@@ -497,6 +509,7 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-V(CONVERT|OUTPUT)' { 'output'; break }
         '^MUT-(TOOLING|RECORD|AUDIO-FAULT|API-BLOCK)' { 'all'; break }
         '^MUT-RK-VOLUME-' { 'all'; break }
+        '^MUT-SW' { 'all'; break }
         '^MUT-(TIMING1|TIMING2|TIMING3|CLOUD1|CLOUD2|CLOUD3|CLOUD4|WAVRATE1|ATOMIC1|CURSOR1|RIBRIDGE1|ASYNCFIELD1|INJECTTAKEOVER1|ASYNCFALLBACK1|ASYNCQUEUE1|ASYNCRELEASE1|ASYNCRELEASE2|ASYNCREALINPUT1|ASYNCEDGE1|ASYNCINFLIGHT1|ASYNCINJECTEX1|KEYSAMPLEFAIL1|UNITYEVENTLOCK1|ASYNCENABLED1|ISUP1|ISUP2|ISUP3|NOSOUND1|LDR32|MAINTHREAD1|MAINTHREAD2|AUDIOTRACK1)$' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
@@ -518,6 +531,67 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    # SWR01 / SRR01-SRR04: restore each recorded render/replay defect.
+    'MUT-SW01' {
+        Backup 'Features\VideoRender\Pipeline\VideoConverter.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\VideoConverter.cs' '.Where(p => !RenderOutputCommit.IsStagingPath(p))' ''
+    }
+    'MUT-SW02' {
+        Backup 'Features\Replay\Runtime\ReplayRecorder.cs'
+        ReplaceExact 'Features\Replay\Runtime\ReplayRecorder.cs' 'var last = track[^1];' ("var last = track[^1];`n            if (Math.Abs(nx - last.X) < 1e-4f && Math.Abs(ny - last.Y) < 1e-4f)`n                return;")
+    }
+    'MUT-SW03' {
+        Backup 'Pages\PlaybackPage.cs'
+        ReplaceExact 'Pages\PlaybackPage.cs' 'KeySoundPlayer.ReplayVolumePercent(data, KeySoundPlayer.UseSynth),' '(data.KeybdPrefs.HasVolume ? Mathf.Clamp(data.KeybdPrefs.Volume, 0, 20) : Mathf.Clamp(KeybdSoundVolume, 0, 20)) * 10f,'
+    }
+    'MUT-SW04' {
+        Backup 'Features\Replay\Runtime\ReplayManager.cs'
+        ReplaceExact 'Features\Replay\Runtime\ReplayManager.cs' 'for (long i = 1; File.Exists(target); i++)' 'for (int i = 2; File.Exists(target) && i < 1000; i++)'
+    }
+    'MUT-SW05' {
+        Backup 'Features\Replay\Runtime\ReplayAnalyzer.cs'
+        ReplaceExact 'Features\Replay\Runtime\ReplayAnalyzer.cs' 'if (GameCompat.AngleBoundary(GCS.difficulty, bpmTimesSpeed, pitch, marginScale,' 'if (GameCompat.AngleBoundary(GCS.difficulty, bpmTimesSpeed, pitch, 1.0,'
+    }
+    # LU01-LU05: unknown features, the game animation key, and three pointer paths.
+    'MUT-SW06' {
+        Backup 'Patch\Shared\SpectrePatchHub.cs'
+        $guard = "            if (string.IsNullOrEmpty(feature) || !_specs.Any(s => s.FeatureParts != null`n                    && s.FeatureParts.Contains(feature)))`n                return false;"
+        ReplaceExact 'Patch\Shared\SpectrePatchHub.cs' $guard ''
+    }
+    'MUT-SW07' {
+        Backup 'Features\EffectRemover\EffectRemover.cs'
+        ReplaceExact 'Features\EffectRemover\EffectRemover.cs' 'levelData.trackSettings["trackAnimation"] = TrackAnimationType.Fade;' 'levelData.trackSettings["trackAppearAnimation"] = TrackAnimationType.Fade;'
+    }
+    'MUT-SW08' {
+        Backup 'Ui\Timeline\TimelineOverlay.cs'
+        ReplaceExact 'Ui\Timeline\TimelineOverlay.cs' 'Vector2 delta = PointerDelta(_root.parent as RectTransform, _lastMouse, mouse);' 'Vector2 delta = mouse - _lastMouse;'
+    }
+    'MUT-SW09' {
+        Backup 'Ui\Timeline\TimelineOverlay.cs'
+        ReplaceExact 'Ui\Timeline\TimelineOverlay.cs' 'Vector2 rdelta = PointerDelta(_root.parent as RectTransform, _lastMouse, mouse);' 'Vector2 rdelta = mouse - _lastMouse;'
+    }
+    'MUT-SW10' {
+        Backup 'Ui\Timeline\TimelineOverlay.cs'
+        ReplaceExact 'Ui\Timeline\TimelineOverlay.cs' 'Vector2 delta = PointerDelta(_track, _lastMouse, mouse);' 'Vector2 delta = mouse - _lastMouse;'
+    }
+    'MUT-SW11' {
+        Backup 'repo:tools\mutate.ps1'
+        # TOOL-MUT-COMPLETION: former ExpectGreen accepted no red lines after a crash.
+        ReplaceExact 'repo:tools\mutate.ps1' ('return $complete -and $reportedExit -eq $RunExit' + ' -and $exitMatchesAssertions -and -not $executionFailed') 'return $bad.Count -eq 0'
+    }
+    'MUT-SW12' {
+        Backup 'repo:tools\SteamCloudProbe\Program.cs'
+        ReplaceExact 'repo:tools\SteamCloudProbe\Program.cs' 'return failed == 0 ? 0 : 1;' 'return 0;'
+    }
+    'MUT-SW13' {
+        Backup 'repo:tools\UiPreview\LocLanguageCheck.cs'
+        ReplaceExact 'repo:tools\UiPreview\LocLanguageCheck.cs' 'if (!File.Exists(dll)) dll = legacy;' 'dll = legacy;'
+    }
+    'MUT-SW14' {
+        Backup 'repo:tools\mutate.ps1'
+        # TOOL-MUT-COMPLETION: restore the old BOM-less mutation writer.
+        ReplaceAfter 'repo:tools\mutate.ps1' ('function Write' + 'LinesTo(') '$writeEncoding)' '$utf8)'
+    }
     'MUT-TOOLING-I18NROOT' {
         Backup 'repo:tools\i18n\gen-locdata.py'
         ReplaceExact 'repo:tools\i18n\gen-locdata.py' 'ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))' 'ROOT = r"D:\Projects\SpectreReplay"'
@@ -7831,6 +7905,29 @@ switch ($Which) {
     }
 }
 
+# 隔离夹具可抽取此真实判定函数；不必应用变异或运行整个闸门。
+function Test-MutationRunCompletion {
+    param([string[]]$Lines, [int]$RunExit, [bool]$ToolingRegression)
+    $bad = @($Lines | Where-Object { $_ -match '^\s+✗' })
+    $receiptPattern = if ($ToolingRegression) { '^SRM_TOOLING_COMPLETE exit=(\d+)$' }
+                      else { '^SRM_CHECK_COMPLETE exit=(\d+)$' }
+    $receipts = @($Lines | Where-Object { $_ -match $receiptPattern })
+    $nonempty = @($Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $complete = $receipts.Count -eq 1 -and $nonempty.Count -gt 0 `
+        -and $nonempty[-1] -eq $receipts[0]
+    $reportedExit = -1
+    if ($complete -and $receipts[0] -match $receiptPattern) {
+        $complete = [int]::TryParse($Matches[1], [ref]$reportedExit)
+    }
+    # 正常红可能返回 1 或失败断言数。崩溃码、编译失败和截断输出不算有效检出。
+    $exitMatchesAssertions = if ($bad.Count -eq 0) { $RunExit -eq 0 }
+                             else { $RunExit -eq 1 -or $RunExit -eq $bad.Count }
+    $executionFailed = @($Lines | Where-Object {
+        $_ -match 'fixture failed:|\berror (?:CS|MSB|NETSDK)\d+:|^Unhandled exception|^Fatal error\.'
+    }).Count -gt 0
+    return $complete -and $reportedExit -eq $RunExit -and $exitMatchesAssertions -and -not $executionFailed
+}
+
 # 定向离线子进程不得继承可选真实媒体编码开关；不修改用户/机器持久环境。
 if ($RenderGroup -ne 'all') { $env:SRM_RENDER_CPU_CHECK = $null }
 # 跑闸门。纯脚本工具变异运行只读脚本回归；产品变异运行 UiPreview。
@@ -7855,6 +7952,7 @@ if ($Which -match '^MUT-TOOLING-') {
     }
     $runArgs = @('--no-build', '-c', 'Release')
     if ($Which -eq 'MUT-RK-VOLUME-PREFS') { $runArgs += @() }
+    elseif ($Which -match '^MUT-SW') { $runArgs += @('--', '--swarm-repairs') }
     elseif ($Which -eq 'MUT-RK-VOLUME-CONFIG') { $runArgs += @('--', '--key-sounds') }
     elseif ($Which -match '^MUT-RK-VOLUME-') { $runArgs += @('--', '--replay-fixes') }
     elseif ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
@@ -7876,6 +7974,12 @@ $bad = @($out | Where-Object { $_ -match '^\s+✗' })
 $good = @($out | Where-Object { $_ -match '^\s+✓' })
 foreach ($b2 in $bad) { Write-Host ('  ' + $b2.Trim()) -ForegroundColor Red }
 Write-Host ('  断言 ' + ($good.Count + $bad.Count) + ' 条，失败 ' + $bad.Count + '；UiPreview exit=' + $runExit)
+if (-not (Test-MutationRunCompletion -Lines $out -RunExit $runExit `
+        -ToolingRegression ([bool]($Which -match '^MUT-TOOLING-')))) {
+    Write-Host ('✗ 闸门未完整完成或退出码与断言不符（exit=' + $runExit + '）；崩溃/编译失败不能算有效验证') -ForegroundColor Red
+    $out | Select-Object -Last 15 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
+    exit 2
+}
 
 # **0 条断言 = 无法判定，不能记成「断言是假的」。** 解析不到输出与
 # 「变异没被检出」是两件事：前者说明预览器崩了或编码不对，后者才是判据有问题。
@@ -7886,17 +7990,6 @@ if (($good.Count + $bad.Count) -eq 0) {
     $out | Select-Object -Last 15 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
     exit 2
 }
-if ($followupExpected.ContainsKey($Which) -and @($out | Where-Object { $_ -match 'fixture failed:|\berror CS\d+:' }).Count -gt 0) {
-    Write-Host '✗ fixture 编译/执行异常，不能算作行为断言检出' -ForegroundColor Red
-    exit 2
-}
-if ($followupExpected.ContainsKey($Which) -and $runExit -ne $bad.Count) {
-    Cleanup
-    Write-Host ("✗ UiPreview 原生退出码与行为断言失败数不符（exit=" + $runExit + "，解析失败=" + $bad.Count + "）——无法判定本次变异") -ForegroundColor Red
-    $out | Select-Object -Last 15 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
-    exit 2
-}
-
 if ($followupExpected.ContainsKey($Which) -and -not $ExpectGreen -and $bad.Count -gt 0) {
     $targetPattern = '(?:' + $followupExpected[$Which] + ')\b'
     $targetHits = @($bad | Where-Object { $_ -match $targetPattern })

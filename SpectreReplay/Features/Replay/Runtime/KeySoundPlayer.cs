@@ -75,10 +75,18 @@ internal static class KeySoundPlayer
                 sound.Release, key => included[key], rate, bank, sound.RecoveryMs);
     }
 
+    internal static float ReplayVolumePercent(ReplayData source, bool useSynth)
+    {
+        KeybdPrefs prefs = source.KeybdPrefs;
+        return prefs.HasVolume ? Mathf.Clamp(prefs.Volume, 0, 20) * 10f
+            : useSynth ? Mathf.Clamp(Settings.KeySoundVolume, 0, 200)
+            : Mathf.Clamp(Settings.KeybdSoundVolume, 0, 20) * 10f;
+    }
+
     private static float ReplayVolume(ReplayData source)
     {
         KeybdPrefs prefs = source.KeybdPrefs;
-        float level = prefs.HasVolume ? Mathf.Clamp(prefs.Volume, 0, 20) * 0.1f : Settings.KeySoundVolume * 0.01f;
+        float level = ReplayVolumePercent(source, true) * 0.01f;
         return prefs.IsMuted ? 0f : level;
     }
 

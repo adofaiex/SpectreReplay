@@ -375,6 +375,10 @@ internal static class SpectrePatchHub
     {
         lock (_lock)
         {
+            // 常开补丁也影响已知功能，但不能替未知或拼错的功能名背书。
+            if (string.IsNullOrEmpty(feature) || !_specs.Any(s => s.FeatureParts != null
+                    && s.FeatureParts.Contains(feature)))
+                return false;
             return _specs.Where(s => s.FeatureParts == null || s.FeatureParts.Length == 0
                     || s.FeatureParts.Contains(feature))
                 .All(s => s.Error == null || s.VersionSkipped);

@@ -1382,6 +1382,8 @@ namespace UnityEngine
     class scrFloor
     {
         public float speed = 1;
+        public float marginScale = 1;
+        public scrFloor nextfloor;
         public bool isCCW, freeroam;
         public double entryTime;
         public int holdLength, tapsNeeded = 1, numPlanets = 2, freeroamRegion, freeroamEndEarlyBeats, countdownTicks;

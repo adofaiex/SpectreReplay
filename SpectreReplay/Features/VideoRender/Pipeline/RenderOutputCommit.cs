@@ -124,6 +124,19 @@ internal static class RenderOutputCommit
         return Path.Combine(directory, ".srm" + token + extension);
     }
 
+    // Both producers retain the real container extension while writing. Reserve only
+    // their GUID-shaped names; a user's video containing 'partial' is still an input.
+    internal static bool IsStagingPath(string path)
+    {
+        string stem = Path.GetFileNameWithoutExtension(path);
+        if (stem.StartsWith(".srm", StringComparison.OrdinalIgnoreCase) && stem.Length == 36
+            && Guid.TryParseExact(stem.Substring(4), "N", out _))
+            return true;
+        const string marker = ".partial.";
+        int partial = stem.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        return partial >= 0 && Guid.TryParseExact(stem.Substring(partial + marker.Length), "N", out _);
+    }
+
     // File.Move does not overwrite files, and a directory with the same name
     // also occupies a destination even though File.Exists returns false.
     internal static bool PathOccupied(string path) => File.Exists(path) || Directory.Exists(path);

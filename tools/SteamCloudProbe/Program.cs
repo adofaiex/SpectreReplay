@@ -322,32 +322,38 @@ internal static class Program
             Console.WriteLine("[clean] FAIL SteamAPI_InitSafe");
             return 1;
         }
-        IntPtr rs = SteamAPI_SteamRemoteStorage_v016();
-        if (rs == IntPtr.Zero)
+        try
         {
-            Console.WriteLine("[clean] FAIL 接口指针为空");
+            IntPtr rs = SteamAPI_SteamRemoteStorage_v016();
+            if (rs == IntPtr.Zero)
+            {
+                Console.WriteLine("[clean] FAIL 接口指针为空");
+                return 1;
+            }
+
+            // 先快照名字再删：边遍历边删会让下标错位
+            var targets = new List<string>();
+            int count = SteamAPI_ISteamRemoteStorage_GetFileCount(rs);
+            for (int i = 0; i < count; i++)
+            {
+                string? n = Marshal.PtrToStringUTF8(SteamAPI_ISteamRemoteStorage_GetFileNameAndSize(rs, i, out _));
+                if (n != null && n.StartsWith("SpectreReplayProbe/", StringComparison.Ordinal))
+                    targets.Add(n);
+            }
+            int failed = 0;
+            foreach (var n in targets)
+            {
+                bool ok = SteamAPI_ISteamRemoteStorage_FileDelete(rs, n);
+                Console.WriteLine($"[clean] {(ok ? "deleted" : "FAILED ")} {n}");
+                if (!ok) failed++;
+            }
+            Console.WriteLine($"[clean] 共处理 {targets.Count} 个探针文件，失败 {failed} 个，剩余 GetFileCount={SteamAPI_ISteamRemoteStorage_GetFileCount(rs)}");
+            return failed == 0 ? 0 : 1;
+        }
+        finally
+        {
             SteamAPI_Shutdown();
-            return 1;
         }
-
-        // 先快照名字再删：边遍历边删会让下标错位
-        var targets = new List<string>();
-        int count = SteamAPI_ISteamRemoteStorage_GetFileCount(rs);
-        for (int i = 0; i < count; i++)
-        {
-            string? n = Marshal.PtrToStringUTF8(SteamAPI_ISteamRemoteStorage_GetFileNameAndSize(rs, i, out _));
-            if (n != null && n.StartsWith("SpectreReplayProbe/", StringComparison.Ordinal))
-                targets.Add(n);
-        }
-        foreach (var n in targets)
-        {
-            bool ok = SteamAPI_ISteamRemoteStorage_FileDelete(rs, n);
-            Console.WriteLine($"[clean] {(ok ? "deleted" : "FAILED ")} {n}");
-        }
-        Console.WriteLine($"[clean] 共处理 {targets.Count} 个探针文件，剩余 GetFileCount={SteamAPI_ISteamRemoteStorage_GetFileCount(rs)}");
-
-        SteamAPI_Shutdown();
-        return 0;
     }
 
     private static int Cleanup()
