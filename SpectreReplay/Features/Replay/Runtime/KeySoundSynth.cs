@@ -170,7 +170,7 @@ internal sealed class KeySoundSynth
                 for (int c = 0; c < Math.Min(2, channels); c++)
                 {
                     float value = (c == 0 ? sum - side : sum + side) * OutputGain;
-                    float sound = volume * value / (float)Math.Sqrt(1f + value * value);
+                    float sound = ApplyVolume(value / (float)Math.Sqrt(1f + value * value), volume);
                     int p = frame * channels + c;
                     output[p] += sound * (1f - Math.Min(1f, Math.Abs(output[p])));
                 }
@@ -178,6 +178,11 @@ internal sealed class KeySoundSynth
             frame = end;
         }
     }
+
+    // 超过 100% 时提升限幅前的等效增益。输入已经软限幅，转换后仍保持在满量程内。
+    internal static float ApplyVolume(float sample, float volume)
+        => volume <= 1f ? sample * volume
+            : sample * volume / (float)Math.Sqrt(1f + (volume * volume - 1f) * sample * sample);
 
     internal static List<KeyEvent> PreviewKeys(int intervalMs)
     {

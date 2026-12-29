@@ -54,7 +54,7 @@ internal static class ShippingCoreCheck
                 "UI-APPEARANCE 尺寸及独立 RGBA 经真实存取恢复，错误颜色不部分覆盖",
                 "UI-CLASSIC 默认和重置使用旧版灰白色；两套旧预设升级，自定义配色原样往返",
                 "LDR18 已迁移的回放与渲染目录随配置重定位，保留外部路径、未知字段和云恢复只读语义",
-                "KS-CONFIG 旧配置保持零偏移，按键音设置限幅并保存往返"
+                "KS-CONFIG 旧100%配置兼容，按键音0–200%限幅并保存往返"
             };
             for (int i = 0; i < result.Length; i++) Check(result[i], labels[i]);
         }
@@ -311,6 +311,15 @@ public static class Fixture
             Settings.KeySoundMode = Settings.KeySoundStyle = Settings.KeySoundStrength = Settings.KeySoundOffsetMs = 0;
             Settings.KeySoundVolume = Settings.KeySoundDynamics = Settings.KeySoundRelease = Settings.KeySoundInterval = Settings.KeySoundRecoveryMs = 99;
             sounds &= ConfigManager.TryLoadConfigs(path, out e) && SoundValues();
+            foreach (var (input, expected) in new[] { (100, 100), (180, 180), (200, 200), (201, 200) })
+            {
+                File.WriteAllText(path, new JObject { ["Ints"] = new JObject { ["KeySoundVolume"] = input } }.ToString());
+                sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeySoundVolume == expected;
+                sounds &= ConfigManager.SaveConfigs(path)
+                    && JObject.Parse(File.ReadAllText(path))["Ints"]?["KeySoundVolume"]?.Value<int>() == expected;
+                Settings.KeySoundVolume = -1;
+                sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeySoundVolume == expected;
+            }
             File.WriteAllText(path, """{"Ints":{"KeySoundStyle":4,"KeySoundOffsetMs":680}}""");
             sounds &= ConfigManager.TryLoadConfigs(path, out e) && Settings.KeySoundStyle == 4 && Settings.KeySoundOffsetMs == 500 && Settings.KeySoundRecoveryMs == 240;
             return new[] { first, repair, safe, shape, types, pure, missing, read, preflight, isolate, apply, lockedRead, partial, migration, saved, colors, renderOptions, appearance, ClassicPalette(), LegacyPaths(dir), sounds };

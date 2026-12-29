@@ -321,6 +321,9 @@ $followupExpected = @{
     'MUT-RFIX13-ZERO' = 'RFIX13Z'
     'MUT-KS-TONE' = 'KS-TONE'
     'MUT-KS-LEVEL' = 'KS-LEVEL'
+    'MUT-KS-VOLUME-GAIN' = 'KS-VOLUME-BOOST'
+    'MUT-KS-VOLUME-CACHE' = 'KS-VOLUME-PREVIEW'
+    'MUT-KS-VOLUME-CONFIG' = 'KS-CONFIG'
     'MUT-KS-FORCE' = 'KS-FORCE'
     'MUT-KS-FORCE-LINEAR' = 'KS-FORCE-LINEAR'
     'MUT-UI-RF-WINDOW-LIVE' = 'UI-WINDOW-LIVE'
@@ -7485,6 +7488,18 @@ switch ($Which) {
         # 撤掉按键音输出补偿：100% 音量下的轻采样电平契约必须变红。
         Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
         ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'private const float OutputGain = 2f;' 'private const float OutputGain = 1f;'
+    }
+    'MUT-KS-VOLUME-GAIN' {
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' ': sample * volume / (float)Math.Sqrt(1f + (volume * volume - 1f) * sample * sample);' ': sample;'
+    }
+    'MUT-KS-VOLUME-CACHE' {
+        Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' 'cached.Boosted[i] = KeySoundSynth.ApplyVolume(samples[i], boost);' 'cached.Boosted[i] = samples[i] = KeySoundSynth.ApplyVolume(samples[i], boost);'
+    }
+    'MUT-KS-VOLUME-CONFIG' {
+        Backup 'State/ConfigManager.cs'
+        ReplaceExact 'State/ConfigManager.cs' '?? Settings.KeySoundVolume, 0, 200);' '?? Settings.KeySoundVolume, 0, 100);'
     }
     'MUT-KS-FORCE' {
         # 忽略力度变化。

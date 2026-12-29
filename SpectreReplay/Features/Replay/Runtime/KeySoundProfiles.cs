@@ -78,7 +78,7 @@ internal static class KeySoundProfiles
         Require("Version", 1, 1);
         Require("Mode", 0, 2);
         Require("Style", 0, 6);
-        Require("Volume", 0, 100);
+        Require("Volume", 0, 200);
         Require("OffsetMs", -500, 500);
         Require("Strength", 0, 100);
         Require("Dynamics", 0, 100);

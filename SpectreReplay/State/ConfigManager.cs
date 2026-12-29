@@ -721,7 +721,7 @@ public static class ConfigManager
                     Settings.KeybdSoundVolume = ints.Value<int?>("KeybdSoundVolume") ?? Settings.KeybdSoundVolume;
                     Settings.KeySoundMode = Mathf.Clamp(ints.Value<int?>("KeySoundMode") ?? Settings.KeySoundMode, 0, 2);
                     Settings.KeySoundStyle = Mathf.Clamp(ints.Value<int?>("KeySoundStyle") ?? Settings.KeySoundStyle, 0, 6);
-                    Settings.KeySoundVolume = Mathf.Clamp(ints.Value<int?>("KeySoundVolume") ?? Settings.KeySoundVolume, 0, 100);
+                    Settings.KeySoundVolume = Mathf.Clamp(ints.Value<int?>("KeySoundVolume") ?? Settings.KeySoundVolume, 0, 200);
                     Settings.KeySoundOffsetMs = Mathf.Clamp(ints.Value<int?>("KeySoundOffsetMs") ?? Settings.KeySoundOffsetMs, -500, 500);
                     Settings.KeySoundStrength = Mathf.Clamp(ints.Value<int?>("KeySoundStrength") ?? Settings.KeySoundStrength, 0, 100);
                     Settings.KeySoundDynamics = Mathf.Clamp(ints.Value<int?>("KeySoundDynamics") ?? Settings.KeySoundDynamics, 0, 100);

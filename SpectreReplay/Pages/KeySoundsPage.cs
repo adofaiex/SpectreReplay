@@ -41,7 +41,7 @@ internal static partial class Pages
             OnGui.RowSlider("keysound.offset", KeySoundOffsetMs, -500, 500,
                 n => Mathf.RoundToInt(n).ToString("+0;-0;0") + " ms",
                 n => { KeySoundOffsetMs = Mathf.RoundToInt(n); CommitSound(); });
-            OnGui.RowSlider("keysound.volume", KeySoundVolume, 0, 100, Percent, n =>
+            OnGui.RowSlider("keysound.volume", KeySoundVolume, 0, 200, Percent, n =>
             {
                 KeySoundVolume = Mathf.RoundToInt(n);
                 KeySoundPlayer.RefreshPlayback();

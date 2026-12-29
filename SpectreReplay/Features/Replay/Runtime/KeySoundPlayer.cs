@@ -15,6 +15,17 @@ internal static class KeySoundPlayer
     private const double MaxDelay = 1.0;
     private static readonly AudioSource[] sources = new AudioSource[(int)(MaxDelay / BlockSeconds) + 9];
     private static readonly float[] buffer = new float[BlockSize * Channels];
+    private static readonly Dictionary<AudioSource, SourceSamples> sourceSamples = new();
+    private sealed class SourceSamples
+    {
+        internal readonly float[] Original, Boosted;
+        internal float Boost;
+        internal SourceSamples(int length)
+        {
+            Original = new float[length];
+            Boosted = new float[length];
+        }
+    }
     private static AudioSource preview;
     private static KeySoundSynth synth;
     private static double nextDsp, nextSong, speed;
@@ -75,19 +86,32 @@ internal static class KeySoundPlayer
 
     internal static void RefreshPlayback()
     {
-        if (synth == null) return;
-        if (data == null || !UseSynth)
+        try
         {
-            StopLive();
-            return;
+            if (preview != null) SetSourceVolume(preview, Settings.KeySoundVolume * 0.01f);
+            if (synth == null) return;
+            if (data == null || !UseSynth)
+            {
+                StopLive();
+                return;
+            }
+            SetVolume(ReplayVolume(data));
         }
-        SetVolume(ReplayVolume(data));
+        catch (Exception ex) { Fail(ex); }
     }
 
     private static void SetVolume(float volume)
     {
         foreach (var source in sources)
-            if (source != null && source.volume != volume) source.volume = volume;
+            if (source != null) SetSourceVolume(source, volume);
+    }
+
+    private static void Fail(Exception ex)
+    {
+        StopLive();
+        StopPreview();
+        failed = true;
+        Debug.LogWarning("[SpectreReplay] Key sound playback failed: " + ex);
     }
 
     private static bool IncludeKey(int key)
@@ -170,8 +194,7 @@ internal static class KeySoundPlayer
                 AudioSource source = sources[slot];
                 Array.Clear(buffer, 0, buffer.Length);
                 synth.Mix(buffer, BlockSize, Channels, KeySoundSynth.SampleRate, nextSong, rate, 1f);
-                WriteSamples(source, buffer);
-                source.volume = volume;
+                WriteSamples(source, buffer, volume);
                 source.PlayScheduled(nextDsp);
                 nextDsp += BlockSeconds;
                 nextSong += BlockSeconds * rate;
@@ -180,9 +203,7 @@ internal static class KeySoundPlayer
         }
         catch (Exception ex)
         {
-            StopLive();
-            failed = true;
-            Debug.LogWarning("[SpectreReplay] Key sound playback failed: " + ex);
+            Fail(ex);
         }
     }
 
@@ -214,8 +235,7 @@ internal static class KeySoundPlayer
         preview = NewSource(length);
         try
         {
-            WriteSamples(preview, samples);
-            preview.volume = Settings.KeySoundVolume * 0.01f;
+            WriteSamples(preview, samples, Settings.KeySoundVolume * 0.01f);
             preview.ignoreListenerPause = true;
             preview.Play();
         }
@@ -244,10 +264,32 @@ internal static class KeySoundPlayer
         }
     }
 
-    private static void WriteSamples(AudioSource source, float[] samples)
+    private static void WriteSamples(AudioSource source, float[] samples, float volume)
     {
-        if (source.clip == null || !source.clip.SetData(samples, 0))
-            throw new InvalidOperationException("KeySound AudioClip.SetData failed");
+        if (!sourceSamples.TryGetValue(source, out var cached) || cached.Original.Length != samples.Length)
+            sourceSamples[source] = cached = new SourceSamples(samples.Length);
+        Array.Copy(samples, cached.Original, samples.Length);
+        SetSourceVolume(source, volume, true);
+    }
+
+    private static void SetSourceVolume(AudioSource source, float volume, bool changed = false)
+    {
+        float boost = Math.Max(1f, volume);
+        if (sourceSamples.TryGetValue(source, out var cached) && (changed || cached.Boost != boost))
+        {
+            float[] samples = cached.Original;
+            if (boost > 1f)
+            {
+                for (int i = 0; i < samples.Length; ++i)
+                    cached.Boosted[i] = KeySoundSynth.ApplyVolume(samples[i], boost);
+                samples = cached.Boosted;
+            }
+            if (source.clip == null || !source.clip.SetData(samples, 0))
+                throw new InvalidOperationException("KeySound AudioClip.SetData failed");
+            cached.Boost = boost;
+        }
+        // Unity 音源只接收 0–1；额外增益写进 PCM，更新时沿用原采样和播放时刻。
+        source.volume = Mathf.Clamp01(volume);
     }
 
     internal static void Stop()
@@ -267,6 +309,7 @@ internal static class KeySoundPlayer
     private static void Release(ref AudioSource source)
     {
         if (source == null) return;
+        sourceSamples.Remove(source);
         source.Stop();
         Object.Destroy(source.clip);
         Object.Destroy(source.gameObject);

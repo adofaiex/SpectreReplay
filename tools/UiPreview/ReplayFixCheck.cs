@@ -557,6 +557,16 @@ public static class RenderRepairFixture_ReplayFix
             && level.Concat(dense).All(f => float.IsFinite(f) && Math.Abs(f) < 1)
             && dense.Any(f => Math.Abs(f) > 0.5f),
             "KS-LEVEL 百分百音量提升轻采样电平，32键叠加仍保留安全峰值");
+        var boosted = new float[level.Length];
+        new KeySoundSynth(new[] { Edge(0, key: 32) }, 0, 1, 100, 0, 0, samples: levelBank)
+            .Mix(boosted, boosted.Length, 1, hz, 0, 1, 2);
+        Array.Clear(dense);
+        new KeySoundSynth(Enumerable.Range(65, 32).Select(k => Edge(0, key: (ushort)k)).ToArray(),
+                0, 1, 100, 0, 0, samples: levelBank)
+            .Mix(dense, dense.Length / 2, 2, hz, 0, 1, 2);
+        Check(Energy(boosted) > Energy(level) * 3
+            && boosted.Concat(dense).All(f => float.IsFinite(f) && Math.Abs(f) < 1),
+            "KS-VOLUME-BOOST 200% 实际增加采样能量，32键叠加仍保持软限幅");
         var voices = new[] { 0, 1, 2, 3, 5, 6 }.Select(i => Play(single, style: i)).ToArray();
         Check(voices.All(a => Energy(a) > 0 && a.All(f => float.IsFinite(f) && Math.Abs(f) < 1))
             && voices.Select(a => Energy(a)).Distinct().Count() == 6 && voices[0].SequenceEqual(Play(single))
@@ -682,8 +692,78 @@ public static class RenderRepairFixture_ReplayFix
             "KS-LIVE 卡顿后不重复已出声的键，停止清空所有排程且未移动回放游标");
         KeySoundPlayer.Dispose();
         CheckSoundOffset();
+        CheckSoundVolume();
         CheckWaveExport();
         CheckSamples();
+    }
+
+    static void CheckSoundVolume()
+    {
+        const int hz = 48000;
+        int oldVolume = Settings.KeySoundVolume, oldStyle = Settings.KeySoundStyle;
+        try
+        {
+            Settings.KeySoundVolume = 100;
+            Settings.KeySoundStyle = 1;
+            Settings.KeySoundMode = 2;
+            Settings.KeySoundOffsetMs = 0;
+            scrConductor.currentPreset.inputOffset = 0;
+            KeySoundPlayer.Preview();
+            var preview = AudioSource.LastCreated;
+            var normalPreview = (float[])preview.clip.Pcm.Clone();
+            preview.time = 0.12f;
+            Settings.KeySoundVolume = 200;
+            KeySoundPlayer.RefreshPlayback();
+            bool previewBoosted = preview.clip.Energy > normalPreview.Sum(f => f * f)
+                && preview.clip.Pcm.All(f => float.IsFinite(f) && Math.Abs(f) < 1);
+            Settings.KeySoundVolume = 100;
+            KeySoundPlayer.RefreshPlayback();
+            Check(previewBoosted && preview.clip.Pcm.SequenceEqual(normalPreview) && preview.volume == 1f
+                && Near(preview.time, 0.12) && preview.isPlaying,
+                "KS-VOLUME-PREVIEW 试听支持100↔200，恢复原采样且播放进度不重置");
+            KeySoundPlayer.Stop();
+            AudioSource.Scheduled.Clear();
+            AudioSettings.dspTime = 0;
+            KeyEventIndex = 0;
+            data = new ReplayData { KeyEvents = new() {
+                new KeyEvent { KeyCode = 70, IsPressed = true, SongPosition = 0.02 },
+                new KeyEvent { KeyCode = 70, SongPosition = 0.04 }
+            } };
+            var conductor = new scrConductor();
+            conductor.song.pitch = 1;
+            KeySoundPlayer.Pump(0, conductor);
+            var active = AudioSource.Scheduled.First(s => s.Energy > 0).Source;
+            var normal = (float[])active.clip.Pcm.Clone();
+            active.time = 0.01f;
+            int count = AudioSource.Scheduled.Count;
+            var exportNormal = KeySoundPlayer.ForExport(0, 0, 1, hz, 2);
+            Settings.KeySoundVolume = 200;
+            KeySoundPlayer.RefreshPlayback();
+            var loud = (float[])active.clip.Pcm.Clone();
+            var exportLoud = KeySoundPlayer.ForExport(0, 0, 1, hz, 2);
+            Settings.KeySoundVolume = 50;
+            KeySoundPlayer.RefreshPlayback();
+            bool restored = active.clip.Pcm.SequenceEqual(normal) && active.volume == 0.5f;
+            Settings.KeySoundVolume = 200;
+            KeySoundPlayer.RefreshPlayback();
+            Check(restored && active.clip.Pcm.SequenceEqual(loud) && loud.Sum(f => f * f) > normal.Sum(f => f * f)
+                && active.volume == 1f && active.isPlaying && Near(active.time, 0.01)
+                && AudioSource.Scheduled.Count == count,
+                "KS-VOLUME-LIVE 回放中200↔50不累计增益，不重排音源且保留播放位置");
+            var normalExport = new float[normal.Length];
+            var loudExport = new float[normal.Length];
+            exportNormal(normalExport, normalExport.Length / 2, 0);
+            exportLoud(loudExport, loudExport.Length / 2, 0);
+            Check(normalExport.SequenceEqual(normal) && loudExport.SequenceEqual(loud)
+                && loudExport.All(f => float.IsFinite(f) && Math.Abs(f) < 1),
+                "KS-VOLUME-EXPORT 200%导出沿用快照音量，与实时PCM逐样本一致");
+        }
+        finally
+        {
+            KeySoundPlayer.Dispose();
+            Settings.KeySoundVolume = oldVolume;
+            Settings.KeySoundStyle = oldStyle;
+        }
     }
 
     __FORMAT_SPEED__
@@ -713,6 +793,7 @@ public static class RenderRepairFixture_ReplayFix
             HasKeybdSound = false;
             is_playing = is_recording = false;
             Settings.KeySoundMode = 0;
+            Settings.KeySoundVolume = 200;
             Settings.KeySoundOffsetMs = 50;
             Settings.KeySoundRecoveryMs = 480;
             PlaybackPage.Draw("keysound.export");
@@ -956,7 +1037,7 @@ public static class RenderRepairFixture_ReplayFix
             string profile = KeySoundProfiles.ActiveDirectory;
             bool copied = File.ReadAllBytes(Path.Combine(profile, "Custom.wav")).SequenceEqual(original);
             Settings.KeySoundOffsetMs = 32;
-            Settings.KeySoundVolume = 43;
+            Settings.KeySoundVolume = 200;
             Settings.KeySoundStrength = 81;
             Settings.KeySoundRecoveryMs = 640;
             KeySoundProfiles.Dirty = true;
@@ -966,7 +1047,7 @@ public static class RenderRepairFixture_ReplayFix
             bool restored = Settings.KeySoundOffsetMs == -19 && Settings.KeySoundVolume == 68 && Settings.KeySoundRecoveryMs == 240
                 && KeySoundBank.Custom.Press.Length == 2 && File.ReadAllBytes(legacy).SequenceEqual(original);
             KeySoundProfiles.Select("黑轴 1");
-            Check(copied && restored && Settings.KeySoundOffsetMs == 32 && Settings.KeySoundVolume == 43
+            Check(copied && restored && Settings.KeySoundOffsetMs == 32 && Settings.KeySoundVolume == 200
                 && Settings.KeySoundStrength == 81 && Settings.KeySoundRecoveryMs == 640 && KeySoundBank.Custom.Press.Length == 1
                 && KeySoundProfiles.Names.SequenceEqual(new[] { "", "黑轴 1" }),
                 "KS-PROFILE 旧 Custom.wav 作为默认方案，另存后录音、音量、力度及偏移各自独立");
@@ -1138,9 +1219,11 @@ namespace UnityEngine
     {
         public static AudioClip Create(string name, int samples, int channels, int rate, bool stream) => new();
         public double Energy;
+        public float[] Pcm;
         public int FirstFrame;
         public bool SetData(float[] samples, int offset)
         {
+            Pcm = (float[])samples.Clone();
             Energy = samples.Sum(f => f * f);
             int index = Array.FindIndex(samples, v => Math.Abs(v) > 0.001f);
             FirstFrame = index < 0 ? -1 : index / 2;
@@ -1166,13 +1249,17 @@ namespace UnityEngine
     static class AudioSettings { public static double dspTime; }
     class AudioSource
     {
+        public static AudioSource LastCreated;
+        public AudioSource() { LastCreated = this; }
         public GameObject gameObject;
         public bool playOnAwake, ignoreListenerPause;
         public static List<(double Dsp, double Energy, AudioSource Source, int FirstFrame)> Scheduled = new();
         public void PlayScheduled(double dsp) { isPlaying = true; Scheduled.Add((dsp, clip.Energy, this, clip.FirstFrame)); }
         private AudioClip current;
         public AudioClip clip { get => current; set { current = value; time = 0; } }
-        public float pitch = 0.5f, volume, time;
+        public float pitch = 0.5f, time;
+        private float level = 1f;
+        public float volume { get => level; set => level = Math.Clamp(value, 0f, 1f); }
         public bool isPlaying;
         private float delay;
         public bool Audible => isPlaying && delay <= 0;
