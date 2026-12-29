@@ -320,6 +320,7 @@ $followupExpected = @{
     'MUT-RFIX13-PULSE' = 'RFIX13K'
     'MUT-RFIX13-ZERO' = 'RFIX13Z'
     'MUT-KS-TONE' = 'KS-TONE'
+    'MUT-KS-LEVEL' = 'KS-LEVEL'
     'MUT-KS-FORCE' = 'KS-FORCE'
     'MUT-KS-FORCE-LINEAR' = 'KS-FORCE-LINEAR'
     'MUT-UI-RF-WINDOW-LIVE' = 'UI-WINDOW-LIVE'
@@ -7479,6 +7480,11 @@ switch ($Which) {
     'MUT-KS-TAIL' {
         Backup 'Features/Replay/Runtime/KeySoundPlayer.cs'
         ReplaceExact 'Features/Replay/Runtime/KeySoundPlayer.cs' ' || synth.HasTail' ''
+    }
+    'MUT-KS-LEVEL' {
+        # 撤掉按键音输出补偿：100% 音量下的轻采样电平契约必须变红。
+        Backup 'Features/Replay/Runtime/KeySoundSynth.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeySoundSynth.cs' 'private const float OutputGain = 2f;' 'private const float OutputGain = 1f;'
     }
     'MUT-KS-FORCE' {
         # 忽略力度变化。

@@ -9,6 +9,9 @@ internal sealed class KeySoundSynth
 {
     internal const int SampleRate = 48000;
     private const int MaxVoices = 32;
+    // 键盘采样的瞬态峰值高、平均电平低。先补偿约 6 dB，再软限幅，
+    // 让试听、回放与导出共用音量补偿，同时保留连按轻重并限制双押峰值。
+    private const float OutputGain = 2f;
     private readonly IReadOnlyList<KeyEvent> events;
     private readonly Func<int, bool> includeKey;
     private readonly double?[] lastPress = new double?[256];
@@ -166,7 +169,7 @@ internal sealed class KeySoundSynth
                 // 环绕声布局只混入前置左右声道，保留中置、低频与后置原轨。
                 for (int c = 0; c < Math.Min(2, channels); c++)
                 {
-                    float value = c == 0 ? sum - side : sum + side;
+                    float value = (c == 0 ? sum - side : sum + side) * OutputGain;
                     float sound = volume * value / (float)Math.Sqrt(1f + value * value);
                     int p = frame * channels + c;
                     output[p] += sound * (1f - Math.Min(1f, Math.Abs(output[p])));

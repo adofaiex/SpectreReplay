@@ -543,6 +543,20 @@ public static class RenderRepairFixture_ReplayFix
             return output;
         }
         var single = new List<KeyEvent> { Edge(0), Edge(0.2, false) };
+        var levelBank = (KeySoundBank)typeof(KeySoundBank).GetConstructors(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Single()
+            .Invoke(new object[] { new[] { Enumerable.Repeat(0.05f, 4800).ToArray() }, Array.Empty<float[]>() });
+        var level = new float[512];
+        new KeySoundSynth(new[] { Edge(0, key: 32) }, 0, 1, 100, 0, 0, samples: levelBank)
+            .Mix(level, level.Length, 1, hz, 0, 1, 1);
+        var dense = new float[1024];
+        new KeySoundSynth(Enumerable.Range(65, 32).Select(k => Edge(0, key: (ushort)k)).ToArray(),
+                0, 1, 100, 0, 0, samples: levelBank)
+            .Mix(dense, dense.Length / 2, 2, hz, 0, 1, 1);
+        Check(level[128] > 0.08f && level[128] < 0.10f
+            && level.Concat(dense).All(f => float.IsFinite(f) && Math.Abs(f) < 1)
+            && dense.Any(f => Math.Abs(f) > 0.5f),
+            "KS-LEVEL 百分百音量提升轻采样电平，32键叠加仍保留安全峰值");
         var voices = new[] { 0, 1, 2, 3, 5, 6 }.Select(i => Play(single, style: i)).ToArray();
         Check(voices.All(a => Energy(a) > 0 && a.All(f => float.IsFinite(f) && Math.Abs(f) < 1))
             && voices.Select(a => Energy(a)).Distinct().Count() == 6 && voices[0].SequenceEqual(Play(single))
