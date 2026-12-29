@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SpectreReplay.API;
 using SpectreReplay.Features.Compat;
 using UnityEngine;
 using static SpectreReplay.SpectreState;
@@ -31,7 +32,7 @@ internal static class ReplayPlayer
 
     internal static void Start()
     {
-        if (!is_playing && !ApiBlockPlaying)
+        if (!is_playing && !SpectreAPI.IsPlayingBlocked)
         {
             Stop();
             _mirrorUsedThisPlayback = false;
@@ -50,7 +51,7 @@ internal static class ReplayPlayer
             _pendingFirstKeyLog = true;
             _pendingAdvanceClampLog = true;
             _pendingAdvanceStallLog = true;
-            is_playing = true;
+            if (!SpectreAPI.TryBeginPlayback()) return;
             is_recording = false;
             HitLocked = true;
             LateSaveMode = false;

@@ -127,6 +127,8 @@ namespace UnityEngine { static class Debug {public static void Log(object o){Int
         var player = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer");
         string block = api.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "BlockPlaying"
             && m.ParameterList.Parameters.Count == 2).ToString();
+        string allow = api.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "AllowPlaying"
+            && m.ParameterList.Parameters.Count == 1).ToString();
         return """
 using System; using System.Collections.Generic;
 using static SpectreState;
@@ -134,22 +136,35 @@ public static class Fixture {
 __CHECKS__
 public static List<string> Events = new();
 static object _blockLock = new(); static Dictionary<string,string> _blockSources = new();
-__BLOCK__
+static long _playbackGeneration;
+__BLOCK__ __ALLOW__ __BEGIN__
 public static string[] Run() {
- Features.VideoRender.VideoRender.CaptureInProgress=true; is_playing=true;
+ Features.VideoRender.VideoRender.CaptureInProgress=true; TryBeginPlayback();
  BlockPlaying("fixture","stop");
+ AllowPlaying("fixture"); MainThread.Pump();
  Check(Events.Count==2 && Events[0]=="cancel" && Events[1]=="stop" && !Features.VideoRender.VideoRender.Completed,
   "F10 BlockPlaying 先取消捕获再停止，不产生截断Completed");
- Events.Clear(); SpectreAPI.Stopped=0; ApiBlockPlaying=false; is_playing=true; data=new Data(); data.KeyEvents.Add(new Key()); KeyEventIndex=1;
+ Events.Clear(); BlockPlaying("fixture","stop");
+ bool blocked = !TryBeginPlayback(); AllowPlaying("fixture");
+ bool started = TryBeginPlayback(); Features.VideoRender.VideoRender.CaptureInProgress=true;
+ MainThread.Pump();
+ Check(blocked && started && is_playing && Events.Count==0 && Features.VideoRender.VideoRender.CaptureInProgress,
+   "AUDIT-API 排队的阻断不能停掉解除阻断后开始的新回放和捕获");
+ Features.VideoRender.VideoRender.CaptureInProgress=false;
+ Events.Clear(); SpectreAPI.Stopped=0; is_playing=true; data=new Data(); data.KeyEvents.Add(new Key()); KeyEventIndex=1;
  ReplayPlayer.PlayKeyboardEvent(true); ReplayPlayer.PlayKeyboardEvent(true);
  bool early=SpectreAPI.Stopped==1 && !is_playing;
  is_playing=true; KeyEventIndex=0; ReplayPlayer.PlayKeyboardEvent(true); ReplayPlayer.PlayKeyboardEvent(true);
  Check(early && SpectreAPI.Stopped==2 && !is_playing,"F13 Won耗尽前/泵后两分支恰好一次PlaybackStopped");
  return Lines.ToArray(); }
 }
-static class MainThread { public static void Run(Action a)=>a(); }
+static class MainThread {
+ static readonly Queue<Action> Pending = new();
+ public static void Run(Action a)=>Pending.Enqueue(a);
+ public static void Pump(){while(Pending.TryDequeue(out var a)) a();}
+}
 static class SpectreState {
- public static bool is_playing,ApiBlockPlaying; public static int PlayIndex,KeyEventIndex;
+ public static bool is_playing; public static int PlayIndex,KeyEventIndex;
  public static Data data;
  public static void TriggerMessage(string s) { }
  public static class PlayActions { __STOP_PLAYING__ }
@@ -170,7 +185,8 @@ namespace Features.VideoRender { static class VideoRender {
  public static bool CaptureInProgress,Completed;
  public static void CancelRender(){Fixture.Events.Add("cancel");CaptureInProgress=false;}
 } }
-""".Replace("__CHECKS__", Checks).Replace("__BLOCK__", block)
+""".Replace("__CHECKS__", Checks).Replace("__BLOCK__", block).Replace("__ALLOW__", allow)
+            .Replace("__BEGIN__", Method(api, "TryBeginPlayback"))
             .Replace("__STOP_PLAYING__", Method(Type("State/SpectreState.cs", "PlayActions"), "StopPlaying"))
             .Replace("__PLAY_KEYS__", Method(player, "PlayKeyboardEvent"));
     }
@@ -2275,7 +2291,7 @@ static class ManualSaveHotkey{public static bool TryConsume()=>true;}
 static class HitMarginCompat{public static int FailCount(int[] counts)=>0;}
 static class RDC{public static bool auto;}
 static class SceneManager{public static Scene GetActiveScene()=>new();public sealed class Scene{public string name="scene";}}
-class Recorder{public Thread initThread,processingThread;public object bufferLock=new(),hashLock=new();public FileStream fileStream;public List<byte> wavDataBuffer=new();public HashAlgorithm hashAlgorithm;
+ class Recorder{public Thread initThread,processingThread;public bool processingFailed;public object bufferLock=new(),hashLock=new();public FileStream fileStream;public List<byte> wavDataBuffer=new();public HashAlgorithm hashAlgorithm;
  public RecordingStop LastStop=new();public string finalizedHash,currentFilePath,Expected;void CloseFileStreamQuietly(){}string FinalizeWavFile()=>Expected;
  __FINALIZE__
  public void Seal()=>FinalizeRecording();public void Publish()=>LastStop.Complete(finalizedHash);}

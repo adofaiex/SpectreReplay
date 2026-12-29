@@ -78,6 +78,7 @@ tools/                    验证与工具链（对产品的改动一律先过这
   deploy.ps1              构建并部署到 UMM 模组目录
   mutate.ps1              单条变异（§4.2）
   mutate-regression.ps1   全量变异回归
+  tooling-regression.ps1  生成器/变异/部署/Steam 探针离线回归
   *-audit.ps1             只读审计（补丁形状/签名/实例注入/结果注入/死代码）
   ffmpeg-probe.ps1        探 ffmpeg 参数与编码器（需游戏自带 ffmpeg）
   convert-probe.ps1       探 键音/音频 转换路径
@@ -120,7 +121,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Ci    # CI
 | `-SkipAudits` | 跳过「只读审计」一节（只读 `SpectreReplay/`、`tools/`、`docs/`） |
 | `-Ci` | 跳过两项绑本机的检查：Steam 部署一致性、上游工作区干净 |
 
-顺序：脚本编码自检（含 `tools/i18n`）→ 主项目构建（警告也判红）→ 离线套件 → 只读审计 → 本仓库工作区干净 → 部署一致性 → 上游工作区干净。**退出码 = 失败项数**。`verify-last.log` 每次重写（已 gitignore）。
+顺序：脚本编码自检（含 `tools/i18n`）→ 工具回归 → 主项目构建（警告也判红）→ 离线套件 → 只读审计 → 本仓库工作区干净 → 部署一致性 → 上游工作区干净。**退出码 = 失败项数**。`verify-last.log` 每次重写（已 gitignore）。
 
 ### 4.2 变异
 

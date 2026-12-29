@@ -28,6 +28,9 @@ $text = [IO.File]::ReadAllText($mut, [Text.Encoding]::UTF8)
 $all = [regex]::Matches($text, "'(MUT-[A-Za-z0-9-]+)'\s*\{") |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 if ($Filter) { $all = $all | Where-Object { $_ -like "*$Filter*" } }
+if (@($all).Count -eq 0) {
+    throw "没有匹配到任何变异（Filter='$Filter'）。拒绝把空集合报告成全通过。"
+}
 
 # 反向对照（P0）单独处理：它要求全绿
 $expectGreen = @('MUT-P0', 'MUT-AR', 'MUT-BZ')

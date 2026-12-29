@@ -27,7 +27,7 @@ internal static class BoundaryRegressionCheck
             string code = Fixture
                 .Replace("__STOP_CALLER__", string.Join("\n", stopCaller), StringComparison.Ordinal)
                 .Replace("__AUDIO__", Members(audio, "hashAlgorithm", "hashLock", "isHashFinalized", "isRecording", "recordingClip",
-                    "microphoneDevice", "processingThread", "initThread", "finalizeThread", "finalizedHash", "cleanupPending", "WorkersRunning",
+                    "microphoneDevice", "processingThread", "initThread", "finalizeThread", "finalizedHash", "cleanupPending", "processingFailed", "WorkersRunning",
                     "bufferLock", "wavDataBuffer", "fileStream", "currentFilePath", "LastStop", "AudioHash", "IsRecording", "IsCleanupPending", "WavHeaderSize",
                     "pendingMicrophonePositions", "lastObservedMicrophonePosition", "lastPositionObservedAt", "overrunWarningShown")
                     + audio.Members.OfType<StructDeclarationSyntax>()

@@ -131,7 +131,6 @@ static class SessionRepairFixture
     public static bool UseAsyncInput;
     static bool ReplayOn;
     static bool GetDataFromAsyncInput = true;
-    static bool ApiBlockPlaying;
     static bool _configApplyingRestore;
     static bool CachedDifficulty;
     static byte[] CurrKeyState = new byte[256];

@@ -169,8 +169,10 @@ internal static class Patch_Hit
             PlayActions.StopPlaying();
             PlayActions.StopRecording();
             Debug.LogException(ex);
+            // A recorder failure must not cancel the gameplay hit that entered this
+            // prefix. Stop recording, then let the game's original Hit run.
+            return true;
         }
-        return false;
     }
 }
 

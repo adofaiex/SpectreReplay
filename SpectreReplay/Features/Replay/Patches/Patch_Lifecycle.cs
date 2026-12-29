@@ -423,7 +423,7 @@ internal class Patch_StartRewind
             // 直接停止回放。
             PlayActions.StartPlaying();
             // **静默未启动同样是泄漏态。** 校验时（SnapshotBlocks）无阻断、到这里
-            // 之间被外部 mod 调 BlockPlaying 置了 ApiBlockPlaying 的话，
+            // 之间被外部 mod 调 BlockPlaying 阻断的话，
             // ReplayPlayer.Start 会整个跳过（is_playing 保持 false）且不抛异常——
             // 上面接管的全局设置（难度 / noFail / hitMarginLimit）就没人还原了。
             // 在此显式判一次：没启动就还原并按被阻断上报。
@@ -452,7 +452,7 @@ internal class Patch_StartRewind
                 // 以及命中是否计入（IsCounted）。
                 GCS.hitMarginLimit = Persistence.hitMarginLimit;
                 Reject(LocalizationManager.GetLocalizedText("note.play_error8"),
-                    "ApiBlockPlaying set between validation and StartPlaying");
+                    "Playback blocked between validation and StartPlaying");
                 return;
             }
             // **对齐无条件执行（2026-11-07 修正）**：此前「checkpointNum ==

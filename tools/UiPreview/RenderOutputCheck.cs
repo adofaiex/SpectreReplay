@@ -84,6 +84,86 @@ internal static class RenderOutputCheck
                 && !File.Exists(staging),
                 "RO14 render publish preserves destinations created during capture and advances to a free suffix");
 
+            string mixedOccupied = Path.Combine(root, "mixed.mp4");
+            string mixedDirectory = Path.Combine(root, "mixed_1.mp4");
+            string mixedStaging = RenderOutputCommit.CreateStagingPath(mixedOccupied);
+            File.WriteAllText(mixedOccupied, "existing file");
+            Directory.CreateDirectory(mixedDirectory);
+            File.WriteAllText(mixedStaging, "new render");
+            string mixedAvailable = RenderOutputCommit.FindAvailablePath(mixedOccupied, "_");
+            string mixedPublished = null;
+            try { mixedPublished = RenderOutputCommit.PublishWithoutOverwrite(mixedStaging, mixedOccupied); }
+            catch (IOException) { }
+            Check(mixedAvailable == Path.Combine(root, "mixed_2.mp4")
+                && mixedPublished == mixedAvailable
+                && File.ReadAllText(mixedOccupied) == "existing file"
+                && Directory.Exists(mixedDirectory) && File.ReadAllText(mixedPublished) == "new render",
+                "RO21 output selection and atomic publish skip both occupied files and same-name directories");
+
+            string recoveryDir = Path.Combine(root, "DirectoryCollisionRecovery");
+            Directory.CreateDirectory(recoveryDir);
+            string recoveryVideo = Path.Combine(recoveryDir, "video.mov");
+            string recoveryAudio = Path.Combine(recoveryDir, "audio.wav");
+            string recoveryOutput = Path.Combine(recoveryDir, "protected.mp4");
+            File.WriteAllText(recoveryVideo, "video");
+            File.WriteAllText(recoveryAudio, "audio");
+            Directory.CreateDirectory(recoveryOutput);
+            RenderRecovery.Save(recoveryDir, recoveryVideo, recoveryAudio, recoveryOutput, 0);
+            string recoveredOutput = null;
+            try
+            {
+                recoveredOutput = RenderRecovery.Recover(Path.Combine(recoveryDir, RenderRecovery.Marker),
+                    (arguments, path) => File.WriteAllText(path, "recovered render"));
+            }
+            catch (IOException) { }
+            Check(recoveredOutput == Path.Combine(recoveryDir, "protected_recovered_1.mp4")
+                && Directory.Exists(recoveryOutput) && File.ReadAllText(recoveredOutput) == "recovered render",
+                "RO22 recovery publishes to a free suffix when the original output name is a directory");
+
+            string fileRecoveryDir = Path.Combine(root, "FileCollisionRecovery");
+            Directory.CreateDirectory(fileRecoveryDir);
+            string fileRecoveryVideo = Path.Combine(fileRecoveryDir, "video.mov");
+            string fileRecoveryAudio = Path.Combine(fileRecoveryDir, "audio.wav");
+            string fileRecoveryOutput = Path.Combine(fileRecoveryDir, "protected.mp4");
+            File.WriteAllText(fileRecoveryVideo, "video");
+            File.WriteAllText(fileRecoveryAudio, "audio");
+            File.WriteAllText(fileRecoveryOutput, "existing output");
+            RenderRecovery.Save(fileRecoveryDir, fileRecoveryVideo, fileRecoveryAudio, fileRecoveryOutput, 0);
+            string fileRecoveredOutput = null;
+            try
+            {
+                fileRecoveredOutput = RenderRecovery.Recover(Path.Combine(fileRecoveryDir, RenderRecovery.Marker),
+                    (arguments, path) => File.WriteAllText(path, "recovered render"));
+            }
+            catch (IOException) { }
+            Check(fileRecoveredOutput == Path.Combine(fileRecoveryDir, "protected_recovered_1.mp4")
+                && File.ReadAllText(fileRecoveryOutput) == "existing output"
+                && File.ReadAllText(fileRecoveredOutput) == "recovered render",
+                "RO23 recovery preserves an existing output file and publishes its recovery under a suffix");
+
+            var convertError = VideoConverter.Start(Path.Combine(root, "missing-conversion-directory"),
+                VideoEncoder.OutContainer.Mp4, "unused");
+            DateTime convertDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (convertError.Running && DateTime.UtcNow < convertDeadline) Thread.Sleep(1);
+            Check(!convertError.Running && convertError.Error != null && convertError.Total == 0,
+                "RO24 conversion directory enumeration failure reaches the completed UI state as an error");
+            string renderPage = SrcUtil.Source(Driver.ProjectDir, "Pages/RenderPage.cs");
+            Check(renderPage.Contains("string summary = st.Error != null", StringComparison.Ordinal)
+                && renderPage.Contains("? st.Error.Message", StringComparison.Ordinal)
+                && renderPage.Contains("Loc.F(\"convert.done\"", StringComparison.Ordinal),
+                "RO25 conversion errors reach the UI without the success summary");
+
+            string convertDir = Path.Combine(root, "ConverterDirectoryCollision");
+            Directory.CreateDirectory(convertDir);
+            string sourceVideo = Path.Combine(convertDir, "source.mkv");
+            File.WriteAllText(sourceVideo, "source");
+            Directory.CreateDirectory(Path.Combine(convertDir, "source.mp4"));
+            var convertCollision = VideoConverter.Start(convertDir, VideoEncoder.OutContainer.Mp4, "unused");
+            DateTime collisionDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (convertCollision.Running && DateTime.UtcNow < collisionDeadline) Thread.Sleep(1);
+            Check(!convertCollision.Running && convertCollision.Failed > 0,
+                "RO26 batch conversion reports a same-name directory collision as a handled failure");
+
             string video = Path.Combine(root, "v.mov"), audio = Path.Combine(root, "a.wav"), output = Path.Combine(root, "out.mov");
             File.WriteAllBytes(video, new byte[] { 1 }); File.WriteAllBytes(audio, new byte[] { 1 });
             string protectedOutput = Path.Combine(root, "protected.mov");

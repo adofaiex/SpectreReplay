@@ -36,6 +36,9 @@ public class AudioRecorder : MonoBehaviour
     // 录音停止由主线程发布最终麦克风位置后置 false；采集线程读取该标志，
     // 排空位置队列后退出，封头线程再等待它完成。
     private volatile bool isRecording = false;
+    // Worker faults leave the logical recording session active so ReplayRecorder can
+    // claim its failed stop at gameplay end, but Update must stop polling positions.
+    private volatile bool processingFailed;
 
     // Microphone.GetPosition 只在 Unity 主线程调用。采集线程仍从 clip 读取 PCM，
     // 所以销毁 AudioClip 必须等它退出。
@@ -191,6 +194,7 @@ public class AudioRecorder : MonoBehaviour
             lastObservedMicrophonePosition = -1;
             lastPositionObservedAt = 0;
             overrunWarningShown = false;
+            processingFailed = false;
             // 与起录帧的歌曲时间同时取样，不能用下一次 Update 的位置作基准。
             CaptureMicrophonePosition(force: true);
             if (lastObservedMicrophonePosition < 0)
@@ -299,6 +303,11 @@ public class AudioRecorder : MonoBehaviour
         }
         catch (Exception ex)
         {
+            // Keep isRecording true until the gameplay recording stops so its owner
+            // receives a RecordingStop with a null hash. Update sees this fault flag
+            // and stops polling; finalization discards the partial WAV.
+            processingFailed = true;
+            while (pendingMicrophonePositions.TryDequeue(out _)) { }
             string message = ex.ToString();
             MainThread.Run(() => Debug.LogError("[AudioRecorder] 音频采集线程异常，采集提前结束: " + message));
         }
@@ -548,10 +557,13 @@ public class AudioRecorder : MonoBehaviour
         }
         // Capture the final Unity microphone position before closing the producer. The
         // worker drains this immutable snapshot and never calls Microphone.GetPosition.
-        try { CaptureMicrophonePosition(force: true); }
-        catch (Exception ex)
+        if (!processingFailed)
         {
-            Debug.LogWarning("[AudioRecorder] 获取停录末尾麦克风位置失败，保留已采样部分: " + ex.Message);
+            try { CaptureMicrophonePosition(force: true); }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[AudioRecorder] 获取停录末尾麦克风位置失败，保留已采样部分: " + ex.Message);
+            }
         }
         isRecording = false;
         var stopped = new RecordingStop();
@@ -586,6 +598,23 @@ public class AudioRecorder : MonoBehaviour
             // 只有这个后台线程可以无界等磁盘；主线程不再争抢 bufferLock。
             initThread?.Join();
             processingThread?.Join();
+            if (processingFailed)
+            {
+                // PCM after the worker fault is incomplete. Do not repair the WAV
+                // header or publish its prefix as a valid recording.
+                CloseFileStreamQuietly();
+                lock (bufferLock) wavDataBuffer.Clear();
+                if (!string.IsNullOrEmpty(currentFilePath))
+                {
+                    try { if (File.Exists(currentFilePath)) File.Delete(currentFilePath); }
+                    catch (Exception ex)
+                    {
+                        Debug.LogWarning("[AudioRecorder] 无法删除采集失败的部分 WAV: " + ex.Message);
+                    }
+                }
+                finalizedHash = null;
+                return;
+            }
             lock (bufferLock)
             {
                 // 初始化期间积压的最后一块也必须落盘，不能只封已有的前缀。
@@ -935,7 +964,7 @@ public class AudioRecorder : MonoBehaviour
             DisableKeyboardRecording();
             return;
         }
-        if (isRecording) CaptureMicrophonePosition(force: false);
+        if (isRecording && !processingFailed) CaptureMicrophonePosition(force: false);
     }
 
     // 回放只包含一段连续录音。关闭时舍弃这段，重新开启由播放补丁另取起点。

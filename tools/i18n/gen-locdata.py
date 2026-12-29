@@ -10,7 +10,9 @@
 # 这样 diff 里同一组文案永远连续，不因生成而乱序。
 import io, json, os, sys
 
-ROOT = r"D:\Projects\SpectreReplay"
+# Resolve paths from this script so the generator works from any checkout
+# location (the PowerShell generator already follows this rule).
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 SRC = os.path.join(ROOT, "tools", "i18n", "source.json")
 I18N = os.path.join(ROOT, "tools", "i18n", "locales")
 OUT = os.path.join(ROOT, "SpectreReplay", "Ui", "LocData.cs")

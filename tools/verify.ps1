@@ -135,6 +135,15 @@ Step '脚本编码（UTF-8 BOM）' {
     }
 }
 
+Step '工具回归（生成器 / 变异 / 部署 / Steam 探针）' {
+    $tooling = Join-Path $PSScriptRoot 'tooling-regression.ps1'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $tooling
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  ✗ 工具回归退出码 $LASTEXITCODE" -ForegroundColor Red
+        $script:fail++
+    }
+}
+
 Step '主项目构建' {
     Push-Location $root
     $out = & dotnet build 'SpectreReplay.slnx' -c Release --no-incremental -v m --nologo 2>&1

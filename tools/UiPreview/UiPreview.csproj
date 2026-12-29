@@ -91,6 +91,8 @@
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Control\RenderControlHost.cs" Link="Real\RenderControlHost.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Control\RenderControlJobs.cs" Link="Real\RenderControlJobs.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\VideoEncoder.cs" Link="Real\VideoEncoder.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\VideoConverter.cs" Link="Real\VideoConverter.cs" />
+    <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\MovConversionFallback.cs" Link="Real\MovConversionFallback.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderPipelineBudget.cs" Link="Real\RenderPipelineBudget.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\RenderStageTiming.cs" Link="Real\RenderStageTiming.cs" />
     <Compile Include="..\..\SpectreReplay\Features\VideoRender\Pipeline\EncoderCatalog.cs" Link="Real\EncoderCatalog.cs" />

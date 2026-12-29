@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
@@ -123,6 +124,29 @@ internal static class RenderOutputCommit
         return Path.Combine(directory, ".srm" + token + extension);
     }
 
+    // File.Move does not overwrite files, and a directory with the same name
+    // also occupies a destination even though File.Exists returns false.
+    internal static bool PathOccupied(string path) => File.Exists(path) || Directory.Exists(path);
+
+    internal static string FindAvailablePath(string outputPath, string suffixMarker)
+    {
+        if (string.IsNullOrEmpty(outputPath)) throw new ArgumentException("output path is empty", nameof(outputPath));
+        if (suffixMarker == null) throw new ArgumentNullException(nameof(suffixMarker));
+
+        string fullOutput = Path.GetFullPath(outputPath);
+        string directory = Path.GetDirectoryName(fullOutput);
+        string extension = Path.GetExtension(fullOutput);
+        string stem = Path.GetFileNameWithoutExtension(fullOutput);
+        for (int suffix = 0; suffix < 10000; suffix++)
+        {
+            string candidate = suffix == 0
+                ? fullOutput
+                : Path.Combine(directory, stem + suffixMarker + suffix.ToString(CultureInfo.InvariantCulture) + extension);
+            if (!PathOccupied(candidate)) return candidate;
+        }
+        throw new IOException("No unused render output path is available for " + outputPath);
+    }
+
     internal static string PublishWithoutOverwrite(string stagingPath, string outputPath)
     {
         if (string.IsNullOrEmpty(stagingPath)) throw new ArgumentException("staging path is empty", nameof(stagingPath));
@@ -142,7 +166,7 @@ internal static class RenderOutputCommit
                 File.Move(stagingPath, candidate);
                 return candidate;
             }
-            catch (IOException) when (File.Exists(candidate) && File.Exists(stagingPath))
+            catch (IOException) when (PathOccupied(candidate) && File.Exists(stagingPath))
             {
             }
         }

@@ -201,10 +201,12 @@ internal static class Program
             "SpectreReplayProbe/空格 与 括号 (1).sprp",
         };
         byte[] payload = Encoding.UTF8.GetBytes("encoding-probe");
+        int fail = 0;
         foreach (var n in names)
         {
             bool ok = SteamAPI_ISteamRemoteStorage_FileWrite(rs, n, payload, payload.Length);
             Console.WriteLine($"[names] write {(ok ? "OK  " : "FAIL")} <- {n}");
+            if (!ok) fail++;
         }
 
         int count = SteamAPI_ISteamRemoteStorage_GetFileCount(rs);
@@ -235,10 +237,11 @@ internal static class Program
         {
             bool ex = SteamAPI_ISteamRemoteStorage_FileExists(rs, n);
             Console.WriteLine($"[names] exists={ex} <- {n}");
+            if (!ex) fail++;
         }
 
         SteamAPI_Shutdown();
-        return 0;
+        return fail == 0 ? 0 : 1;
     }
 
     private static int CheckCloudState()

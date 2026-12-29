@@ -165,11 +165,25 @@ public static class SpectreAPI
 
     private static readonly object _blockLock = new object();
     private static readonly Dictionary<string, string> _blockSources = new Dictionary<string, string>();
+    private static long _playbackGeneration;
 
     /// <summary>当前是否存在任何玩法阻断（任意线程可读）。</summary>
     public static bool IsPlayingBlocked
     {
         get { lock (_blockLock) return _blockSources.Count != 0; }
+    }
+
+    // Publish a new playback and check the gate under the same lock used by BlockPlaying.
+    // Only the main thread starts playback; do not hold the lock while running game code.
+    internal static bool TryBeginPlayback()
+    {
+        lock (_blockLock)
+        {
+            if (_blockSources.Count != 0 || SpectreState.is_playing) return false;
+            _playbackGeneration++;
+            SpectreState.is_playing = true;
+            return true;
+        }
     }
 
     /// <summary>
@@ -178,14 +192,17 @@ public static class SpectreAPI
     /// </summary>
     public static void BlockPlaying(string source, string msg)
     {
+        long generation;
         lock (_blockLock)
         {
             _blockSources[source ?? ""] = msg ?? "";
-            SpectreState.ApiBlockPlaying = true;
+            generation = _playbackGeneration;
         }
         // 停回放要动游戏状态机，转回主线程；未开启回放时为无害空操作
         MainThread.Run(() =>
         {
+            lock (_blockLock)
+                if (generation != _playbackGeneration) return;
             // 阻断是外部中断，不是自然播完。先取消捕获，避免停止标志被当成成功耗尽。
             if (Features.VideoRender.VideoRender.CaptureInProgress)
                 Features.VideoRender.VideoRender.CancelRender();
@@ -202,8 +219,6 @@ public static class SpectreAPI
         lock (_blockLock)
         {
             _blockSources.Remove(source ?? "");
-            if (_blockSources.Count == 0)
-                SpectreState.ApiBlockPlaying = false;
         }
     }
 

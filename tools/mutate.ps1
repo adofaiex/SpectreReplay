@@ -244,7 +244,7 @@ $__throwAnchor = 'throw "' + '未知变异'
 $__thrIdx = $__selfText.IndexOf($__throwAnchor)
 if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
     $__swBody = $__selfText.Substring($__swIdx, $__thrIdx - $__swIdx)
-    $__labels = @([regex]::Matches($__swBody, "'(MUT-[A-Za-z0-9]+)'\s*\{") |
+    $__labels = @([regex]::Matches($__swBody, "'(MUT-[A-Za-z0-9-]+)'\s*\{") |
         ForEach-Object { $_.Groups[1].Value })
     $__dups = @($__labels | Group-Object | Where-Object { $_.Count -gt 1 })
     if ($__dups.Count -gt 0) {
@@ -360,6 +360,13 @@ $followupExpected = @{
     'MUT-KS-CUT' = 'KS-CUT'
     'MUT-KS-TAIL-CONTROL' = 'KS-TAIL-CONTROL'
     'MUT-AUDIOTRACK1' = 'AUDIO-CTOR-CLEANUP'; 'MUT-AR36' = 'AR36'; 'MUT-AR37' = 'AR37'; 'MUT-AR38' = 'AR38'
+    'MUT-TOOLING-I18NROOT' = 'TOOL-I18N-ROOT'; 'MUT-TOOLING-DUPREGEX' = 'TOOL-DUPREGEX'
+    'MUT-TOOLING-EMPTYFILTER' = 'TOOL-EMPTYFILTER'; 'MUT-TOOLING-DEPLOYROOT' = 'TOOL-DEPLOYROOT'
+    'MUT-TOOLING-STEAMNAMES' = 'TOOL-STEAMNAMES'
+    'MUT-VCONVERTENUM' = 'RO24'; 'MUT-VCONVERTUI' = 'RO25'; 'MUT-VOUTPUTDIR' = 'RO21|RO22'
+    'MUT-API-BLOCK-GENERATION' = 'F10|AUDIT-API'
+    'MUT-RECORD-FAIL-CLOSED' = 'RH01'; 'MUT-AUDIO-FAULT-POLL' = 'AR39'
+    'MUT-AUDIO-FAULT-KEEP' = 'AR40|AR41'; 'MUT-AUDIO-FAULT-TAIL' = 'AR39'
     'MUT-FLC01' = 'LC02'; 'MUT-FLC02' = 'LC03'; 'MUT-FLC03' = 'LC04|RC25'
     'MUT-FLC04' = 'LC01|LC04'; 'MUT-FLC05' = 'LC11|LC12|RC22|RC24'; 'MUT-FLC06' = 'RC23'
     'MUT-FLC07' = 'LC15'; 'MUT-FLC08' = 'LC17|LC18'; 'MUT-FLC09' = 'LC17'
@@ -476,6 +483,8 @@ if ($followupExpected.ContainsKey($Which)) {
         '^MUT-QUEUE-' { 'all'; break }
         '^MUT-RB' { 'all'; break }
         '^MUT-RANGE[123]$' { 'all'; break }
+        '^MUT-V(CONVERT|OUTPUT)' { 'output'; break }
+        '^MUT-(TOOLING|RECORD|AUDIO-FAULT|API-BLOCK)' { 'all'; break }
         '^MUT-(TIMING1|TIMING2|TIMING3|CLOUD1|CLOUD2|CLOUD3|CLOUD4|WAVRATE1|ATOMIC1|CURSOR1|RIBRIDGE1|ASYNCFIELD1|INJECTTAKEOVER1|ASYNCFALLBACK1|ASYNCQUEUE1|ASYNCRELEASE1|ASYNCRELEASE2|ASYNCREALINPUT1|ASYNCEDGE1|ASYNCINFLIGHT1|ASYNCINJECTEX1|KEYSAMPLEFAIL1|UNITYEVENTLOCK1|ASYNCENABLED1|ISUP1|ISUP2|ISUP3|NOSOUND1|LDR32|MAINTHREAD1|MAINTHREAD2|AUDIOTRACK1)$' { 'all'; break }
         '^MUT-FLC' { 'lifecycle'; break }
         '^MUT-FBG' { 'bga'; break }
@@ -497,6 +506,83 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    'MUT-TOOLING-I18NROOT' {
+        Backup 'repo:tools\i18n\gen-locdata.py'
+        ReplaceExact 'repo:tools\i18n\gen-locdata.py' 'ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))' 'ROOT = r"D:\Projects\SpectreReplay"'
+    }
+    'MUT-TOOLING-DUPREGEX' {
+        Backup 'repo:tools\mutate.ps1'
+        ReplaceExact 'repo:tools\mutate.ps1' '$__labels = @([regex]::Matches($__swBody, "''(MUT-[A-Za-z0-9-]+)''\s*\{") |' '$__labels = @([regex]::Matches($__swBody, "''(MUT-[A-Za-z0-9]+)''\s*\{") |'
+    }
+    'MUT-TOOLING-EMPTYFILTER' {
+        Backup 'repo:tools\mutate-regression.ps1'
+        ReplaceExact 'repo:tools\mutate-regression.ps1' 'if (@($all).Count -eq 0) {' 'if ($false) {'
+    }
+    'MUT-TOOLING-DEPLOYROOT' {
+        Backup 'repo:tools\deploy.ps1'
+        ReplaceExact 'repo:tools\deploy.ps1' '} elseif (-not [string]::IsNullOrWhiteSpace($ModsRoot)) {' '} elseif ($false) {'
+    }
+    'MUT-TOOLING-STEAMNAMES' {
+        Backup 'repo:tools\SteamCloudProbe\Program.cs'
+        ReplaceExact 'repo:tools\SteamCloudProbe\Program.cs' 'SteamAPI_Shutdown();
+        return fail == 0 ? 0 : 1;
+    }
+
+    private static int CheckCloudState()' 'SteamAPI_Shutdown();
+        return 0;
+    }
+
+    private static int CheckCloudState()'
+    }
+    'MUT-API-BLOCK-GENERATION' {
+        Backup 'State\SpectreAPI.cs'
+        ReplaceExact 'State\SpectreAPI.cs' 'if (generation != _playbackGeneration) return;' 'if (generation == _playbackGeneration) return;'
+    }
+    'MUT-VCONVERTENUM' {
+        Backup 'Features\VideoRender\Pipeline\VideoConverter.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\VideoConverter.cs' '        string[] files = Directory.EnumerateFiles(dir)
+            .Where(p => VideoExtensions.Contains(Path.GetExtension(p).ToLowerInvariant()))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();' '        string[] files;
+        try
+        {
+            files = Directory.EnumerateFiles(dir)
+                .Where(p => VideoExtensions.Contains(Path.GetExtension(p).ToLowerInvariant()))
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch { return; }'
+    }
+    'MUT-VCONVERTUI' {
+        Backup 'Pages\RenderPage.cs'
+        ReplaceExact 'Pages\RenderPage.cs' 'string summary = st.Error != null
+                        ? st.Error.Message
+                        : Loc.F("convert.done", st.Converted, st.Skipped, st.Failed);' 'string summary = Loc.F("convert.done", st.Converted, st.Skipped, st.Failed);'
+    }
+    'MUT-VOUTPUTDIR' {
+        Backup 'Features\VideoRender\Pipeline\RenderOutputCommit.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderOutputCommit.cs' '    internal static bool PathOccupied(string path) => File.Exists(path) || Directory.Exists(path);' '    internal static bool PathOccupied(string path) => File.Exists(path);'
+    }
+    'MUT-RECORD-FAIL-CLOSED' {
+        Backup 'Features\Replay\Patches\Patch_Recording.cs'
+        ReplaceExact 'Features\Replay\Patches\Patch_Recording.cs' 'Debug.LogException(ex);
+            // A recorder failure must not cancel the gameplay hit that entered this
+            // prefix. Stop recording, then let the game''s original Hit run.
+            return true;' 'Debug.LogException(ex);
+            return false;'
+    }
+    'MUT-AUDIO-FAULT-POLL' {
+        Backup 'State\AudioRecorder.cs'
+        ReplaceExact 'State\AudioRecorder.cs' 'if (isRecording && !processingFailed) CaptureMicrophonePosition(force: false);' 'if (isRecording) CaptureMicrophonePosition(force: false);'
+    }
+    'MUT-AUDIO-FAULT-KEEP' {
+        Backup 'State\AudioRecorder.cs'
+        ReplaceExact 'State\AudioRecorder.cs' 'if (processingFailed)' 'if (false)'
+    }
+    'MUT-AUDIO-FAULT-TAIL' {
+        Backup 'State\AudioRecorder.cs'
+        ReplaceExact 'State\AudioRecorder.cs' 'if (!processingFailed)' 'if (true)'
+    }
     'MUT-CF1' {
         # AC09：恢复 check-then-overwrite，发布瞬间出现的主体/WAV 被覆盖。
         Backup 'Features/Cloud/CloudReplay.cs'
@@ -7682,39 +7768,47 @@ switch ($Which) {
         ReplaceExact 'Features/Replay/Data/KeybdPrefs.cs' 'HasOffset ? -(long)OffsetMs : globalCorrection' 'HasOffset ? (long)OffsetMs : globalCorrection'
     }
     default {
-        throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-MUX3 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-AV1-10 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14 / MUT-LDR11-MELON-UNREGISTER / MUT-LDR12-SAVE-GUARD-FAILURE / MUT-LDR13-FORCED-HANDOFF / MUT-LDR14-UNCONFIRMED-GUARD）"
+        throw "未知变异 $Which（可用：MUT-P0…P11 / MUT-U1 / U2 / U3 / U4 / U5 / MUT-K1 / MUT-A1 / A2 / A3 / A4 / A5 / A6 / MUT-C1 / C2 / C3 / MUT-T1 / MUT-R1 / MUT-L1 / MUT-L2 / MUT-V1 / MUT-V2 / MUT-V3 / MUT-V4 / MUT-V5 / MUT-V6 / MUT-V7 / MUT-V8 / MUT-V9 / MUT-V10 / MUT-V11 / MUT-V12 / MUT-V13 / MUT-X1 / MUT-X2 / MUT-E1 / MUT-N1 / MUT-N2 / MUT-D1 / MUT-F1 / MUT-I1 / MUT-G1 / MUT-W1 / MUT-K2 / MUT-D2 / MUT-P12 / MUT-P13 / MUT-U6 / MUT-U7 / MUT-U8 / MUT-U9 / MUT-U10 / MUT-U11 / MUT-U12 / MUT-U13 / MUT-U14 / MUT-U15 / MUT-U19 / MUT-U20 / MUT-U21 / MUT-U22 / MUT-U23 / MUT-U24 / MUT-U25 / MUT-U26 / MUT-U27 / MUT-U28 / MUT-U29 / MUT-U30 / MUT-U31 / MUT-U32…MUT-U100 / MUT-MUX1 / MUT-MUX2 / MUT-MUX3 / MUT-API1 / MUT-API2 / MUT-API3 / MUT-RI1 / MUT-RI2 / MUT-RI3 / MUT-ENC1 / MUT-ENC2 / MUT-ENC3 / MUT-ENC4 / MUT-AV1-1 / MUT-AV1-2 / MUT-AV1-3 / MUT-AV1-4 / MUT-AV1-5 / MUT-AV1-6 / MUT-AV1-7 / MUT-AV1-8 / MUT-AV1-9 / MUT-AV1-10 / MUT-CPU1 / MUT-CPU2 / MUT-CPU3 / MUT-CPU4 / MUT-CPU5 / MUT-CI22 / MUT-CI23 / MUT-CI24 / MUT-HDR1 / MUT-HDR2 / MUT-HDR3 / MUT-HDR4 / MUT-HDR5 / MUT-HDR6 / MUT-HDR7 / MUT-HDR10-1 / MUT-HDR10-2 / MUT-HDR10-3 / MUT-HDR10-4 / MUT-JRP1 / MUT-JRP2 / MUT-2C1 / MUT-2C2 / MUT-OVL1 / MUT-OVL2 / MUT-SFIX19 / MUT-SFIX20 / MUT-SFIX21 / MUT-SFIX22 / MUT-SFIX23 / MUT-10B1 / MUT-10B2 / MUT-10B3 / MUT-10B4 / MUT-10B5 / MUT-HW1 / MUT-HW2 / MUT-HW3 / MUT-HW4 / MUT-HW5 / MUT-HW6 / MUT-EF1 / MUT-EF2 / MUT-WS1 / MUT-WS2 / MUT-WS3 / MUT-U108 / MUT-U109 / MUT-U110 / MUT-U111 / MUT-U112 / MUT-U113 / MUT-U114 / MUT-U115 / MUT-U116 / MUT-U140 / MUT-U142 / MUT-QC1 / MUT-QC2 / MUT-QC3 / MUT-QC4 / MUT-QC5 / MUT-QC6 / MUT-QC7 / MUT-QC8 / MUT-QC9 / MUT-QC10 / MUT-QC11 / MUT-QC12 / MUT-QC13 / MUT-QC14 / MUT-LDR11-MELON-UNREGISTER / MUT-LDR12-SAVE-GUARD-FAILURE / MUT-LDR13-FORCED-HANDOFF / MUT-LDR14-UNCONFIRMED-GUARD / MUT-TOOLING-* / MUT-VCONVERT* / MUT-VOUTPUTDIR / MUT-API-BLOCK-GENERATION / MUT-RECORD-FAIL-CLOSED / MUT-AUDIO-FAULT-*）"
     }
 }
 
 # 定向离线子进程不得继承可选真实媒体编码开关；不修改用户/机器持久环境。
 if ($RenderGroup -ne 'all') { $env:SRM_RENDER_CPU_CHECK = $null }
-# 跑闸门
-Push-Location (Join-Path $root 'tools\UiPreview')
-$b = & dotnet build UiPreview.csproj -c Release --no-incremental --verbosity quiet 2>&1
-$buildExit = $LASTEXITCODE
-$berrs = @($b | Select-String -Pattern 'error CS')
-if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
-    Pop-Location; Cleanup
-    Write-Host ("✗ 预览器构建失败（exit=" + $buildExit + "；检查代码写错了，不是被测对象）") -ForegroundColor Red
-    if ($berrs.Count -gt 0) {
-        $berrs | Select-Object -First 5 | ForEach-Object { Write-Host ('  ' + $_.Line.Trim()) -ForegroundColor Red }
-    } else {
-        $b | Select-Object -Last 12 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
+# 跑闸门。纯脚本工具变异运行只读脚本回归；产品变异运行 UiPreview。
+if ($Which -match '^MUT-TOOLING-') {
+    $toolRegression = Join-Path $root 'tools\tooling-regression.ps1'
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $toolRegression 2>&1
+    $runExit = $LASTEXITCODE
+} else {
+    Push-Location (Join-Path $root 'tools\UiPreview')
+    $b = & dotnet build UiPreview.csproj -c Release --no-incremental --verbosity quiet 2>&1
+    $buildExit = $LASTEXITCODE
+    $berrs = @($b | Select-String -Pattern 'error CS')
+    if ($buildExit -ne 0 -or $berrs.Count -gt 0) {
+        Pop-Location; Cleanup
+        Write-Host ("✗ 预览器构建失败（exit=" + $buildExit + "；检查代码写错了，不是被测对象）") -ForegroundColor Red
+        if ($berrs.Count -gt 0) {
+            $berrs | Select-Object -First 5 | ForEach-Object { Write-Host ('  ' + $_.Line.Trim()) -ForegroundColor Red }
+        } else {
+            $b | Select-Object -Last 12 | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor DarkGray }
+        }
+        exit 2
     }
-    exit 2
+    $runArgs = @('--no-build', '-c', 'Release')
+    if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
+    elseif ($Which -match '^MUT-RFIX13-' -or $Which -eq 'MUT-HELDVIEW') { $runArgs += @('--', '--replay-input') }
+    elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
+    elseif ($Which -match '^MUT-KS-') { $runArgs += @('--', '--key-sounds') }
+    elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
+    elseif ($Which -match '^MUT-API-BLOCK') { $runArgs += @('--', '--replay-fixes') }
+    elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }
+    elseif ($Which -match '^MUT-UI-RF-') { $runArgs += @('--', '--shipping-ui') }
+    elseif ($Which -match '^MUT-AUDIO-FAULT') { $runArgs += @('--', '--replay-fixes') }
+    elseif ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
+    $out = & dotnet run @runArgs 2>&1
+    $runExit = $LASTEXITCODE
+    Pop-Location
 }
-$runArgs = @('--no-build', '-c', 'Release')
-if ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
-elseif ($Which -match '^MUT-RFIX13-' -or $Which -eq 'MUT-HELDVIEW') { $runArgs += @('--', '--replay-input') }
-elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
-elseif ($Which -match '^MUT-KS-') { $runArgs += @('--', '--key-sounds') }
-elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
-elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }
-elseif ($Which -match '^MUT-UI-RF-') { $runArgs += @('--', '--shipping-ui') }
-elseif ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }
-$out = & dotnet run @runArgs 2>&1
-$runExit = $LASTEXITCODE
-Pop-Location
 
 $bad = @($out | Where-Object { $_ -match '^\s+✗' })
 $good = @($out | Where-Object { $_ -match '^\s+✓' })

@@ -462,11 +462,10 @@ namespace SpectreReplay.Pages
                 if (st != null)
                 {
                     // 上一次的结果。转换是在后台线程跑的，失败详情在 Messages 里
-                    string summary = Loc.F("convert.done",
-                        st.Converted, st.Skipped, st.Failed);
-                    if (st.Error != null)
-                        summary += "\n" + st.Error.Message;
-                    else if (st.Messages.Count > 0)
+                    string summary = st.Error != null
+                        ? st.Error.Message
+                        : Loc.F("convert.done", st.Converted, st.Skipped, st.Failed);
+                    if (st.Error == null && st.Messages.Count > 0)
                         summary += "\n" + string.Join("\n", st.Messages);
                     GUILayout.Label(summary, Gui.NoteStyle, GUILayout.ExpandWidth(true));
                     Gui.Divider();

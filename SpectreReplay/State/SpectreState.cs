@@ -315,8 +315,6 @@ public static class SpectreState
         }
     }
 
-    internal static bool ApiBlockPlaying = false;
-
     internal static bool is_playing = false;
 
     internal static bool is_recording = false;

@@ -31,6 +31,7 @@ internal static class AudioRepairCheck
         MemoryBackedExportBehavior();
         MicrophoneFallback();
         FinalMicrophoneDrainBehavior();
+        CaptureFailureBehavior();
         LifecycleAndLoadShape();
         if (_fail == 0) Console.WriteLine("    ✓ 音频修复全部通过");
         return _fail;
@@ -565,6 +566,111 @@ public static class ADOBase { public static scrConductor conductor; }
         catch (Exception ex)
         {
             Check(false, "AR36 停录最终采样排空", (ex.InnerException ?? ex).Message);
+        }
+    }
+
+    private static void CaptureFailureBehavior()
+    {
+        try
+        {
+            var audioRoot = CSharpSyntaxTree.ParseText(Read(Driver.ProjectDir, @"State\AudioRecorder.cs")).GetRoot();
+            var recorder = audioRoot.DescendantNodes().OfType<ClassDeclarationSyntax>()
+                .Single(t => t.Identifier.ValueText == "AudioRecorder");
+            var methods = recorder.Members.OfType<MethodDeclarationSyntax>()
+                .Where(m => new[] { "StreamProcessingLoop", "StopRecording", "FinalizeRecording", "Cleanup", "Update" }
+                    .Contains(m.Identifier.ValueText))
+                .ToDictionary(m => m.Identifier.ValueText, StringComparer.Ordinal);
+            var workerCatch = methods["StreamProcessingLoop"].DescendantNodes()
+                .OfType<CatchClauseSyntax>().Single();
+            string update = methods["Update"].Body.ToString();
+            string stop = methods["StopRecording"].Body.ToString();
+            var failedFinalize = methods["FinalizeRecording"].DescendantNodes()
+                .OfType<IfStatementSyntax>().SingleOrDefault(i => i.Condition.ToString() == "processingFailed");
+            string failedFinalizeBody = failedFinalize?.Statement.ToString() ?? "";
+            string cleanup = methods["Cleanup"].Body.ToString();
+
+            bool faultStopsPolling = recorder.Members.OfType<FieldDeclarationSyntax>()
+                    .Any(f => f.Modifiers.Any(SyntaxKind.VolatileKeyword)
+                        && f.Declaration.Variables.Any(v => v.Identifier.ValueText == "processingFailed"))
+                && workerCatch.Block.ToString().Contains("processingFailed = true;", StringComparison.Ordinal)
+                && update.Contains("if (isRecording && !processingFailed) CaptureMicrophonePosition(force: false);", StringComparison.Ordinal)
+                && stop.Contains("if (!processingFailed)", StringComparison.Ordinal)
+                && stop.IndexOf("if (!processingFailed)", StringComparison.Ordinal)
+                    < stop.IndexOf("isRecording = false;", StringComparison.Ordinal);
+            Check(faultStopsPolling,
+                "AR39 采集 worker 异常发布失败状态并停止位置轮询，停录时不再请求尾采样",
+                $"faultStopsPolling={faultStopsPolling}");
+
+            bool failedAudioDiscarded = failedFinalize != null
+                && failedFinalizeBody.Contains("CloseFileStreamQuietly();", StringComparison.Ordinal)
+                && failedFinalizeBody.Contains("wavDataBuffer.Clear();", StringComparison.Ordinal)
+                && failedFinalizeBody.Contains("File.Delete(currentFilePath)", StringComparison.Ordinal)
+                && failedFinalizeBody.Contains("finalizedHash = null;", StringComparison.Ordinal)
+                && !failedFinalizeBody.Contains("FinalizeWavFile()", StringComparison.Ordinal)
+                && !failedFinalizeBody.Contains("LastStop.PreserveAudio", StringComparison.Ordinal)
+                && cleanup.Contains("LastStop?.Complete(finalizedHash)", StringComparison.Ordinal);
+            bool discardBehavior = false;
+            if (failedAudioDiscarded)
+            {
+                string fixtureSource = "using System; using System.IO; using System.Collections.Generic; using System.Threading; using System.Security.Cryptography; using UnityEngine; "
+                    + "namespace UnityEngine { public static class Debug { public static void LogError(string s) {} public static void LogWarning(string s) {} } } "
+                    + "public sealed class FixtureRecorder { bool processingFailed; Thread initThread, processingThread; "
+                    + "readonly object bufferLock = new(); readonly object hashLock = new(); readonly List<byte> wavDataBuffer = new(); "
+                    + "HashAlgorithm hashAlgorithm; FileStream fileStream; readonly string currentFilePath; string finalizedHash; "
+                    + "readonly FakeStop LastStop = new(); public int FinalizeCalls => finalizeCalls; private int finalizeCalls; "
+                    + "public FixtureRecorder(string path) { currentFilePath = path; } "
+                    + "private void CloseFileStreamQuietly() { if (fileStream != null) { fileStream.Dispose(); fileStream = null; } } "
+                    + "private string FinalizeWavFile() { finalizeCalls++; return \"valid-hash\"; } "
+                    + methods["FinalizeRecording"].ToString() + " public static bool Run(string path) { File.WriteAllText(path, \"partial PCM\"); "
+                    + "var f = new FixtureRecorder(path); f.processingFailed = true; f.FinalizeRecording(); "
+                    + "return !File.Exists(path) && f.finalizedHash == null && f.FinalizeCalls == 0 && f.LastStop.PreserveCalls == 0; } } "
+                    + "public sealed class FakeStop { public int PreserveCalls; public void PreserveAudio(string path) { PreserveCalls++; } }";
+                var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
+                    .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
+                    .Select(p => MetadataReference.CreateFromFile(p));
+                var compilation = CSharpCompilation.Create("AudioFaultRepair_" + Guid.NewGuid().ToString("N"),
+                    new[] { CSharpSyntaxTree.ParseText(fixtureSource) }, references,
+                    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+                using var image = new MemoryStream();
+                var emitted = compilation.Emit(image);
+                if (!emitted.Success)
+                    throw new InvalidOperationException(string.Join("; ", emitted.Diagnostics
+                        .Where(d => d.Severity == DiagnosticSeverity.Error).Take(5)));
+                string partial = Path.Combine(Path.GetTempPath(), "sr-audio-fault-" + Guid.NewGuid().ToString("N") + ".wav");
+                try
+                {
+                    discardBehavior = (bool)Assembly.Load(image.ToArray()).GetType("FixtureRecorder")
+                        .GetMethod("Run").Invoke(null, new object[] { partial });
+                }
+                finally { if (File.Exists(partial)) File.Delete(partial); }
+            }
+            Check(failedAudioDiscarded,
+                "AR40 采集失败分支不封头、不保留部分 WAV，并仍经 Cleanup 发布失败完成",
+                $"failedAudioDiscarded={failedAudioDiscarded}");
+            Check(discardBehavior,
+                "AR41 实际执行生产 FinalizeRecording 故障分支会删除部分文件、不计算哈希也不发布音频",
+                $"discardBehavior={discardBehavior}");
+
+            string patchSource = Read(Driver.ProjectDir, @"Features\Replay\Patches\Patch_Recording.cs");
+            var patchRoot = CSharpSyntaxTree.ParseText(patchSource).GetRoot();
+            var hit = patchRoot.DescendantNodes().OfType<ClassDeclarationSyntax>()
+                .Single(t => t.Identifier.ValueText == "Patch_Hit");
+            var record = hit.Members.OfType<MethodDeclarationSyntax>()
+                .Single(m => m.Identifier.ValueText == "Record");
+            var faultCatch = record.DescendantNodes().OfType<CatchClauseSyntax>().Single();
+            var catchReturn = faultCatch.Block.Statements.LastOrDefault() as ReturnStatementSyntax;
+            bool recordFaultFailsOpen = catchReturn?.Expression?.IsKind(SyntaxKind.TrueLiteralExpression) == true
+                && record.Body.ToString().Contains("if (HitLocked) return false;", StringComparison.Ordinal)
+                && record.Body.ToString().Contains("HitInputEvent(controller.playerOne, isAuto, InputEventState.Down)) return false;", StringComparison.Ordinal)
+                && hit.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText.StartsWith("Prefix", StringComparison.Ordinal))
+                    .All(m => m.ExpressionBody?.Expression.ToString().StartsWith("Record(", StringComparison.Ordinal) == true);
+            Check(recordFaultFailsOpen,
+                "RH01 录制异常停录后放行原版命中，保留显式 HitLocked/输入门拦截",
+                $"recordFaultFailsOpen={recordFaultFailsOpen}");
+        }
+        catch (Exception ex)
+        {
+            Check(false, "AR39/AR40/RH01 录制与采集故障处理", (ex.InnerException ?? ex).Message);
         }
     }
 

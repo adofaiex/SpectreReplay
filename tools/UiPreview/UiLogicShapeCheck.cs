@@ -1622,6 +1622,24 @@ namespace UiPreview
                 "㊷ 录制诊断复位必须接在 ReplayRecorder.Start（每局录制起点）",
                 "Features\\Replay\\Runtime\\ReplayRecorder.cs",
                 s => s.Contains("Patch_Hit.ResetDiagnostics();", StringComparison.Ordinal));
+            fail += Check(projectRoot,
+                "RH01 recorder exception stops recording but allows the game's original Hit",
+                "Features\\Replay\\Patches\\Patch_Recording.cs",
+                s =>
+                {
+                    var type = CSharpSyntaxTree.ParseText(s).GetRoot().DescendantNodes()
+                        .OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == "Patch_Hit");
+                    var record = type.Members.OfType<MethodDeclarationSyntax>()
+                        .Single(m => m.Identifier.ValueText == "Record");
+                    var catchBlock = record.DescendantNodes().OfType<CatchClauseSyntax>().Single().Block;
+                    bool failOpen = catchBlock.DescendantNodes().OfType<ReturnStatementSyntax>()
+                        .Any(r => r.Expression != null && r.Expression.ToString() == "true");
+                    bool prefixesShareRecord = type.Members.OfType<MethodDeclarationSyntax>()
+                        .Where(m => m.Identifier.ValueText == "PrefixOld" || m.Identifier.ValueText == "PrefixNew")
+                        .Count(m => m.ExpressionBody?.Expression is InvocationExpressionSyntax call
+                            && call.Expression.ToString() == "Record") == 2;
+                    return failOpen && prefixesShareRecord;
+                });
             // ㊷b 判定计数去重基线必须随新一局重置，不能与上一局残留状态比较。
             fail += Check(projectRoot,
                 "㊷b 每局录制起点必须重置去重状态（HitMarginCounts）",

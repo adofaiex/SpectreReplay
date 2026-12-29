@@ -140,15 +140,16 @@ internal static class RenderRecovery
             mux(Arguments(record, staging), staging);
             if (!File.Exists(staging) || new FileInfo(staging).Length == 0)
                 throw new InvalidDataException("Recovered output is empty");
-            string output = record.Output;
-            int suffix = 1;
+            string output = RenderOutputCommit.FindAvailablePath(record.Output, "_recovered_");
             while (true)
             {
-                if (File.Exists(output))
-                    output = Path.Combine(directory, Path.GetFileNameWithoutExtension(record.Output)
-                        + "_recovered_" + suffix++ + Path.GetExtension(record.Output));
                 try { File.Move(staging, output); break; }
-                catch (IOException) when (File.Exists(output)) { }
+                catch (IOException) when (RenderOutputCommit.PathOccupied(output) && File.Exists(staging))
+                {
+                    // Another file or directory may have claimed the candidate after
+                    // the availability check; restart from the base to find the next free name.
+                    output = RenderOutputCommit.FindAvailablePath(record.Output, "_recovered_");
+                }
             }
             // The video has been committed; failure to remove a marker must not
             // turn a successful recovery into a failure or remove its output.

@@ -43,7 +43,7 @@ dotnet run -c Release --project tools\SteamCloudProbe
 | 无参数 | 完整闭环（写/查/读/配额/列表），全 PASS 才返回 0 |
 | `check` | 只查 `SpectreReplayProbe/probe.bin` 是否存在 |
 | `delete` | 删掉探针文件 |
-| `names` | 列出云端文件名 |
+| `names` | 写入并回查 ASCII/中文/空格文件名，任一写入或回查失败时返回非零 |
 | `clean` | 删掉所有 `SpectreReplayProbe/` 前缀的文件 |
 | `seed <路径>` / `unseed <路径>` | 铺/拆多文件场景（验证同步行为） |
 | `enable` / `disable` | 切换该 appid 的云开关（会改真实账号设置，慎用） |

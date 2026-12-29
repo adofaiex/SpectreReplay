@@ -1925,11 +1925,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
         if (song.Length > budget)
             song = song.Substring(0, budget).TrimEnd('_', ' ');
         string name = "Render_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + "_" + song;
-        string path = Path.Combine(dir, name + ext);
-        int suffix = 1;
-        while (File.Exists(path))
-            path = Path.Combine(dir, name + "_" + suffix++ + ext);
-        return path;
+        return RenderOutputCommit.FindAvailablePath(Path.Combine(dir, name + ext), "_");
     }
 
     private void PrepareWorkspace(VideoEncoder.OutContainer container)

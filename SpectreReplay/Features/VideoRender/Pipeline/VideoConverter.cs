@@ -58,18 +58,10 @@ internal static class VideoConverter
 
     private static void Run(string dir, VideoEncoder.OutContainer target, string exePath, ConvertState state)
     {
-        string[] files;
-        try
-        {
-            files = Directory.EnumerateFiles(dir)
-                .Where(p => VideoExtensions.Contains(Path.GetExtension(p).ToLowerInvariant()))
-                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-        }
-        catch
-        {
-            return; // 目录不可读 → 零文件，UI 以“未找到”提示
-        }
+        string[] files = Directory.EnumerateFiles(dir)
+            .Where(p => VideoExtensions.Contains(Path.GetExtension(p).ToLowerInvariant()))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         state.Total = files.Length;
         foreach (string path in files)
         {
@@ -104,6 +96,8 @@ internal static class VideoConverter
             state.Messages.Add(baseName + targetExt + " ← " + ext + ": exists");
             return;
         }
+        if (Directory.Exists(targetPath))
+            targetPath = RenderOutputCommit.FindAvailablePath(targetPath, "_");
         // 每次尝试都写唯一 partial 文件，成功后才移动到目标；失败不会留下一个
         // 下次被 exists 误判的半成品，也不会覆盖用户已有目标。
         string partialPath = Path.Combine(dir, baseName + ".partial." + Guid.NewGuid().ToString("N") + targetExt);

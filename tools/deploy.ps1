@@ -41,8 +41,17 @@ if ($Loader -eq 'MelonLoader') {
         IsValid = (Test-Path -LiteralPath (Join-Path $gameRoot 'MelonLoader') -PathType Container)
         Source = $modsRootSource
     }
+} elseif (-not [string]::IsNullOrWhiteSpace($ModsRoot)) {
+    # An explicit UMM root is an operator choice. Do not silently redirect it
+    # to the default game\Mods just because it is empty before this deployment.
+    $explicitRoot = [System.IO.Path]::GetFullPath($ModsRoot)
+    $resolved = [pscustomobject]@{
+        Root = $explicitRoot
+        IsValid = (Test-SrmLooksLikeModsRoot -Path $explicitRoot)
+        Source = '显式参数'
+    }
 } else {
-    $resolved = Get-SrmModsRoot -ModsRoot $ModsRoot
+    $resolved = Get-SrmModsRoot
 }
 $modDir = Join-Path $resolved.Root 'SpectreReplay'
 $assemblyDir = if ($Loader -eq 'UMM') { $modDir } else { $resolved.Root }
