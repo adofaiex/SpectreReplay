@@ -4,6 +4,7 @@ internal static class ReplayConstants
 {
     public const ulong Magic = 0x6C70_7263_5250_53;      // "SPRrcplp"
     public const int FormatVersion = 2;
+    public const int MaxRecords = 1_000_000;
 
     public const byte CompressionRaw = 0;      // 不压缩（小回放省一次 CPU）
     public const byte CompressionGzip = 1;     // 新布局里的 gzip 分支（保留给跨版本读）
@@ -73,4 +74,12 @@ internal static class ReplayConstants
     // 小端拼出 "ChkCount"。
     public const ulong MagicCheckpointsUsed = 0x746E_756F_436B_6843;
     public const int CheckpointsUsedVersion = 1;
+
+    // ChkCount 之后的可选段，流内小端为 "PractLen"。缺段表示录制时未记录练习状态。
+    public const ulong MagicPracticeLength = 0x6E65_4C74_6361_7250;
+    public const int PracticeLengthVersion = 1;
+
+    // PractLen 之后的可选段，流内小端为 "ChkStart"。ChkCount 仍保存结算次数。
+    public const ulong MagicStartCheckpointsUsed = 0x7472_6174_536B_6843;
+    public const int StartCheckpointsUsedVersion = 1;
 }

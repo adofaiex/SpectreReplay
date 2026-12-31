@@ -8,7 +8,10 @@ namespace SpectreReplay.Features.Replay;
 
 internal static class ReplayDecoder
 {
-    public static Replay Decode(byte[] data)
+    public static Replay Decode(byte[] data) => DecodeWithPrefsRange(data, out _);
+
+    // 由正常解析流程确定覆盖段位置。缺段时长度为零，偏移就是合法插入点。
+    internal static Replay DecodeWithPrefsRange(byte[] data, out ArraySegment<byte> prefsRange)
     {
         var decompressed = Decompress(data);
         using var ms = new MemoryStream(decompressed);
@@ -35,10 +38,16 @@ internal static class ReplayDecoder
         replay.HitSnapshots = ReadHitSnapshots(r);
         replay.CursorTrack = ReadCursorTrackIfPresent(r);
         replay.KeybdAudio = ReadKeybdAudioIfPresent(r);
+        int prefsStart = (int)ms.Position;
         replay.KeybdPrefs = ReadKeybdPrefsIfPresent(r);
+        prefsRange = new ArraySegment<byte>(decompressed, prefsStart, (int)ms.Position - prefsStart);
         replay.StructureHash = ReadStructureHashIfPresent(r);
         replay.HashesV2 = ReadHashesV2IfPresent(r);
         replay.CheckpointsUsed = ReadCheckpointsUsedIfPresent(r);
+        replay.PracticeLength = ReadPracticeLengthIfPresent(r, replay.Metadata.StartTile);
+        replay.StartCheckpointsUsed = ReadStartCheckpointsUsedIfPresent(r);
+        if (ms.Position < ms.Length)
+            replay.UnknownTail = new ArraySegment<byte>(decompressed, (int)ms.Position, (int)(ms.Length - ms.Position));
         return replay;
     }
 
@@ -63,7 +72,7 @@ internal static class ReplayDecoder
     // （r149 及更早、含上游 Spectre 的存量）都会在 ReadCount 里被当成"count 超过流长度"
     // 直接拒绝，报成"文件损坏"。这不是理论风险：v1 文件里快照段之后就是 EOF，
     // remaining 精确等于 41×count，floor(41N/42) < N 对 N≥1 恒成立。
-    private const int MinCursorSampleBytes = 8 + 4 + 4;  // double + float + float
+    private const int MinCursorSampleBytes = CursorSample.EncodedBytes;
 
     // count 来自文件内容，不是可信输入：负数（最高位置 1）会让 List 容量抛
     // ArgumentOutOfRangeException，巨大值会在读到数据前就 OutOfMemoryException。
@@ -74,10 +83,8 @@ internal static class ReplayDecoder
     // 一份 64MB 的解压流可声明 800 万条——每条 List 摊销后约 24B+ 对象头，
     // 实际对象图 GB 级。真实上限远低于此：最长官方曲目录满 ≈ 每秒 20 次按键
     // × 600s = 1.2 万条；快照 ≤ 楼层数（万级）。这里统一封 100 万条——
-    // 正常谱面的 80 倍以上余量，同时把任何单段的物体图压到几十 MB 以内。
-    private const int MaxRecords = 1_000_000;
-
-    private static int ReadCount(BinaryReader r, int minRecordBytes)
+    // 正常谱面的 80 倍以上余量。旧超长光标段可按字节预算逐条读取，保留的对象仍不超过此上限。
+    private static int ReadCount(BinaryReader r, int minRecordBytes, int maxRecords = ReplayConstants.MaxRecords)
     {
         int raw = r.ReadInt32();
         if (raw <= 0)
@@ -86,9 +93,9 @@ internal static class ReplayDecoder
                 throw new InvalidDataException($"Negative record count: {raw}");
             return 0;
         }
-        if (raw > MaxRecords)
+        if (raw > maxRecords)
             throw new InvalidDataException(
-                $"Record count {raw} exceeds absolute cap {MaxRecords}");
+                $"Record count {raw} exceeds absolute cap {maxRecords}");
         long remaining = r.BaseStream.Length - r.BaseStream.Position;
         long maxByStream = remaining / minRecordBytes;
         if (raw > maxByStream)
@@ -292,8 +299,12 @@ internal static class ReplayDecoder
         if (ver > ReplayConstants.CursorTrackVersion)
             throw new InvalidDataException(
                 $"CursorTrack version {ver} too new (known: {ReplayConstants.CursorTrackVersion})");
-        var count = ReadCount(r, MinCursorSampleBytes);
-        var track = NewRecordList<CursorSample>(count);
+        // 旧录制器可能已经写入百万条以上。按解压字节预算逐条校验，
+        // 只为均匀选中的样本分配对象，段末仍与后面的键盘音和偏好精确对齐。
+        const int maxStored = (int)(ReplayCompression.MaxDecompressed / MinCursorSampleBytes);
+        int count = ReadCount(r, MinCursorSampleBytes, maxStored);
+        int kept = Math.Min(count, ReplayConstants.MaxRecords);
+        var track = NewRecordList<CursorSample>(kept);
         for (int i = 0; i < count; i++)
         {
             double songPosition = r.ReadDouble();
@@ -306,6 +317,7 @@ internal static class ReplayDecoder
                 throw new InvalidDataException(
                     $"CursorSample[{i}] has non-finite coordinates or song position");
             }
+            if (i != CursorSample.SourceIndex(track.Count, count, kept)) continue;
             track.Add(new CursorSample
             {
                 SongPosition = songPosition,
@@ -497,6 +509,35 @@ internal static class ReplayDecoder
         return r.ReadInt32();
     }
 
+    private static int? ReadPracticeLengthIfPresent(BinaryReader r, int startTile)
+    {
+        long start = r.BaseStream.Position;
+        if (r.BaseStream.Length - start < sizeof(ulong) + sizeof(int) + sizeof(int)) return null;
+        if (r.ReadUInt64() != ReplayConstants.MagicPracticeLength || r.ReadInt32() != ReplayConstants.PracticeLengthVersion)
+        {
+            // 未来版本可能改变布局，保留整段供偏好写回。
+            r.BaseStream.Position = start;
+            return null;
+        }
+        int length = r.ReadInt32();
+        Replay.ValidatePracticeLength(startTile, length);
+        return length;
+    }
+
+    private static int? ReadStartCheckpointsUsedIfPresent(BinaryReader r)
+    {
+        long start = r.BaseStream.Position;
+        if (r.BaseStream.Length - start < sizeof(ulong) + sizeof(int) + sizeof(int)) return null;
+        if (r.ReadUInt64() != ReplayConstants.MagicStartCheckpointsUsed || r.ReadInt32() != ReplayConstants.StartCheckpointsUsedVersion)
+        {
+            r.BaseStream.Position = start;
+            return null;
+        }
+        int count = r.ReadInt32();
+        Replay.ValidateStartCheckpointsUsed(count);
+        return count;
+    }
+
     public static Replay FromReplayData(ReplayData replayData)    {
         if (replayData == null) return null;
         var replay = new Replay();
@@ -543,6 +584,8 @@ internal static class ReplayDecoder
         }
 
         replay.CheckpointsUsed = replayData.CheckpointsUsed;
+        replay.StartCheckpointsUsed = replayData.StartCheckpointsUsed;
+        replay.PracticeLength = replayData.PracticeLength;
         m.Pitch = replayData.Pitch ?? 0;
         m.LevelID = replayData.LevelId ?? 0;
         m.AudioBufferSize = replayData.AudioBufferSize ?? 0;
@@ -624,6 +667,8 @@ internal static class ReplayDecoder
         }
 
         replayData.CheckpointsUsed = replay.CheckpointsUsed;
+        replayData.StartCheckpointsUsed = replay.StartCheckpointsUsed;
+        replayData.PracticeLength = replay.PracticeLength;
         replayData.Pitch = m.Pitch;
         replayData.LevelId = m.LevelID;
         replayData.AudioBufferSize = m.AudioBufferSize;

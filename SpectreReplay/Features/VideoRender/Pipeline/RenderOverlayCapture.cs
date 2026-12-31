@@ -24,8 +24,7 @@
 //
 // **前缀绝不抛异常**：JRP 的显示线程与 RainManager 都在读它，任何异常都会
 // 打断显示模组；失败姿态是放行（return true → JRP 墙钟），宁可雨滴速度
-// 不对，不能带崩别人的 mod。虚拟秒读 CurrentUnscaledF（float 读原子，
-// 双精度在 32 位进程会被撕裂）；五分钟渲染的浮点误差 ~16μs，装饰动画无感。
+// 不对，不能带崩别人的 mod。锚点就绪后再向显示线程发布，运行期只读。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -66,7 +65,7 @@ internal static class RenderOverlayCapture
     private static long anchorJrpTicks;
     private static long lastJrpTicks;
     private static double anchorVirtualSeconds;
-    private static bool anchorTaken;
+    private static volatile bool anchorTaken;
     // JRP 1.6 的 get_CurrentTicks 带 aggressiveinlining：JIT 可能把值内联进
     // 雨滴循环，只补 getter 会漏掉内联副本（雨滴继续吃墙钟，成片里快好几倍）。
     // 这些是已经替换过调用点的目标方法，会话结束逐个还原。
@@ -455,7 +454,7 @@ internal static class RenderOverlayCapture
     }
 
     // 渲染期 KeyViewer.CurrentTicks 的替身：锚点 + 虚拟时钟增量。
-    // 锚点在主线程 InstallClockPatch 时预取（PrimeAnchor），运行期只读；
+    // 锚点在主线程安装补丁或完成时钟钉扎后预取（PrimeAnchor），运行期只读；
     // 避免 JRP 显示线程与 RainManager 并发首写 long/double 的撕裂/竞态。
     private static bool TryVirtualTicks(out long ticks)
     {
@@ -464,16 +463,17 @@ internal static class RenderOverlayCapture
         // 锚点只由主线程 PrimeAnchor 写；运行期若仍未预取，直接退回墙钟，
         // 不在输入线程补写，彻底关闭并发首窗口。
         if (!anchorTaken) return false;
-        // CurrentUnscaledF 每帧推进 1/captureFramerate（钉扎语义），雨滴由此跟拍游戏时间
+        // 绝对秒含游戏启动以来的时间，长时间挂机后过早转成 float 会吞掉高帧率下的整帧。
         ticks = anchorJrpTicks
-            + (long)((UnscaledDeltaPin.CurrentUnscaledF - (float)anchorVirtualSeconds) * 10_000_000L);
+            + (long)((UnscaledDeltaPin.CurrentUnscaledD - anchorVirtualSeconds) * TimeSpan.TicksPerSecond);
         return true;
     }
 
     /// <summary>主线程预取锚点；运行期只读，避免并发首写。</summary>
-    private static void PrimeAnchor()
+    internal static void PrimeAnchor()
     {
         if (anchorTaken) return;
+        if (clockTarget == null || clockStopwatchField == null) return;
         if (!VideoRender.Active || !UnscaledDeltaPin.Installed) return;
         long jrp = ReadJrpClockTicks();
         double virtualSeconds = UnscaledDeltaPin.CurrentUnscaledD;

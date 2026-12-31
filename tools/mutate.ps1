@@ -67,10 +67,10 @@ $PagesBoundary = '// @@SRM-PAGE-BOUNDARY@@ '
 function ResolveTargets([string]$rel) {
     if ($rel -eq $PagesSelector) {
         $dir = Join-Path $src 'Pages'
-        if (-not (Test-Path $dir)) { throw "找不到 $rel（Pages 目录不存在）" }
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "找不到 $rel（Pages 目录不存在）" }
         # 严格与 SrcUtil.PageFiles 同口径：只收 partial class Pages 的 7 个文件，
         # 排除独立类 ReplayInfoPanel.cs（拆分前不在 Pages.cs 内，避免无关重写与锚点污染）。
-        $all = @(Get-ChildItem $dir -Filter '*.cs' -File |
+        $all = @(Get-ChildItem -LiteralPath $dir -Filter '*.cs' -File |
             Where-Object { $_.Name -ne 'ReplayInfoPanel.cs' } |
             Sort-Object Name |
             ForEach-Object { $_.FullName })
@@ -82,7 +82,7 @@ function ResolveTargets([string]$rel) {
 
 function Backup([string]$rel) {
     foreach ($p in (ResolveTargets $rel)) {
-        if (-not (Test-Path $p)) { throw "找不到 $rel" }
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "找不到 $rel" }
         # 同一个文件只备份一次：二次备份会把**已变异**的内容存成"原件"，
         # 还原时等于没还原（这类事故排查起来极其费时）。
         $already = $false
@@ -91,9 +91,9 @@ function Backup([string]$rel) {
         # 临时名要剥掉 repo: 前缀——冒号不是合法路径字符
         $tag = ((Split-Path -Leaf $p) -replace '[\\/]', '__')
         $backupRoot = Join-Path $root '.tmp_ship_20261126\mutation-backups'
-        if (-not (Test-Path $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $backupRoot -PathType Container)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
         $saved = Join-Path $backupRoot ('mut_' + $Which + '_' + $tag)
-        Copy-Item $p $saved -Force
+        Copy-Item -LiteralPath $p -Destination $saved -Force
         $beforeHash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
         [void]$touched.Add(@{ Rel = $rel; Full = $p; Saved = $saved; Hash = $beforeHash })
         Write-Host ('SOURCE-BEFORE ' + $p + ' SHA256=' + $beforeHash)
@@ -176,16 +176,16 @@ function Cleanup() {
     $failed = @()
     foreach ($t in $touched) {
         $dst = $(if ($t.ContainsKey('Full')) { $t.Full } else { PathOf $t.Rel })
-        if (-not (Test-Path $t.Saved)) {
+        if (-not (Test-Path -LiteralPath $t.Saved -PathType Leaf)) {
             $failed += ($t.Rel + ' 的备份不见了（' + $t.Saved + '）')
             continue
         }
         try {
-            Copy-Item $t.Saved $dst -Force -ErrorAction Stop
+            Copy-Item -LiteralPath $t.Saved -Destination $dst -Force -ErrorAction Stop
             $afterHash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
             if ($afterHash -ne $t.Hash) { throw ('SHA256 mismatch: ' + $t.Hash + ' != ' + $afterHash) }
             Write-Host ('SOURCE-RESTORED ' + $dst + ' SHA256=' + $afterHash + ' MATCH=True')
-            Remove-Item $t.Saved -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $t.Saved -Force -ErrorAction Stop
         } catch {
             $failed += ($t.Rel + ' 还原失败：' + $_.Exception.Message)
             continue
@@ -194,7 +194,7 @@ function Cleanup() {
         # 构建产物还旧 —— 增量构建据此判定"没变过"，继续沿用带变异的
         # 旧二进制，于是**下一次**变异跑的是上一次的代码（已实测：
         # MUT-P3 还原后 MUT-P4 仍报 ui.nokey）。顶到当下即可破除。
-        (Get-Item $dst).LastWriteTime = Get-Date
+        (Get-Item -LiteralPath $dst).LastWriteTime = Get-Date
     }
     if ($failed.Count -gt 0) {
         throw ('还原失败，源码可能仍停在变异态：' + ($failed -join '；'))
@@ -262,6 +262,155 @@ if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
 
 # Follow-up and decoration mutations require their targeted behavior assertions.
 $followupExpected = @{
+    'MUT-TOOLING-DEPLOY-REL-UMM' = 'TOOL-DEPLOY-REL-UMM'
+    'MUT-TOOLING-DEPLOY-REL-MELON' = 'TOOL-DEPLOY-REL-MELON|TOOL-DEPLOY-REL-ENV'
+    'MUT-TOOLING-API-ROUTE' = 'TOOL-API-ROUTE'
+    'MUT-TOOLING-DEPLOY-COPY' = 'TOOL-DEPLOY-LITERAL'
+    'MUT-TOOLING-DEPLOY-CACHE' = 'TOOL-DEPLOY-LITERAL'
+    'MUT-TOOLING-DEPLOY-REMOVE' = 'TOOL-DEPLOY-LITERAL'
+    'MUT-TOOLING-DEPLOY-LIST' = 'TOOL-DEPLOY-LITERAL'
+    'MUT-TOOLING-REGRESSION-LITERAL' = 'TOOL-EMPTYFILTER'
+    'MUT-TOOLING-MUT-RECEIPT' = 'TOOL-MUT-RECEIPT'
+    'MUT-API1' = 'MUT-API1'; 'MUT-API2' = 'MUT-API2'; 'MUT-API3' = '② ReplayKeyChanged'
+    'MUT-AUDIT-PAUSE-FOCUS-UP' = 'RIR14'
+    'MUT-AUDIT-PAUSE-SYNC-REPRESS' = 'RIR15'
+    'MUT-AUDIT-PAUSE-LATE-MENU' = 'RIR16'
+    'MUT-AUDIT-PAUSE-RAW-ORDER' = 'RIR17'
+    'MUT-AUDIT-PAUSE-FOCUS-DRAIN' = 'RIR18'
+    'MUT-AUDIT-PAUSE-STOP-POLL' = 'RIR19'
+    'MUT-AUDIT-PAUSE-FOCUS-SAMPLE' = 'RIR20'
+    'MUT-AUDIT-PAUSE-STALE-UP' = 'RIR21'
+    'MUT-AUDIT-PAUSE-INACTIVE-STOP' = 'RIR22'
+    'MUT-UI-RF-STARTUP-TIMING' = 'UI-STARTUP-TIMING'
+    'MUT-AUDIT-EDITOR-HIDDEN-ORDINAL' = 'ER13'
+    'MUT-AUDIT-EDITOR-QUEUE' = 'ER14'
+    'MUT-AUDIT-EDITOR-PENDING' = 'ER15'
+    'MUT-AUDIT-EDITOR-GUARD-CLEAN' = 'ER16'
+    'MUT-AUDIT-EDITOR-GUARD-HISTORY' = 'ER16'
+    'MUT-AUDIT-CONDITION-SPLIT' = 'ER17'
+    'MUT-AUDIT-CONDITION-NONE' = 'ER17'
+    'MUT-AUDIT-CONDITION-FLOOR' = 'ER18'
+    'MUT-AUDIT-CONDITION-ACTIVE' = 'ER18'
+    'MUT-AUDIT-CONDITION-FALLBACK' = 'ER18'
+    'MUT-AUDIT-DECORATION-TAGS' = 'ER19'
+    'MUT-AUDIT-TAIL-PENDING' = 'RFIX08-TAIL-DRAIN'
+    'MUT-AUDIT-MUX-ANGLE' = 'RFIX08-RELEASE-ANGLE'
+    'MUT-AUDIT-MUX-HITTEXT' = 'RFIX08-RELEASE-HITTEXT'
+    'MUT-AUDIT-JRP-PRECISION' = 'RFIX06-JRP-PRECISION'
+    'MUT-SFIX16' = 'AS18'
+    'MUT-U74' = '㊾b'
+    'MUT-U117' = 'RFIX08-RELEASE-HITTEXT'
+    'MUT-ASR4' = 'AS04'
+    'MUT-ASR8' = 'AS06'
+    'MUT-ASR11' = 'AS06'
+    'MUT-ASR12' = 'AS07'
+    'MUT-ASR13' = 'AS07'
+    'MUT-ASR14' = 'AS07'
+    'MUT-ASR15' = 'AS08'
+    'MUT-ASR16' = 'AS08'
+    'MUT-SRR8' = 'SR08'
+    'MUT-SHR12' = 'AS11'
+    'MUT-PRACTICE-SAVE' = 'PRAC01'
+    'MUT-PRACTICE-LOAD' = 'PRAC01'
+    'MUT-PRACTICE-RESET' = 'PRAC01'
+    'MUT-PRACTICE-ZERO' = 'PRAC02'
+    'MUT-PRACTICE-VERSION' = 'PRAC02'
+    'MUT-PRACTICE-SPARSE' = 'PRAC03'
+    'MUT-PRACTICE-FUTURE' = 'PRAC04'
+    'MUT-PRACTICE-PREFS' = 'PRAC04'
+    'MUT-PRACTICE-NEGATIVE' = 'PRAC05'
+    'MUT-PRACTICE-OVERFLOW' = 'PRAC05'
+    'MUT-PRACTICE-INITIAL-SAVE' = 'PRAC06'
+    'MUT-PRACTICE-INITIAL-LEGACY' = 'PRAC06'
+    'MUT-PRACTICE-INITIAL-RESET' = 'PRAC06'
+    'MUT-PRACTICE-INITIAL-VERSION' = 'PRAC07'
+    'MUT-PRACTICE-INITIAL-NEGATIVE' = 'PRAC08'
+    'MUT-AUDIT-OPEN-COUNT' = 'AUDIT-OPEN-COUNT'
+    'MUT-AUDIT-OPEN-INITIAL' = 'AUDIT-OPEN-COUNT'
+    'MUT-AUDIT-OPEN-PITCH' = 'AUDIT-OPEN-PITCH'
+    'MUT-AUDIT-OPEN-RETRY' = 'AUDIT-OPEN-RETRY'
+    'MUT-AUDIT-OPEN-DISABLED' = 'AUDIT-OPEN-DISABLED'
+    'MUT-AUDIT-OPEN-MISSING' = 'AUDIT-OPEN-DISABLED'
+    'MUT-V6' = 'AUDIT-OPEN-FLOOR'
+    'MUT-AUDIT-OPEN-SPEED' = 'AUDIT-OPEN-SPEED'
+    'MUT-AUDIT-OPEN-PRACTICE' = 'AUDIT-OPEN-PRACTICE'
+    'MUT-AUDIT-OPEN-RECORD' = 'AUDIT-OPEN-PRACTICE'
+    'MUT-AUDIT-OPEN-LEGACY' = 'AUDIT-OPEN-PRACTICE'
+    'MUT-AUDIT-OPEN-SAVE' = 'AUDIT-OPEN-SAVE'
+    'MUT-AUDIT-OPEN-UNSAVED' = 'AUDIT-OPEN-SAVE'
+    'MUT-AUDIT-OPEN-ERROR' = 'AUDIT-OPEN-ERROR'
+    'MUT-AUDIT-OPEN-START' = 'AUDIT-OPEN-START'
+    'MUT-AUDIT-OPEN-BOUNDS' = 'AUDIT-OPEN-START'
+    'MUT-AUDIT-OPEN-GENERATION' = 'AUDIT-OPEN-PROGRESS'
+    'MUT-AUDIT-OPEN-PROGRESS' = 'AUDIT-OPEN-PROGRESS'
+    'MUT-AUDIT-OPEN-PROMPT' = 'AUDIT-OPEN-PROMPT'
+    'MUT-AUDIT-OPEN-FLOOR' = 'AUDIT-OPEN-FLOOR'
+    'MUT-AUDIT-OPEN-CUSTOM' = 'AUDIT-OPEN-CUSTOM'
+    'MUT-AUDIT-TOAST-DURATION' = 'AUDIT-TOAST-DURATION'
+    'MUT-AUDIT-SAVE-SOUND' = 'AUDIT-SAVE-SOUND'
+    'MUT-AUDIT-START-REQUEST' = 'LC-KEYBD-REQUEST'
+    'MUT-AUDIT-START-MISSING' = 'AUDIT-SAVE-SOUND'
+    'MUT-AUDIT-START-RESET' = 'AUDIT-SAVE-SOUND'
+    'MUT-AUDIT-START-DISABLE' = 'RFIX01'
+    'MUT-AUDIT-GETDATA-FALSE' = 'AUDIT-GETDATA-FALSE'
+    'MUT-AUDIT-CURSOR-LIMIT' = 'AUDIT-CURSOR-LIMIT'
+    'MUT-AUDIT-COUNT-KEYS' = 'AUDIT-RECORD-COUNT'
+    'MUT-AUDIT-COUNT-HITS' = 'AUDIT-RECORD-COUNT'
+    'MUT-AUDIT-RECORD-BUDGET' = 'AUDIT-RECORD-BUDGET'
+    'MUT-AUDIT-CURSOR-LEGACY' = 'AUDIT-CURSOR-LEGACY'
+    'MUT-AUDIT-CURSOR-SKIP-VALIDATION' = 'AUDIT-CURSOR-LEGACY'
+    'MUT-AUDIT-EVENT-REBIND' = 'ER01|ER02'
+    'MUT-AUDIT-EDITOR-PLAYTEST' = 'ER04'
+    'MUT-AUDIT-EDITOR-LINEAR' = 'ER05'
+    'MUT-AUDIT-DECORATION-OCCURRENCE' = 'ER09'
+    'MUT-AUDIT-FLOOR-IDENTITY' = 'ER06'
+    'MUT-AUDIT-FLOOR-OCCURRENCE' = 'ER07'
+    'MUT-AUDIT-FLOOR-PLAYTEST' = 'ER08'
+    'MUT-AUDIT-FLOOR-PLAYTYPE' = 'ER12'
+    'MUT-AUDIT-FLOOR-TYPE-CACHE' = 'ER12'
+    'MUT-AUDIT-PARTICLE-LIFECYCLE' = 'ER10'
+    'MUT-AUDIT-PARTICLE-ACTIVE-REBIND' = 'ER10'
+    'MUT-AUDIT-PARTICLE-CLOSE-EMPTY' = 'ER10'
+    'MUT-AUDIT-PLAYTEST-NEXT-ORDINAL' = 'ER11'
+    'MUT-AUDIT-IDLE-TYPE-CACHE' = 'ER12'
+    'MUT-AUDIT-CHECKPOINT-TAG' = 'ER03'
+    'MUT-AUDIT-START-RANGE' = 'RIR01'
+    'MUT-AUDIT-ASYNC-PAUSE' = 'RIR02'
+    'MUT-AUDIT-PAUSE-SAMPLE' = 'RIR04'
+    'MUT-AUDIT-PAUSE-HANDOFF' = 'RIR05'
+    'MUT-AUDIT-PAUSE-OLD-UP' = 'RIR06'
+    'MUT-AUDIT-PAUSE-MENU-IDENTITY' = 'RIR07'
+    'MUT-AUDIT-PAUSE-QUEUED-REPEAT' = 'RIR07'
+    'MUT-AUDIT-PAUSE-NEGATIVE-CLOCK' = 'RIR08'
+    'MUT-AUDIT-PAUSE-SYNC-EDGES' = 'RIR09'
+    'MUT-AUDIT-PAUSE-SYNC-POLL' = 'RIR10'
+    'MUT-AUDIT-PAUSE-CURSOR' = 'RIR11'
+    'MUT-AUDIT-CLOSED-CAPTURE' = 'RIR12'
+    'MUT-AUDIT-PAUSE-BATCH-RELEASE' = 'RIR13'
+    'MUT-AUDIT-PAUSE-BATCH-HANDOFF' = 'RIR13'
+    'MUT-AUDIT-KEYVIEWER-TAP' = 'RIR03'
+    'MUT-AUDIT-JRP-ANCHOR' = 'RFIX06-JRP'
+    'MUT-AUDIT-RT-SNAPSHOT' = 'RFIX07-RT-SNAPSHOT'
+    'MUT-AUDIT-RT-OWNERSHIP' = 'RFIX07-RT-OWNERSHIP'
+    'MUT-AUDIT-CAPTURE-CANCEL-DRIVER' = 'RFIX08-CANCEL-BACKPRESSURE'
+    'MUT-AUDIT-CAPTURE-CANCEL-EOF' = 'RFIX08-CANCEL-EOF'
+    'MUT-AUDIT-CAPTURE-CLOSED' = 'RFIX08-SOURCE-CLOSED'
+    'MUT-AUDIT-CAPTURE-SOURCE-DRAIN' = 'RFIX08-SOURCE-DRAIN'
+    'MUT-AUDIT-CAPTURE-NORMAL-DRAIN' = 'RFIX08-NORMAL-DRAIN'
+    'MUT-CLOUD-CANCEL-OWNED' = 'CLOUD-CANCEL-OWNED'
+    'MUT-CLOUD-CANCEL-LATE' = 'CLOUD-CANCEL-LATE'
+    'MUT-CLOUD-CANCEL-UI' = 'CLOUD-CANCEL-UI'
+    'MUT-CLOUD-CANCEL-UNLOAD' = 'CLOUD-CANCEL-UNLOAD'
+    'MUT-CLOUD-CANCEL-OWNER' = 'CLOUD-CANCEL-UI'
+    'MUT-CLOUD-CANCEL-BUSY' = 'CLOUD-CANCEL-UNLOAD'
+    'MUT-CLOUD-CANCEL-CACHE' = 'CLOUD-CANCEL-UNLOAD'
+    'MUT-CLOUD-CANCEL-GATE' = 'CLOUD-CANCEL-OWNED'
+    'MUT-CLOUD-CANCEL-HASH' = 'CLOUD-CANCEL-LATE'
+    'MUT-CLOUD-CANCEL-UPLOAD' = 'CLOUD-CANCEL-UPLOAD'
+    'MUT-CLOUD-CANCEL-BATCH' = 'CLOUD-CANCEL-BATCH'
+    'MUT-CLOUD-CANCEL-RESTART' = 'CLOUD-CANCEL-RESTART'
+    'MUT-CLOUD-CANCEL-STALE' = 'CLOUD-CANCEL-STALE'
+    'MUT-CLOUD-CANCEL-CHANGED' = 'CLOUD-CANCEL-CHANGED'
     'MUT-CF1' = 'AC09'; 'MUT-CF2' = 'AC10'; 'MUT-CF3' = 'AC11'; 'MUT-CF4' = 'F35'
     'MUT-CF5' = 'F33|F34'; 'MUT-CF6' = 'F38'; 'MUT-CF7' = 'AC12|AC13'
     'MUT-CF8' = 'F36|F37'; 'MUT-CF9' = 'F30|R44'; 'MUT-LC31' = 'LC31'
@@ -292,6 +441,9 @@ $followupExpected = @{
     'MUT-U36' = '⑱b'; 'MUT-U37' = '⑱c'; 'MUT-U39' = '⑱e'
     'MUT-RFIX01' = 'RFIX01'; 'MUT-RFIX02' = 'RFIX02'; 'MUT-RFIX03' = 'RFIX03'
     'MUT-RFIX03-REPEAT' = 'RFIX03'; 'MUT-RFIX04' = 'RFIX04'; 'MUT-RFIX05' = 'RFIX05'
+    'MUT-RFIX03-TRACK' = 'RFIX03TRACK'
+    'MUT-RFIX03-LIMIT' = 'RFIX03LIMIT'
+    'MUT-RFIX03-FULL' = 'RFIX03FULL'
     'MUT-RFIX05-EXIT' = 'RFIX05'; 'MUT-RFIX06' = 'RFIX06'; 'MUT-RFIX06-INVALID' = 'RFIX06'
     'MUT-RFIX07' = 'RFIX07'; 'MUT-RFIX08' = 'RFIX08'; 'MUT-RFIX09' = 'RFIX09'; 'MUT-RFIX10' = 'RFIX10'
     'MUT-RFIX01-STOPPED' = 'RFIX01R'; 'MUT-RFIX06-CLIP' = 'RFIX06R'; 'MUT-RFIX10-LEGACY' = 'RFIX10R'
@@ -501,7 +653,11 @@ if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
         '^MUT-RWC' { 'all'; break }
         '^MUT-DPH' { 'all'; break }
-        '^MUT-AP' { 'all'; break }
+        '^MUT-AP(I)?[0-9]+$' { 'all'; break }
+        '^MUT-(AUDIT-|V6$)' { 'all'; break }
+        '^MUT-(SFIX16|U74|U117|ASR[0-9]+|SRR8|SHR12)$' { 'all'; break }
+        '^MUT-PRACTICE-' { 'all'; break }
+        '^MUT-CLOUD-CANCEL-' { 'all'; break }
         '^MUT-UI-RF-' { 'all'; break }
         '^MUT-QUEUE-' { 'all'; break }
         '^MUT-RB' { 'all'; break }
@@ -531,6 +687,746 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    'MUT-AUDIT-PAUSE-FOCUS-UP' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            while (Pending.TryDequeue(out SkyHookEvent edge))
+                if (edge.Type == SkyHook.EventType.KeyReleased && edge.Key < SuppressedPauseKeys.Length)
+                    ObserveRelease(edge.Key, (long)edge.GetTimeInTicks());' '            DiscardPending();'
+    }
+    'MUT-AUDIT-PAUSE-SYNC-REPRESS' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                if (PauseIntervals.Count != 0 && keyEvent.Type == SkyHook.EventType.KeyReleased && keyEvent.Key < SyncReleaseTicks.Length)
+                    SyncReleaseTicks[keyEvent.Key] = Math.Max(SyncReleaseTicks[keyEvent.Key], eventTicks);' ''
+    }
+    'MUT-AUDIT-PAUSE-LATE-MENU' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                    ObserveRelease(key, sampleStarted);' '                    if (SuppressedPauseKeys[key] <= sampleStarted) SuppressedPauseKeys[key] = 0;'
+    }
+    'MUT-AUDIT-PAUSE-RAW-ORDER' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '        if (UseAsyncInput && AsyncInputManager.isActive)
+        {
+            FlushFrame(force: true);
+            return;
+        }' ''
+    }
+    'MUT-AUDIT-PAUSE-FOCUS-DRAIN' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'bool focused = Application.isFocused;' 'bool focused = force || Application.isFocused;'
+    }
+    'MUT-AUDIT-PAUSE-STOP-POLL' {
+        Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' '            if (!UseAsyncInput || !AsyncInputManager.isActive) AsyncKeyRecorder.SampleGameplayPause();' ''
+    }
+    'MUT-AUDIT-PAUSE-STALE-UP' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '&& (long)ev.GetTimeInTicks() < SynchronousPressTicks[ev.Key]' '&& (long)ev.GetTimeInTicks() > SynchronousPressTicks[ev.Key]'
+    }
+    'MUT-AUDIT-PAUSE-INACTIVE-STOP' {
+        Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' '            if (!UseAsyncInput || !AsyncInputManager.isActive) AsyncKeyRecorder.SampleGameplayPause();' '            if (!UseAsyncInput) AsyncKeyRecorder.SampleGameplayPause();'
+    }
+    'MUT-UI-RF-STARTUP-TIMING' {
+        Backup 'Ui/UiStartupTiming.cs'
+        ReplaceExact 'Ui/UiStartupTiming.cs' 'if (++opening > 2) return;' 'if (++opening > 3) return;'
+    }
+    'MUT-AUDIT-PAUSE-FOCUS-SAMPLE' {
+        Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' '        if (!Application.isFocused) return false;' ''
+    }
+    'MUT-AUDIT-EDITOR-HIDDEN-ORDINAL' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file '        } while (editor.playMode || !editor.inStrictlyEditingMode);
+
+        RestoreOriginalLevelData();' '        } while (editor.playMode || !editor.inStrictlyEditingMode);
+
+        var stale = editor.levelEventsPanel.selectedEvent;
+        RestoreOriginalLevelData();
+        if (stale != null && editor.selectedFloors.Count == 1)
+        {
+            var oldEvents = editor.GetFloorEvents(stale.floor, stale.eventType);
+            string identity = GDMiniJSON.Json.Serialize(stale.Encode());
+            int index = oldEvents.FindIndex(item => GDMiniJSON.Json.Serialize(item.Encode()) == identity);
+            if (index > 0) editor.levelEventsPanel.ShowPanel(editor.levelEventsPanel.selectedEventType, index);
+        }'
+    }
+    'MUT-AUDIT-EDITOR-QUEUE' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file '&& SceneManager.GetActiveScene().name == "scnEditor" && editor.playMode)' '&& SceneManager.GetActiveScene().name == "scnEditor" && editor.playMode && !editor.pausedInPlayMode)'
+    }
+    'MUT-AUDIT-EDITOR-PENDING' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file '            if (editor == null || !ReferenceEquals(editor, scnEditor.instance) || editor.customLevel == null
+                || !ReferenceEquals(editor.customLevel.levelData, data) || SceneManager.GetActiveScene().name != "scnEditor"
+                || !Safety.TryGet(data, out var current) || !ReferenceEquals(current, snapshot) || Enabled) yield break;' '            if (editor == null || editor.customLevel == null) yield break;'
+    }
+    'MUT-AUDIT-EDITOR-GUARD-CLEAN' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file '        if (ModDisabled && !HasProtectedEditorData()) DisabledEffectSaveGuard.Release();' ''
+    }
+    'MUT-AUDIT-EDITOR-GUARD-HISTORY' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file 'if (ModDisabled && !HasProtectedEditorData()) DisabledEffectSaveGuard.Release();' 'if (ModDisabled) DisabledEffectSaveGuard.Release();'
+    }
+    'MUT-AUDIT-CONDITION-SPLIT' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file 'conditionalEventTags.Contains((action.floor, action.GetString("eventTag")))' 'Array.Exists((action.GetString("eventTag") ?? "").Split('' ''), token => conditionalEventTags.Contains((action.floor, token)))'
+    }
+    'MUT-AUDIT-CONDITION-NONE' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file 'tag != null && !tag.IsNoneConditionalTag()' 'tag != null && tag != "None" && tag != "없음"'
+    }
+    'MUT-AUDIT-CONDITION-FLOOR' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file 'tags.Add((condition.floor, tag));' 'tags.Add((0, tag));'
+        ReplaceExact $file 'conditionalEventTags.Contains((action.floor, action.GetString("eventTag")))' 'conditionalEventTags.Contains((0, action.GetString("eventTag")))'
+    }
+    'MUT-AUDIT-CONDITION-ACTIVE' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file ' || !condition.active) continue;' ') continue;'
+        ReplaceExact $file '=> action.active && conditionalEventTags.Contains' '=> conditionalEventTags.Contains'
+    }
+    'MUT-AUDIT-CONDITION-FALLBACK' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file '            Add(condition.GetString("lossTag"));' '            Add(condition.GetString("hitTag"));
+            Add(condition.GetString("barelyTag"));
+            Add(condition.GetString("missTag"));
+            Add(condition.GetString("lossTag"));'
+    }
+    'MUT-AUDIT-DECORATION-TAGS' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file 'if (tags == null) yield break;' 'if (string.IsNullOrWhiteSpace(tags)) yield break;'
+        ReplaceExact $file 'foreach (string tag in split) yield return tag;' 'foreach (string tag in split) if (!string.IsNullOrWhiteSpace(tag)) yield return tag;'
+    }
+    'MUT-AUDIT-TAIL-PENDING' {
+        # TryTake 已出队，切场时最后一帧只在 pendingPixels，旧排空会漏掉。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'while ((frames.InFlight > 0 || pendingPixels != null) && !cancelRequested)' 'while (frames.InFlight > 0 && !cancelRequested)'
+    }
+    'MUT-AUDIT-MUX-ANGLE' {
+        # 作业仍在合成时继续阻断新一局角度修正。
+        Backup 'Features/VideoRender/Patches/VideoRenderPatches.cs'
+        ReplaceExact 'Features/VideoRender/Patches/VideoRenderPatches.cs' '        => !VideoRender.ControlsGame;' '        => !VideoRender.Active;'
+    }
+    'MUT-AUDIT-MUX-HITTEXT' {
+        # 纯净相机归还后仍因后台作业存活而屏蔽判定文字。
+        Backup 'Features/VideoRender/Patches/VideoRenderPatches.cs'
+        ReplaceExact 'Features/VideoRender/Patches/VideoRenderPatches.cs' '        => !(VideoRender.ControlsGame && VideoRender.CurrentSurface == VideoSurface.CleanCamera);' '        => !(VideoRender.Active && VideoRender.CurrentSurface == VideoSurface.CleanCamera);'
+    }
+    'MUT-AUDIT-JRP-PRECISION' {
+        # 两端分别转为单精度后再求差，长时间运行后相邻帧得到同一时刻。
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' '(UnscaledDeltaPin.CurrentUnscaledD - anchorVirtualSeconds) * TimeSpan.TicksPerSecond' '((float)UnscaledDeltaPin.CurrentUnscaledD - (float)anchorVirtualSeconds) * 10_000_000L'
+    }
+    'MUT-PRACTICE-SAVE' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'replay.PracticeLength = replayData.PracticeLength;' 'replay.PracticeLength = replayData.EndTile - replayData.StartTile;'
+    }
+    'MUT-PRACTICE-LOAD' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'replayData.PracticeLength = replay.PracticeLength;' 'replayData.PracticeLength = replay.PracticeLength ?? 0;'
+    }
+    'MUT-PRACTICE-RESET' {
+        $file = 'Features/Replay/Data/ReplayData.cs'
+        Backup $file
+        ReplaceExact $file '        PracticeLength = null;' ''
+    }
+    'MUT-PRACTICE-ZERO' {
+        $file = 'Features/Replay/Codec/ReplayEncoder.cs'
+        Backup $file
+        ReplaceExact $file 'if (replay.PracticeLength is int length)' 'if (replay.PracticeLength is int length && length > 0)'
+    }
+    'MUT-PRACTICE-VERSION' {
+        $file = 'Features/Replay/Codec/ReplayEncoder.cs'
+        Backup $file
+        ReplaceExact $file 'writer.Write(ReplayConstants.PracticeLengthVersion);' 'writer.Write(ReplayConstants.FormatVersion);'
+    }
+    'MUT-PRACTICE-SPARSE' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'replay.PracticeLength = ReadPracticeLengthIfPresent(r, replay.Metadata.StartTile);' 'if (replay.CheckpointsUsed.HasValue) replay.PracticeLength = ReadPracticeLengthIfPresent(r, replay.Metadata.StartTile);'
+    }
+    'MUT-PRACTICE-FUTURE' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'r.ReadInt32() != ReplayConstants.PracticeLengthVersion' 'r.ReadInt32() < ReplayConstants.PracticeLengthVersion'
+    }
+    'MUT-PRACTICE-PREFS' {
+        $file = 'Features/Replay/Codec/ReplayEncoder.cs'
+        Backup $file
+        ReplaceExact $file '        if (tail.Count > 0) writer.Write(tail.Array, tail.Offset, tail.Count);' ''
+    }
+    'MUT-PRACTICE-NEGATIVE' {
+        $file = 'Features/Replay/Data/Replay.cs'
+        Backup $file
+        ReplaceExact $file 'length < 0 || (long)startTile + length > int.MaxValue' '(long)startTile + length > int.MaxValue'
+    }
+    'MUT-PRACTICE-OVERFLOW' {
+        $file = 'Features/Replay/Data/Replay.cs'
+        Backup $file
+        ReplaceExact $file 'length < 0 || (long)startTile + length > int.MaxValue' 'length < 0'
+    }
+    'MUT-PRACTICE-INITIAL-SAVE' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'replay.StartCheckpointsUsed = replayData.StartCheckpointsUsed;' 'replay.StartCheckpointsUsed = replayData.CheckpointsUsed;'
+    }
+    'MUT-PRACTICE-INITIAL-LEGACY' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'replayData.StartCheckpointsUsed = replay.StartCheckpointsUsed;' 'replayData.StartCheckpointsUsed = replay.StartCheckpointsUsed ?? replay.CheckpointsUsed;'
+    }
+    'MUT-PRACTICE-INITIAL-RESET' {
+        $file = 'Features/Replay/Data/ReplayData.cs'
+        Backup $file
+        ReplaceExact $file '        StartCheckpointsUsed = null;' ''
+    }
+    'MUT-PRACTICE-INITIAL-VERSION' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file 'r.ReadInt32() != ReplayConstants.StartCheckpointsUsedVersion' 'r.ReadInt32() < ReplayConstants.StartCheckpointsUsedVersion'
+    }
+    'MUT-PRACTICE-INITIAL-NEGATIVE' {
+        $file = 'Features/Replay/Codec/ReplayDecoder.cs'
+        Backup $file
+        ReplaceExact $file '        Replay.ValidateStartCheckpointsUsed(count);' ''
+    }
+    'MUT-AUDIT-OPEN-COUNT' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'data.StartCheckpointsUsed ?? data.CheckpointsUsed' 'data.CheckpointsUsed'
+    }
+    'MUT-AUDIT-OPEN-INITIAL' {
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' 'data.StartCheckpointsUsed = Math.Max(0, scrController.checkpointsUsed);' ''
+    }
+    'MUT-AUDIT-OPEN-PITCH' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' '            if (speed != 1f) ADOBase.conductor.SetupConductorWithLevelData(game.levelData);' ''
+    }
+    'MUT-AUDIT-OPEN-RETRY' {
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' '        OpenReplayLevel.FinishGameLoad(__instance);' ''
+    }
+    'MUT-AUDIT-OPEN-DISABLED' {
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' '"SaveAndQuit", PatchType.Prefix)]' '"SaveAndQuit", PatchType.Prefix, Feature = FeatureKeys.Replay)]'
+    }
+    'MUT-AUDIT-OPEN-MISSING' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' '|| !SpectrePatchHub.IsApplied(typeof(Patch_ReplayEditorSave))' '|| false'
+    }
+    'MUT-AUDIT-OPEN-SPEED' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' '            GCS.nextSpeedRun = speed;' ''
+    }
+    'MUT-AUDIT-OPEN-PRACTICE' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'data.PracticeLength.HasValue ? data.PracticeLength > 0 : scaled && startTile > 0' 'scaled && startTile > 0'
+    }
+    'MUT-AUDIT-OPEN-RECORD' {
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' 'data.PracticeLength = GCS.practiceMode ? GCS.practiceLength : 0;' 'data.PracticeLength = 0;'
+    }
+    'MUT-AUDIT-OPEN-LEGACY' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'data.PracticeLength ?? int.MaxValue, count - 1 - startTile' 'data.PracticeLength ?? (data.EndTile ?? int.MaxValue) - startTile, count - 1 - startTile'
+    }
+    'MUT-AUDIT-OPEN-SAVE' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'ReferenceEquals(editor, Patch_ReplayEditorSave.Saving)' 'false'
+    }
+    'MUT-AUDIT-OPEN-UNSAVED' {
+        # 保存未完成而跳转被取消时，不能提示正在切关。
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' '"playback.openlevel.unsaved"' '"playback.openlevel.busy"'
+    }
+    'MUT-AUDIT-OPEN-ERROR' {
+        # 载入器抛异常必须提示打开失败。
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' '"playback.openlevel.failed"' '"playback.openlevel.busy"'
+    }
+    'MUT-AUDIT-OPEN-START' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'seqID = GCS.checkpointNum = startTile;' 'GCS.checkpointNum = startTile;'
+    }
+    'MUT-AUDIT-OPEN-BOUNDS' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'if (startTile >= count)' 'if (startTile > count)'
+    }
+    'MUT-AUDIT-OPEN-GENERATION' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'pendingGame.Generation == data.RecordingGeneration' 'true'
+    }
+    'MUT-AUDIT-OPEN-PROGRESS' {
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' '=> !OpenReplayLevel.ConsumeOfficialRequest();' '=> true;'
+    }
+    'MUT-AUDIT-OPEN-PROMPT' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'editor.CheckUnsavedChanges(Continue);' 'Continue();'
+    }
+    'MUT-AUDIT-OPEN-FLOOR' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'ReplayAnalyzer.PathsEqual(levelPath, editor.customLevel.levelPath)' 'true'
+    }
+    'MUT-AUDIT-CURSOR-SKIP-VALIDATION' {
+        Backup 'Features/Replay/Codec/ReplayDecoder.cs'
+        ReplaceExact 'Features/Replay/Codec/ReplayDecoder.cs' '            float y = r.ReadSingle();
+            if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)' '            float y = r.ReadSingle();
+            if (i != CursorSample.SourceIndex(track.Count, count, kept)) continue;
+            if (double.IsNaN(songPosition) || double.IsInfinity(songPosition)'
+    }
+    'MUT-AUDIT-EDITOR-PLAYTEST' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file '                rememberedFloorField.SetValue(editor,
+                    floorIndex >= 0 && floorIndex < editor.floors.Count ? editor.floors[floorIndex] : null);' '                rememberedFloorField.GetValue(editor);'
+    }
+    'MUT-AUDIT-EDITOR-LINEAR' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file '            foreach (LevelEvent decoration in MatchDecorations(decorations))
+                editor.SelectDecoration(decoration, jumpToDecoration: false, showPanel: false, ignoreDeselection: true);' '            foreach (var selection in decorations)
+            {
+                int occurrence = 0;
+                foreach (LevelEvent decoration in editor.levelData.decorations)
+                {
+                    if (DecorationIdentity(decoration) != selection.Identity) continue;
+                    if (occurrence++ != selection.Occurrence) continue;
+                    editor.SelectDecoration(decoration, jumpToDecoration: false, showPanel: false, ignoreDeselection: true);
+                    break;
+                }
+            }'
+    }
+    'MUT-AUDIT-DECORATION-OCCURRENCE' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        $before = @(
+            '        var byIdentity = new Dictionary<string, List<LevelEvent>>();'
+            '        foreach (LevelEvent decoration in editor.levelData.decorations)'
+            '        {'
+            '            string identity = DecorationIdentity(decoration);'
+            '            if (!byIdentity.TryGetValue(identity, out var matches))'
+            '                byIdentity.Add(identity, matches = new List<LevelEvent>());'
+            '            matches.Add(decoration);'
+            '        }'
+            '        foreach (var selection in identities)'
+            '            if (byIdentity.TryGetValue(selection.Identity, out var matches) && selection.Occurrence < matches.Count)'
+            '                result.Add(matches[selection.Occurrence]);'
+        ) -join [Environment]::NewLine
+        $after = @(
+            '        var byIdentity = new Dictionary<string, Queue<LevelEvent>>();'
+            '        foreach (LevelEvent decoration in editor.levelData.decorations)'
+            '        {'
+            '            string identity = DecorationIdentity(decoration);'
+            '            if (!byIdentity.TryGetValue(identity, out var matches))'
+            '                byIdentity.Add(identity, matches = new Queue<LevelEvent>());'
+            '            matches.Enqueue(decoration);'
+            '        }'
+            '        foreach (var selection in identities)'
+            '            if (byIdentity.TryGetValue(selection.Identity, out var matches) && matches.Count > 0)'
+            '                result.Add(matches.Dequeue());'
+        ) -join [Environment]::NewLine
+        ReplaceExact $file $before $after
+    }
+    'MUT-AUDIT-FLOOR-IDENTITY' {
+        Backup 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        ReplaceExact 'Features/EffectRemover/EffectEditorRestoreState.cs' 'editor.levelEventsPanel.ShowPanel(floorEventType, RestoredFloorEventIndex(floorEventIndex));' 'editor.levelEventsPanel.ShowPanel(floorEventType, floorEventIndex);'
+    }
+    'MUT-AUDIT-FLOOR-OCCURRENCE' {
+        Backup 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        ReplaceExact 'Features/EffectRemover/EffectEditorRestoreState.cs' '                    floorEventOccurrence++;' '                    floorEventOccurrence += 0;'
+    }
+    'MUT-AUDIT-FLOOR-PLAYTEST' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file 'if (floorEventIdentity != null)' 'if (floorEventIdentity != null && floorEventIndex > 0)'
+    }
+    'MUT-AUDIT-FLOOR-PLAYTYPE' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file 'floorEventType = editor.levelEventsPanel.selectedEventType;' 'floorEventType = rememberedEventType;'
+    }
+    'MUT-AUDIT-FLOOR-TYPE-CACHE' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file '            rememberedEventTypeField?.SetValue(null, rememberedEventType);' ''
+    }
+    'MUT-AUDIT-PAUSE-SAMPLE' {
+        Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' 'double samplePosition = AsyncKeyRecorder.FilterSynchronousPauseSample(conductor.songposition_minusi, sampleStarted);' 'double samplePosition = conductor.songposition_minusi;'
+    }
+    'MUT-AUDIT-PAUSE-HANDOFF' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            if (TryGetPausePosition(edge.Ticks, out double pausePosition, out bool duringPause))
+            {
+                if (duringPause && edge.Pressed)
+                {
+                    if ((held[edge.Key] & 0x80) == 0) menuHeld.Add(edge.Key);
+                    ObservePausePress(edge.Key, edge.Ticks, (held[edge.Key] & 0x80) != 0);
+                    duringSample.Add(edge.Key);
+                    continue;
+                }
+                position = pausePosition;
+            }' ''
+    }
+    'MUT-AUDIT-PAUSE-OLD-UP' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'if (eventTicks >= SuppressedPauseKeys[key]) SuppressedPauseKeys[key] = 0;' 'SuppressedPauseKeys[key] = 0;'
+    }
+    'MUT-AUDIT-PAUSE-BATCH-RELEASE' {
+        # 将本批末尾的松开提前到入队时生效，导致前面的菜单重复被录入。
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            Pending.Enqueue(keyEvent);' '            if (keyEvent.Type == SkyHook.EventType.KeyReleased && keyEvent.Key < LatestReleaseTicks.Length)
+                ObserveRelease(keyEvent.Key, eventTicks);
+            Pending.Enqueue(keyEvent);'
+    }
+    'MUT-AUDIT-PAUSE-BATCH-HANDOFF' {
+        # 重放旧交接历史时，当前物理松开状态不能覆盖当时的菜单按下。
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'menuHeld.Contains(edge.Key) || IsSuppressedPausePress(edge.Key, edge.Ticks)' 'IsSuppressedPausePress(edge.Key, edge.Ticks)'
+    }
+    'MUT-AUDIT-PAUSE-MENU-IDENTITY' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                    ObservePausePress(ev.Key, (long)ev.GetTimeInTicks(), HeldAtLastEdge[ev.Key]);' ''
+    }
+    'MUT-AUDIT-PAUSE-QUEUED-REPEAT' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            if (pressed && IsSuppressedPausePress(ev.Key, (long)ev.GetTimeInTicks())) continue;' ''
+    }
+    'MUT-AUDIT-PAUSE-NEGATIVE-CLOCK' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'double position = data.KeyEvents.Count == 0 ? double.NegativeInfinity : data.KeyEvents[data.KeyEvents.Count - 1].SongPosition;' 'double position = data.KeyEvents.Count == 0 ? 0 : data.KeyEvents[data.KeyEvents.Count - 1].SongPosition;'
+    }
+    'MUT-AUDIT-PAUSE-SYNC-EDGES' {
+        # RIR09 同步模式忽略暂停期间的原始边沿。
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'if (!_captureAsync && (!TryGetPausePosition(eventTicks, out _, out bool duringPause) || !duringPause))' 'if (!_captureAsync)'
+    }
+    'MUT-AUDIT-PAUSE-CURSOR' {
+        Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' 'if (!paused) RecordCursor();' 'RecordCursor();'
+    }
+    'MUT-AUDIT-CLOSED-CAPTURE' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'lock (EventGate) _captureAsync = true;' 'lock (EventGate) _accepting = _captureAsync = true;'
+    }
+    'MUT-AUDIT-PAUSE-SYNC-POLL' {
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' 'internal static void ConductorUpdatePostfix() => AsyncKeyRecorder.SampleGameplayPause();' 'internal static void ConductorUpdatePostfix() { }'
+    }
+    'MUT-AUDIT-PARTICLE-LIFECYCLE' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        $before = @'
+            if (editor.particleEditor != null && editor.particleEditor.gameObject.activeInHierarchy
+                && editor.particleEditor.SelectedEvent != null)
+            {
+                // Hidden/closing windows retain SelectedEvent in the game. Only a
+                // rebuilt particle inspector can supply a valid current target,
+                // including its fake event and realEvents for a multi-selection.
+                var particle = editor.levelEventsPanel.selectedEvent;
+                if (particle?.eventType == LevelEventType.AddParticle) editor.particleEditor.SetEvent(particle);
+                else editor.HideParticleEditor();
+            }
+'@
+        $after = @'
+            if (editor.particleEditor != null && editor.particleEditor.SelectedEvent != null)
+            {
+                if (editor.selectedDecorations.Count == 0) editor.HideParticleEditor();
+                else editor.particleEditor.SetEvent(editor.selectedDecorations[editor.selectedDecorations.Count - 1]);
+            }
+'@
+        ReplaceExact $file $before $after
+    }
+    'MUT-AUDIT-PLAYTEST-NEXT-ORDINAL' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file '                    editor.levelEventsPanel.ShowPanel(floorEventType, RestoredFloorEventIndex(floorEventIndex));' '                {
+                    editor.cacheSelectedEventIndex = RestoredFloorEventIndex(floorEventIndex);
+                    editor.levelEventsPanel.ShowPanel(floorEventType);
+                    editor.cacheSelectedEventIndex = 0;
+                }'
+    }
+    'MUT-AUDIT-PARTICLE-ACTIVE-REBIND' {
+        Backup 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        ReplaceExact 'Features/EffectRemover/EffectEditorRestoreState.cs' 'editor.particleEditor.SetEvent(particle);' '{ }'
+    }
+    'MUT-AUDIT-PARTICLE-CLOSE-EMPTY' {
+        Backup 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        ReplaceExact 'Features/EffectRemover/EffectEditorRestoreState.cs' 'else editor.HideParticleEditor();' 'else { }'
+    }
+    'MUT-AUDIT-IDLE-TYPE-CACHE' {
+        $file = 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        Backup $file
+        ReplaceExact $file '            rememberedEventTypeField?.SetValue(null, rememberedEventType);' '            rememberedEventTypeField?.SetValue(null, floorEventType);'
+    }
+    'MUT-AUDIT-CAPTURE-CANCEL-DRIVER' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            if ((cancelRequested || controlReleased) && !finalizingReplay)
+            {
+                NotifyCanceled();
+                break;
+            }' ''
+    }
+    'MUT-AUDIT-CAPTURE-CANCEL-EOF' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            if (cancelRequested || sceneExited || controlReleased) break;' ''
+    }
+    'MUT-AUDIT-CAPTURE-CLOSED' {
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' '        if (targetsRestored || disposed) return;' ''
+    }
+    'MUT-AUDIT-CAPTURE-SOURCE-DRAIN' {
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' '            if (disposed) return;
+            byte[] pixels = null;' '            if (disposed || targetsRestored) return;
+            byte[] pixels = null;'
+    }
+    'MUT-AUDIT-CAPTURE-NORMAL-DRAIN' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            if ((cancelRequested || controlReleased) && !finalizingReplay)' '            if (cancelRequested || controlReleased)'
+    }
+    'MUT-CLOUD-CANCEL-OWNED' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '                    snapshot.Dispose();' ''
+    }
+    'MUT-CLOUD-CANCEL-LATE' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '                if (task == null) return;' '                if (task == null || !task.IsCompleted) return;'
+    }
+    'MUT-CLOUD-CANCEL-UI' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' '            finally { FinishFileOperation(routine); }' '            finally { }'
+    }
+    'MUT-CLOUD-CANCEL-UNLOAD' {
+        Backup 'Main.cs'
+        ReplaceExact 'Main.cs' '            try { Pages.Pages.CancelCloudDownload(); } catch (Exception ex) { CleanupError(ex); }' ''
+    }
+    'MUT-CLOUD-CANCEL-OWNER' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' '            if (!ReferenceEquals(_activeFileOperation, routine)) return;' ''
+    }
+    'MUT-CLOUD-CANCEL-BUSY' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' '            _activeFileOperation = null;' ''
+    }
+    'MUT-CLOUD-CANCEL-UPLOAD' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'using var snapshot = await ReplayReadOperation.ReadSnapshot(path, MaxWavBytes).ConfigureAwait(false);' 'var snapshot = await ReplayReadOperation.ReadSnapshot(path, MaxWavBytes).ConfigureAwait(false);'
+    }
+    'MUT-CLOUD-CANCEL-BATCH' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' '            CloudReplay.CancelBatchUploads();' ''
+    }
+    'MUT-CLOUD-CANCEL-RESTART' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' '            FinishFileOperation(_activeFileOperation);' '            if (_activeDownload != null) FinishFileOperation(_activeFileOperation);'
+    }
+    'MUT-CLOUD-CANCEL-STALE' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'while (ReferenceEquals(_activeFileOperation, routine) && routine.MoveNext())' 'while (routine.MoveNext())'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'try { (routine as IDisposable)?.Dispose(); }' 'try { }'
+    }
+    'MUT-CLOUD-CANCEL-CHANGED' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '                        if (operation.BodyWritten) return false;' ''
+    }
+    'MUT-CLOUD-CANCEL-CACHE' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '                if (BodyWritten)
+                {
+                    Pages.Pages.InvalidateReplayList();
+                    InvalidateStats();
+                }' ''
+    }
+    'MUT-CLOUD-CANCEL-GATE' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '            if (operation.IsDisposed) { error = "canceled"; return false; }' ''
+    }
+    'MUT-CLOUD-CANCEL-HASH' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'localWav, replay.KeybdSoundHash' 'operation.LocalWavSnapshot.Raw, replay.KeybdSoundHash'
+    }
+    'MUT-TOOLING-DEPLOY-COPY' {
+        # 源码目录带方括号时，通配符复制会跳过真实产物。
+        Backup 'repo:tools/deploy.ps1'
+        ReplaceExact 'repo:tools/deploy.ps1' 'Copy-Item -LiteralPath $dll -Destination' 'Copy-Item -Path $dll -Destination'
+    }
+    'MUT-TOOLING-DEPLOY-CACHE' {
+        # 缓存枚举必须在指定的目录中执行。
+        Backup 'repo:tools/deploy.ps1'
+        ReplaceExact 'repo:tools/deploy.ps1' 'Get-ChildItem -LiteralPath $assemblyDir' 'Get-ChildItem -Path $assemblyDir'
+    }
+    'MUT-TOOLING-DEPLOY-REMOVE' {
+        # 删除枚举得到的文件时也不能把方括号解析成邻居路径。
+        Backup 'repo:tools/deploy.ps1'
+        ReplaceExact 'repo:tools/deploy.ps1' 'Remove-Item -LiteralPath $_.FullName' 'Remove-Item -Path $_.FullName'
+    }
+    'MUT-TOOLING-DEPLOY-LIST' {
+        # Melon 的清单必须列出实际写入的数据目录。
+        Backup 'repo:tools/deploy.ps1'
+        ReplaceExact 'repo:tools/deploy.ps1' 'Get-ChildItem -LiteralPath $modDir' 'Get-ChildItem -Path $modDir'
+    }
+    'MUT-TOOLING-REGRESSION-LITERAL' {
+        # 变异入口所在目录带方括号时仍能定位脚本。
+        Backup 'repo:tools/mutate-regression.ps1'
+        ReplaceExact 'repo:tools/mutate-regression.ps1' 'Test-Path -LiteralPath $mut -PathType Leaf' 'Test-Path $mut'
+    }
+    'MUT-TOOLING-MUT-RECEIPT' {
+        # 保留中文旧回执的拒绝语义，避免夹具异常冒充检出。
+        Backup 'repo:tools/mutate.ps1'
+        ReplaceExact 'repo:tools/mutate.ps1' ('fixture failed:|' + '真实回放输入修复无法执行|') 'fixture failed:|'
+    }
+    'MUT-TOOLING-DEPLOY-REL-UMM' {
+        # 进程目录可能与调用 PowerShell 的当前位置不同。
+        Backup 'repo:tools/deploy.ps1'
+        ReplaceExact 'repo:tools/deploy.ps1' '$explicitRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ModsRoot)' '$explicitRoot = [System.IO.Path]::GetFullPath($ModsRoot)'
+    }
+    'MUT-TOOLING-DEPLOY-REL-MELON' {
+        # Melon 的显式参数和环境变量共用一个解析点。
+        Backup 'repo:tools/deploy.ps1'
+        ReplaceExact 'repo:tools/deploy.ps1' 'Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($modsRoot)' 'Root = [System.IO.Path]::GetFullPath($modsRoot)'
+    }
+    'MUT-TOOLING-API-ROUTE' {
+        # 原来的宽前缀会把 API1/2/3 分派到只验证渲染的入口。
+        Backup 'repo:tools/mutate.ps1'
+        ReplaceExact 'repo:tools/mutate.ps1' ('^MUT-AP' + '[0-9]+$') '^MUT-AP'
+    }
+    'MUT-AUDIT-OPEN-CUSTOM' {
+        # 返回旧的单谱跳转路径，让上一关的名称和索引影响选关。
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' '                GCS.internalLevelName = null;
+                GCS.customLevelIndex = 0;' ''
+    }
+    'MUT-AUDIT-TOAST-DURATION' {
+        # 设置允许一秒，卡片层曾二次抬高下限。
+        Backup 'Ui/Toast.cs'
+        ReplaceExact 'Ui/Toast.cs' 'Mathf.Max(1f, seconds > 0f ? seconds : Life)' 'Mathf.Max(2f, seconds > 0f ? seconds : Life)'
+    }
+    'MUT-AUDIT-SAVE-SOUND' {
+        # 将正常无声局和请求了录音却丢失音轨的局混为一谈。
+        $save = 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        Backup $save
+        ReplaceExact $save 'withSound && audioExpected && !data.KeybdAudio.HasData && WavPath == null' 'withSound && !data.KeybdAudio.HasData'
+    }
+    'MUT-AUDIT-START-REQUEST' {
+        # 设备启动前遗漏请求，失败后没有时间戳可供保存判断。
+        $file = 'Features/Replay/Patches/Patch_Playback.cs'
+        Backup $file
+        ReplaceExact $file 'if (keybdWanted) data.KeybdSoundRequested = true;' ''
+    }
+    'MUT-AUDIT-START-MISSING' {
+        # 只认已经生成的音频元数据，短局起录失败会静默。
+        $file = 'Features/Replay/Runtime/ReplaySaveOperation.cs'
+        Backup $file
+        ReplaceExact $file 'data.KeybdSoundRequested || data.KeybdSoundStop != null' 'data.KeybdSoundStop != null'
+    }
+    'MUT-AUDIT-START-RESET' {
+        # 上一局请求过音轨，下一局已关闭录音。
+        $file = 'Features/Replay/Data/ReplayData.cs'
+        Backup $file
+        ReplaceExact $file 'KeybdSoundRequested = false;' ''
+    }
+    'MUT-AUDIT-START-DISABLE' {
+        # 主动关闭时要撤销本局的请求标记。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' 'if (owner != null) owner.KeybdSoundRequested = false;' ''
+    }
+    'MUT-AUDIT-GETDATA-FALSE' {
+        # 只处理反射异常会把 GetData 的失败返回当成成功采样。
+        Backup 'State/AudioRecorder.cs'
+        ReplaceExact 'State/AudioRecorder.cs' '                if (!(_getDataMethod.Invoke(clip, _getDataArgs) is bool readSucceeded) || !readSucceeded)
+                    throw new IOException("AudioClip.GetData failed while reading microphone samples");' '                _getDataMethod.Invoke(clip, _getDataArgs);'
+    }
+    'MUT-AUDIT-COUNT-KEYS' {
+        # 仅检查判定会放过超过解码器上限的按键列表。
+        Backup $ENC
+        ReplaceExact $ENC 'replay.KeyEvents.Count > ReplayConstants.MaxRecords || ' ''
+    }
+    'MUT-AUDIT-COUNT-HITS' {
+        # 仅检查按键会放过超过解码器上限的判定列表。
+        Backup $ENC
+        ReplaceExact $ENC ' || replay.HitSnapshots.Count > ReplayConstants.MaxRecords' ''
+    }
+    'MUT-AUDIT-RECORD-BUDGET' {
+        # 用单段条数代替总字节预算，恢复三个合法段合计超标的旧问题。
+        Backup $ENC
+        ReplaceExact $ENC 'if (excess > 0)' 'if (count > ReplayConstants.MaxRecords)'
+    }
+    'MUT-AUDIT-CURSOR-LIMIT' {
+        # 旧写入器逐条输出，导致旧版读取器拒绝保存成功的长录制。
+        Backup $ENC
+        ReplaceExact $ENC 'int count = Math.Min(replay.CursorTrack.Count, ReplayConstants.MaxRecords);' 'int count = replay.CursorTrack.Count;'
+    }
+    'MUT-AUDIT-CURSOR-LEGACY' {
+        # 修复前已经写出的完整超限轨迹仍需有界读取。
+        Backup $DEC
+        ReplaceExact $DEC 'ReadCount(r, MinCursorSampleBytes, maxStored)' 'ReadCount(r, MinCursorSampleBytes)'
+    }
+    'MUT-AUDIT-EVENT-REBIND' {
+        # Decode 后遗留原检查器引用，编辑丢失。
+        Backup 'Features/EffectRemover/EffectRemover.cs'
+        ReplaceExact 'Features/EffectRemover/EffectRemover.cs' '                editorState?.Rebind();' ''
+    }
+    'MUT-AUDIT-CHECKPOINT-TAG' {
+        $file = 'Features/EffectRemover/EffectRemover.cs'
+        Backup $file
+        ReplaceExact $file '            Add(condition.GetString("onCheckpointTag"));' ''
+    }
+    'MUT-AUDIT-START-RANGE' {
+        # 将全程标记刷新推迟至区间校验之后。
+        $lifecycle = 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        Backup $lifecycle
+        $block = '            IsFullRun = data != null && data.StartTile.HasValue && data.EndTile.HasValue
+                && data.StartTile == 0
+                && fullRunTotal > 0
+                && data.EndTile == fullRunTotal - 1;'
+        ReplaceExact $lifecycle $block ''
+        $anchor = '            SyncEditorNoFailButton();'
+        ReplaceExact $lifecycle $anchor ($anchor + [Environment]::NewLine + $block)
+    }
+    'MUT-AUDIT-ASYNC-PAUSE' {
+        # 旧暂停路径不记录时钟冻结边界。
+        Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' 'if (value) AsyncKeyRecorder.SetGameplayPaused(true);' ''
+    }
+    'MUT-AUDIT-KEYVIEWER-TAP' {
+        # 轮询只看持键及预备阶段短按时会漏掉玩法短按。
+        Backup 'Features/Replay/Runtime/KeyViewerBridge.cs'
+        ReplaceExact 'Features/Replay/Runtime/KeyViewerBridge.cs' 'ManagedInput.IsHeldVk(index) || ManagedInput.WasPressedThisFrame(index)' 'ManagedInput.IsHeldVk(index) || ManagedInput.Countdown.WasPressed(index)'
+    }
+    'MUT-AUDIT-JRP-ANCHOR' {
+        # 普通关捕获就绪时漏取锚点，雨滴退回墙钟。
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '        RenderOverlayCapture.PrimeAnchor();' ''
+    }
+    'MUT-AUDIT-RT-SNAPSHOT' {
+        # 夺回相机时遗忘游戏新建的 RenderTexture。
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' '        restoreTarget = camera.targetTexture;' ''
+    }
+    'MUT-AUDIT-RT-OWNERSHIP' {
+        # 最后一帧后游戏已重绑目标，收尾时仍覆盖它。
+        $frameSource = 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        Backup $frameSource
+        foreach ($camera in @('camStatic', 'camBackground', 'camMain')) {
+            ReplaceExact $frameSource "if ($camera != null && $camera.targetTexture == texture)" "if ($camera != null)"
+        }
+    }
     # SWR01 / SRR01-SRR04: restore each recorded render/replay defect.
     'MUT-SW01' {
         Backup 'Features\VideoRender\Pipeline\VideoConverter.cs'
@@ -744,9 +1640,9 @@ switch ($Which) {
         ReplaceAfter 'Features/Cloud/CloudReplay.cs' 'internal static bool CompleteDeleteOne(' 'string wavName = replay == null ? null : SidecarWavFileName(replay);' 'string wavName = replay == null ? null : SidecarWavFileName(replay); if (replay == null) { error = "decode_failed"; return false; }'
     }
     'MUT-CF15' {
-        # SU31：删除协程结束后遗留加载锁，后续云端操作被永久拦截。
+        # SU31：启动失败后遗留单文件操作所有权，后续删除、上传和载入均被拦截。
         Backup 'Pages/PlaybackPage.cs'
-        ReplaceAfter 'Pages/PlaybackPage.cs' 'private static System.Collections.IEnumerator DeleteCloudReplayRoutine(' '_loadingFile = false;' ''
+        ReplaceExact 'Pages/PlaybackPage.cs' 'if (!started) FinishFileOperation(routine);' ''
     }
     'MUT-LC31' {
         # LC31：等待循环丢掉对象身份闸，新回放一旦起跑就被旧作业接管。
@@ -1270,7 +2166,7 @@ switch ($Which) {
         # ㊴a：帧源不再调雨滴时钟换轨——「游戏画面」成片里雨速全错
         #     （0.1.6 用户反馈的原缺陷）。
         Backup 'Features\VideoRender\Pipeline\VideoFrameSource.cs'
-        ReplaceExact 'Features\VideoRender\Pipeline\VideoFrameSource.cs' ('        RenderOverlayCapture.InstallClockOverride();') ('')
+        ReplaceExact 'Features\VideoRender\Pipeline\VideoFrameSource.cs' '            RenderOverlayCapture.InstallClockOverride(overlayExcludeTypes);' ''
     }
     'MUT-U55' {
         # ㊴c：雨滴时钟不再换轨虚拟钟——画布进片了，雨滴仍吃墙钟，
@@ -1352,7 +2248,7 @@ switch ($Which) {
     'MUT-U66' {
         # ⑻：编码器不再写结构校验段——录制侧算了个寂寞，文件里没有。
         Backup 'Features\Replay\Codec\ReplayEncoder.cs'
-        ReplaceExact 'Features\Replay\Codec\ReplayEncoder.cs' ('            WriteStructureHash(writer, replay.StructureHash);') ('')
+        ReplaceExact 'Features/Replay/Codec/ReplayEncoder.cs' 'WriteStructureHash(writer, replay.StructureHash);' ''
     }
     'MUT-U67' {
         # ㊻a：退役文案键回潮——14 语言死文案又回来一条。
@@ -1408,7 +2304,7 @@ switch ($Which) {
         # ㊾b：绝对条数上限被拆——比例校验独木撑天，大密文体量的 GB 级
         #     对象图放大回潮。
         Backup 'Features\Replay\Codec\ReplayDecoder.cs'
-        ReplaceExact 'Features\Replay\Codec\ReplayDecoder.cs' ('        if (raw > MaxRecords)') ('        if (false)')
+        ReplaceExact 'Features\Replay\Codec\ReplayDecoder.cs' ('        if (raw > maxRecords)') ('        if (false)')
     }
     'MUT-U75' {
         # ㊿a：录制入口的可用性门被拆——核心补丁挂不上时照录不误，产出的
@@ -1763,7 +2659,7 @@ switch ($Which) {
         # 判定飘字隐藏被拆——前缀恒放行，纯净相机成片里全是判定文本
         # （2026-11-14 用户报的原缺陷）。UiLogicShapeCheck「判定飘字」第 1 条钉的形状。
         Backup 'Features\VideoRender\Patches\VideoRenderPatches.cs'
-        ReplaceExact 'Features\VideoRender\Patches\VideoRenderPatches.cs' ('        => !(VideoRender.Active && VideoRender.CurrentSurface == VideoSurface.CleanCamera);') ('        => true;')
+        ReplaceExact 'Features\VideoRender\Patches\VideoRenderPatches.cs' '        => !(VideoRender.ControlsGame && VideoRender.CurrentSurface == VideoSurface.CleanCamera);' '        => true;'
     }
     'MUT-U118' {
         # 判定飘字门失去输入——帧源不再上报捕获面，CurrentSurface 恒 null，
@@ -2308,7 +3204,7 @@ switch ($Which) {
         #     后果：谱面还没加载完就 SelectFloor，要么无效要么抛——
         #     而界面看不出异常，只是"编辑器打开的位置不对"。
         Backup 'State\SpectreState.cs'
-        ReplaceExact 'State\SpectreState.cs' 'if (editor != null && !editor.isLoading' 'if (editor != null && true'
+        ReplaceExact 'State\SpectreState.cs' '!ReferenceEquals(editor, previous) && !editor.isLoading' '!ReferenceEquals(editor, previous)'
     }
     'MUT-V7' {
         # ⑬：编辑器定位把 cameraJump 写成 false（照搬离线渲染那一套）。
@@ -4830,9 +5726,12 @@ switch ($Which) {
         ReplaceExact 'Features/Replay/Runtime/ManagedInput.cs' '            PressCountFrame[aggregateVk]++;' '            PressCountFrame[aggregateVk] = 1;'
     }
     'MUT-SRR8' {
-        # SR08 关闭设置后监听器仍注册。
+        # SR08 切回同步模式前遗漏关闭异步接纳。
         Backup 'State/SpectreState.cs'
-        ReplaceExact 'State/SpectreState.cs' '            SkyHook.SkyHookManager.KeyUpdated.RemoveListener(_asyncKeyListener);' '            { }'
+        ReplaceExact 'State/SpectreState.cs' '        AsyncKeyRecorder.PauseCapture();
+        if (is_recording)
+            AsyncKeyRecorder.FlushFrame(force: true);' '        if (is_recording)
+            AsyncKeyRecorder.FlushFrame(force: true);'
     }
     'MUT-SRR9' {
         # SR09 云配置恢复遗漏异步监听同步。
@@ -5080,9 +5979,10 @@ switch ($Which) {
         ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                Debug.LogWarning("[SpectreReplay] 停止录制从未获得歌曲时钟：尾部按键按最后记录位置（无记录为0）及1x相对间隔保全，时间为近似值");' '                { }'
     }
     'MUT-ASR11' {
-        # AS06 尾部锚点忽略已有记录，导致时间倒退。
+        # AS06 缺时钟时尾部降级锚点从零开始，忽略已有记录。
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            : data.KeyEvents[data.KeyEvents.Count - 1].SongPosition;' '            : 0;'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '        double fallbackPosition = data.KeyEvents.Count == 0 ? 0
+            : data.KeyEvents[data.KeyEvents.Count - 1].SongPosition;' '        double fallbackPosition = 0;'
     }
     'MUT-ASR12' {
         # AS07 最终排空没有先关闭接纳，晚到回调滞留队列。
@@ -5164,15 +6064,14 @@ switch ($Which) {
         ReplaceAfter 'Ui/Timeline/TimelineOverlay.cs' 'private void Update()' '        RefreshLocalizedLabels();' ''
     }
     'MUT-ASR15' {
-        # AS08 RemoveListener不关闭接纳门，已在途回调在同步采样后重复入队。
-        Backup 'State/SpectreState.cs'
-        ReplaceExact 'State/SpectreState.cs' '        AsyncKeyRecorder.PauseListener();
-        if (_asyncKeyListener != null)' '        if (_asyncKeyListener != null)'
+        # AS08 关闭异步模式时仍维持事件接纳，迟到的旧回调再次入账。
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '        lock (EventGate) _captureAsync = false;' ''
     }
     'MUT-ASR16' {
-        # AS08 旧订阅代际不校验，重新启用后旧回调复活。
+        # AS08 仅在有暂停记录时检查异步准入，无暂停的关监听窗口仍接收旧回调。
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                    if (generation != _listenerGeneration) return;' ''
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'if (!_captureAsync && (!TryGetPausePosition(eventTicks, out _, out bool duringPause) || !duringPause))' 'if (!_captureAsync && PauseIntervals.Count != 0 && (!TryGetPausePosition(eventTicks, out _, out bool duringPause) || !duringPause))'
     }
     'MUT-ASR17' {
         # AS09 同步采样没导体时仍推进Prev，丢掉异步到同步交接的按下沿。
@@ -5911,10 +6810,9 @@ switch ($Which) {
         ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                HeldAtLastEdge[key] = false;' ''
     }
     'MUT-SHR12' {
-        # AS11 只重置去重缓存却不写松开，回放仍跨断档保持旧键。
+        # AS11 断档时只清基线，漏记跨断档持键的松开。
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                if (!ManagedInput.IsModHotkey(key))
-                    data.KeyEvents.Add(new KeyEvent { KeyCode = key, IsPressed = false, SongPosition = gapPosition });' ''
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                    data.KeyEvents.Add(release);' ''
     }
     'MUT-SHR13' {
         # AS12 新录制沿用旧断档，错误释放新局同步种下的持键。
@@ -6062,7 +6960,7 @@ switch ($Which) {
     'MUT-SFIX16' {
         # AS18：后续同步采样也必须作为交接后缀证据，不能只依赖普通事件列表。
         Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' '        AsyncKeyRecorder.ObserveSynchronousState(conductor.songposition_minusi);' '        // Do not retain the later synchronous observation.'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' '        AsyncKeyRecorder.ObserveSynchronousState(samplePosition);' '        // Do not retain the later synchronous observation.'
     }
     'MUT-SFIX17' {
         # AS19：失焦断档要建立全键释放边界，不能只释放当前Held表里的键。
@@ -6976,7 +7874,7 @@ switch ($Which) {
     }
     'MUT-CF23' {
         Backup 'Features/Cloud/CloudReplay.cs'
-        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'operation.Snapshot?.Dispose();' '// leaked snapshot source'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '                ReleaseSnapshot(Snapshot, LocalSnapshot);' '                // leaked replay snapshot source'
     }
     'MUT-CF24' {
         Backup 'Features/Cloud/CloudReplay.cs'
@@ -6988,11 +7886,11 @@ switch ($Which) {
     }
     'MUT-CF26' {
         Backup 'Features/Cloud/CloudReplay.cs'
-        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'SteamCloud.Upload(wavRemote, operation.WavSnapshot.Raw, out error)' 'SteamCloud.Upload(wavRemote, File.ReadAllBytes(wavPath), out error)'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'SteamCloud.Upload(wavRemote, wavBytes, out error)' 'SteamCloud.Upload(wavRemote, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(localPath), wavName)), out error)'
     }
     'MUT-CF27' {
         Backup 'repo:SpectreReplay/Pages/PlaybackPage.cs'
-        ReplaceExact 'repo:SpectreReplay/Pages/PlaybackPage.cs' 'while (!CloudReplay.CompleteUploadOne(operation, out error, out alreadyCloud))' 'if (!CloudReplay.CompleteUploadOne(operation, out error, out alreadyCloud))'
+        ReplaceAfter 'repo:SpectreReplay/Pages/PlaybackPage.cs' 'private static System.Collections.IEnumerator UploadReplayRoutine(' 'if (string.Equals(error, "still_running", StringComparison.Ordinal))' 'if (!operation.Validation.IsCompleted)'
     }
     'MUT-CF28' {
         Backup 'Features/Replay/Runtime/ReplayManager.cs'
@@ -7067,15 +7965,14 @@ switch ($Which) {
     'MUT-CLOUD2' {
         # 配置冲突时错误地把配置与回放回填耦合，恢复本地回放也被跳过。
         Backup 'Features/Cloud/CloudReplay.cs'
-        ReplaceExact 'Features/Cloud/CloudReplay.cs' '            // Configuration conflict only blocks replacing/uploading Configs.json. Replay
-            // restoration is an independent file operation and should still repopulate the
-            // replay directory while preserving the player''s local settings.
-            if (!StartupRestoreAllowed(generation)) yield break;' '            if (!_configRestoreSettled)
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' '            int restoreFailures = 0;
+            yield return RestoreMissingRoutine(r =>' '            if (!_configRestoreSettled)
             {
                 if (generation == _restoreGeneration) _configRestoreScheduled = false;
                 yield break;
             }
-            if (!StartupRestoreAllowed(generation)) yield break;'
+            int restoreFailures = 0;
+            yield return RestoreMissingRoutine(r =>'
     }
     'MUT-CLOUD3' {
         # 云配置仍未落定时，回放文件恢复结束后必须释放调度标记以允许配置恢复重试。
@@ -7480,7 +8377,7 @@ switch ($Which) {
     }
     'MUT-RFIX13-PULSE' {
         Backup 'Features/Replay/Runtime/KeyViewerBridge.cs'
-        ReplaceExact 'Features/Replay/Runtime/KeyViewerBridge.cs' ' || ManagedInput.Countdown.WasPressed(index)' ''
+        ReplaceExact 'Features/Replay/Runtime/KeyViewerBridge.cs' ' || ManagedInput.WasPressedThisFrame(index)' ''
     }
     'MUT-RFIX13-CHECKPOINT' {
         Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
@@ -7769,8 +8666,13 @@ switch ($Which) {
     }
     'MUT-RFIX11-PREFS' {
         # 把播放用的校正时间写回旧回放，破坏原始时间。
-        Backup 'Features/Replay/Runtime/ReplayManager.cs'
-        ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' 'replay.KeybdPrefs = replayData.KeybdPrefs;' 'replay.KeyEvents = replayData.KeyEvents; replay.CursorTrack = replayData.CursorTrack; replay.KeybdPrefs = replayData.KeybdPrefs;'
+        $file = 'Features/Replay/Runtime/ReplayManager.cs'
+        Backup $file
+        ReplaceExact $file 'byte[] encoded = ReplayEncoder.RewriteKeybdPrefs(payload, replayData.KeybdPrefs);' 'Replay replay = ReplayDecoder.Decode(payload);
+            replay.KeyEvents = replayData.KeyEvents;
+            replay.CursorTrack = replayData.CursorTrack;
+            replay.KeybdPrefs = replayData.KeybdPrefs;
+            byte[] encoded = ReplayEncoder.Encode(replay);'
     }
     'MUT-RFIX11-INJECT' {
         Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
@@ -7850,6 +8752,24 @@ switch ($Which) {
         Backup 'Features/Replay/Runtime/ReplayManager.cs'
         ReplaceExact 'Features/Replay/Runtime/ReplayManager.cs' 'payload == null || ReplayData.Fingerprint(payload) != replayData.SourceFingerprint' 'payload == null'
     }
+    'MUT-RFIX03-TRACK' {
+        # 重编码已为播放抽样的轨迹会永久删掉旧文件中的样本。
+        $file = 'Features/Replay/Runtime/ReplayManager.cs'
+        Backup $file
+        ReplaceExact $file 'byte[] encoded = ReplayEncoder.RewriteKeybdPrefs(payload, replayData.KeybdPrefs);' 'Replay replay = ReplayDecoder.Decode(payload);
+            replay.KeybdPrefs = replayData.KeybdPrefs;
+            byte[] encoded = ReplayEncoder.Encode(replay);'
+    }
+    'MUT-RFIX03-LIMIT' {
+        # 偏好首次插入超过解压预算时，不得发布超限文件。
+        Backup $ENC
+        ReplaceExact $ENC 'if (length > ReplayCompression.MaxDecompressed)' 'if (false)'
+    }
+    'MUT-RFIX03-FULL' {
+        # 已达预算的文件仍可等长替换现有偏好。
+        Backup $ENC
+        ReplaceExact $ENC 'if (length > ReplayCompression.MaxDecompressed)' 'if (length >= ReplayCompression.MaxDecompressed)'
+    }
     'MUT-RFIX03-REPEAT' {
         # RFIX03 成功后未更新来源会把第二次正常修改也判为冲突。
         Backup 'Features/Replay/Runtime/ReplayManager.cs'
@@ -7923,7 +8843,7 @@ function Test-MutationRunCompletion {
     $exitMatchesAssertions = if ($bad.Count -eq 0) { $RunExit -eq 0 }
                              else { $RunExit -eq 1 -or $RunExit -eq $bad.Count }
     $executionFailed = @($Lines | Where-Object {
-        $_ -match 'fixture failed:|\berror (?:CS|MSB|NETSDK)\d+:|^Unhandled exception|^Fatal error\.'
+        $_ -match 'fixture failed:|真实回放输入修复无法执行|\berror (?:CS|MSB|NETSDK)\d+:|^Unhandled exception|^Fatal error\.'
     }).Count -gt 0
     return $complete -and $reportedExit -eq $RunExit -and $exitMatchesAssertions -and -not $executionFailed
 }
@@ -7936,7 +8856,7 @@ if ($Which -match '^MUT-TOOLING-') {
     $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $toolRegression 2>&1
     $runExit = $LASTEXITCODE
 } else {
-    Push-Location (Join-Path $root 'tools\UiPreview')
+    Push-Location -LiteralPath (Join-Path $root 'tools\UiPreview')
     $b = & dotnet build UiPreview.csproj -c Release --no-incremental --verbosity quiet 2>&1
     $buildExit = $LASTEXITCODE
     $berrs = @($b | Select-String -Pattern 'error CS')
@@ -7952,6 +8872,9 @@ if ($Which -match '^MUT-TOOLING-') {
     }
     $runArgs = @('--no-build', '-c', 'Release')
     if ($Which -eq 'MUT-RK-VOLUME-PREFS') { $runArgs += @() }
+    elseif ($Which -match '^MUT-(AUDIT-|V6$)') { $runArgs += @('--', '--audit-fixes') }
+    elseif ($Which -match '^MUT-PRACTICE-') { $runArgs += @('--', '--practice-length') }
+    elseif ($Which -match '^MUT-CLOUD-CANCEL-') { $runArgs += @('--', '--cloud-download-cancellation') }
     elseif ($Which -match '^MUT-SW') { $runArgs += @('--', '--swarm-repairs') }
     elseif ($Which -eq 'MUT-RK-VOLUME-CONFIG') { $runArgs += @('--', '--key-sounds') }
     elseif ($Which -match '^MUT-RK-VOLUME-') { $runArgs += @('--', '--replay-fixes') }
@@ -7961,7 +8884,7 @@ if ($Which -match '^MUT-TOOLING-') {
     elseif ($Which -match '^MUT-KS-') { $runArgs += @('--', '--key-sounds') }
     elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
     elseif ($Which -match '^MUT-API-BLOCK') { $runArgs += @('--', '--replay-fixes') }
-    elseif ($Which -match '^MUT-AP') { $runArgs += @('--', '--render-pipeline') }
+    elseif ($Which -match '^MUT-AP[0-9]+$') { $runArgs += @('--', '--render-pipeline') }
     elseif ($Which -match '^MUT-UI-RF-') { $runArgs += @('--', '--shipping-ui') }
     elseif ($Which -match '^MUT-AUDIO-FAULT') { $runArgs += @('--', '--replay-fixes') }
     elseif ($RenderGroup -eq 'all') { $runArgs += @() } else { $runArgs += @('--', '--render-group', $RenderGroup) }

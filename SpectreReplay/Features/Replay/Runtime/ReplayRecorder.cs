@@ -41,7 +41,13 @@ internal static class ReplayRecorder
             return;
         }
         // 最后一帧后的异步边沿也属于本局，必须在翻标志/保存前排空。
-        try { AsyncKeyRecorder.FlushFrame(force: true, final: true); }
+        try
+        {
+            AsyncKeyRecorder.FlushFrame(force: true, final: true);
+            // 重开或退出可能发生在上次暂停轮询与下一帧之间。同步模式没有
+            // 可靠的原始 UP 来源，关门后再观察一次仍属于本局的旧持键。
+            if (!UseAsyncInput || !AsyncInputManager.isActive) AsyncKeyRecorder.SampleGameplayPause();
+        }
         finally { AsyncKeyRecorder.EndRecording(); }
         is_recording = false;
         IgnoreMarkFail = false;
@@ -140,14 +146,18 @@ internal static class ReplayRecorder
 
         // 指针轨迹与按键共用这个逐帧入口，但必须在异步早退**之前**采样：
         // 异步输入只接管按键事件的记账，指针两条路径都要每帧跑。
-        RecordCursor();
+        // 暂停时额外轮询只为观察旧持键的释放，菜单鼠标移动不属于歌曲轨迹。
+        bool paused = AsyncKeyRecorder.IsGameplayPaused;
+        if (!paused) RecordCursor();
         // 关闭监听时若导体暂不可用，保留的尾部队列在同步入口恢复后排空。
         if (!UseAsyncInput) AsyncKeyRecorder.FlushFrame(force: true);
+        else if (forceSync && paused) AsyncKeyRecorder.FlushFrame(force: true);
+        if (!Application.isFocused) return false;
 
         // 异步输入开启时按键由 AsyncKeyRecorder 记录，轮询路径只兜 forceSync（结算画面）
         if (!forceSync && UseAsyncInput)
             return false;
-        long sampleStarted = reconcileAsyncHandoff ? DateTime.Now.Ticks : 0;
+        long sampleStarted = DateTime.Now.Ticks;
         KeyboardSimulation.SampleKeyState(CurrKeyState);
         long sampleFinished = reconcileAsyncHandoff ? DateTime.Now.Ticks : 0;
         // **必须自己确认导体可用。** 本方法由 Won_Update / UpdateInput 的补丁
@@ -162,13 +172,14 @@ internal static class ReplayRecorder
         var conductor = ADOBase.conductor;
         if (conductor == null)
             return false;
+        double samplePosition = AsyncKeyRecorder.FilterSynchronousPauseSample(conductor.songposition_minusi, sampleStarted);
         if (reconcileAsyncHandoff)
         {
             if (conductor.song == null) return false;
-            AsyncKeyRecorder.RecordSynchronousHandoff(conductor, sampleStarted, sampleFinished);
+            AsyncKeyRecorder.RecordSynchronousHandoff(conductor, sampleStarted, sampleFinished, samplePosition);
             return true;
         }
-        AsyncKeyRecorder.ObserveSynchronousState(conductor.songposition_minusi);
+        AsyncKeyRecorder.ObserveSynchronousState(samplePosition);
         var events = data.KeyEvents;
         for (int i = 1; i < 256; i++)
         {
@@ -187,7 +198,7 @@ internal static class ReplayRecorder
                 {
                     KeyCode = (ushort)i,
                     IsPressed = true,
-                    SongPosition = conductor.songposition_minusi
+                    SongPosition = samplePosition
                 });
             }
             else if ((PrevKeyState[i] & 0x80) != 0 && (CurrKeyState[i] & 0x80) == 0)
@@ -196,7 +207,7 @@ internal static class ReplayRecorder
                 {
                     KeyCode = (ushort)i,
                     IsPressed = false,
-                    SongPosition = conductor.songposition_minusi
+                    SongPosition = samplePosition
                 });
             }
             PrevKeyState[i] = CurrKeyState[i];

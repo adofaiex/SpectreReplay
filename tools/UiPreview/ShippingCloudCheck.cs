@@ -36,7 +36,7 @@ internal static class ShippingCloudCheck
                 + "\n" + cloud.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "UploadOperation");
             string fields = string.Join("\n", cloud.Members.OfType<FieldDeclarationSyntax>()
                 .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText.StartsWith("_config", StringComparison.Ordinal)
-                    || v.Identifier.ValueText == "_restoreGeneration" || v.Identifier.ValueText == "_startupRestoreEnabled"))
+                    || v.Identifier.ValueText is "_restoreGeneration" or "_startupRestoreEnabled" or "_batchUploadGeneration"))
                 .Select(f => f.ToString()));
             var main = ReadType("Main.cs", "Main");
             var initialize = main.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Initialize");
@@ -92,7 +92,7 @@ internal static class ShippingCloudCheck
             Console.WriteLine("  " + (waitsForAsyncWav ? "✓" : "✗") + " F52 单份上传等待WAV快照和哈希校验");
             if (!waitsForAsyncWav) fail++;
             Console.WriteLine("  ShippingCloudCheck: assertions=" + lines.Length + " failures=" + fail);
-            return fail;
+            return fail + RunDownloadCancellation(projectDir);
         }
         catch (Exception ex)
         {
@@ -100,6 +100,577 @@ internal static class ShippingCloudCheck
             return 1;
         }
     }
+
+    internal static int RunDownloadCancellation(string projectDir)
+        => RenderRepairCheck.RunFixture("CloudDownloadCancellation", DownloadCancellationSources(projectDir));
+
+    private static string[] DownloadCancellationSources(string projectDir)
+    {
+        ClassDeclarationSyntax ReadType(string path, string name)
+            => CSharpSyntaxTree.ParseText(SrcUtil.Read(projectDir, path)).GetRoot()
+                .DescendantNodes().OfType<ClassDeclarationSyntax>().Single(type => type.Identifier.ValueText == name);
+        var cloud = ReadType("Features/Cloud/CloudReplay.cs", "CloudReplay");
+        var replayRead = ReadType("Features/Replay/Runtime/ReplayReadOperation.cs", "ReplayReadOperation");
+        var pages = ReadType("Pages/PlaybackPage.cs", "Pages");
+        var teardown = ReadType("Main.cs", "Main").Members.OfType<MethodDeclarationSyntax>()
+            .Single(method => method.Identifier.ValueText == "Teardown").Body.Statements;
+        int first = Enumerable.Range(0, teardown.Count).Single(index => teardown[index].ToString().Contains("HdrProbe.Stop()", StringComparison.Ordinal));
+        int last = Enumerable.Range(first, teardown.Count - first).Single(index => teardown[index].ToString().Contains("MainThread.Uninstall()", StringComparison.Ordinal));
+        string[] cloudMethods = { "BeginDownloadOne", "CompleteDownloadOne", "BytesEqual", "SidecarWavFileName", "IsPureFileName",
+            "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine", "CancelBatchUploads",
+            "BeginRead", "BeginDeleteOne", "CompleteDeleteOne" };
+        string[] pageMethods = { "StartFileOperation", "RunFileOperation", "FinishFileOperation", "CancelCloudDownload",
+            "DownloadCloudReplay", "DownloadCloudReplayRoutine", "UploadReplayFile", "UploadReplayRoutine",
+            "LoadReplayFromCloud", "LoadReplayCloudRoutine", "LoadReplayFile", "LoadReplayFileRoutine",
+            "DeleteCloudReplay", "DeleteCloudReplayRoutine" };
+        string source = DownloadCancellationFixture
+            .Replace("__DOWNLOAD_OPERATION__", string.Join("\n", cloud.Members.Where(member =>
+                member is ClassDeclarationSyntax type && type.Identifier.ValueText is "DownloadOperation" or "UploadOperation" or "DeleteOperation"
+                || member is StructDeclarationSyntax result && result.Identifier.ValueText == "UploadResult"
+                || member is FieldDeclarationSyntax field && field.Declaration.Variables.Any(v => v.Identifier.ValueText == "_batchUploadGeneration"))))
+            .Replace("__DOWNLOAD_METHODS__", string.Join("\n", cloud.Members.OfType<MethodDeclarationSyntax>()
+                .Where(method => cloudMethods.Contains(method.Identifier.ValueText))
+                .Select(method => new DownloadTaskBoundary().Visit(method).ToFullString())))
+            .Replace("__FILE_SNAPSHOT__", replayRead.Members.OfType<ClassDeclarationSyntax>()
+                .Single(type => type.Identifier.ValueText == "FileSnapshot").ToFullString())
+            .Replace("__READ_SNAPSHOT__", string.Join("\n", replayRead.Members.OfType<MethodDeclarationSyntax>()
+                .Where(method => method.Identifier.ValueText == "ReadSnapshot")
+                .Select(method => new DownloadTaskBoundary().Visit(method).ToFullString())))
+            .Replace("__UI_METHODS__", string.Join("\n", pages.Members.OfType<MethodDeclarationSyntax>()
+                .Where(method => pageMethods.Contains(method.Identifier.ValueText))
+                .Select(method => method.ToFullString())))
+            .Replace("__UI_OWNER__", string.Join("\n", pages.Members.OfType<FieldDeclarationSyntax>()
+                .Where(field => field.Declaration.Variables.Any(v => v.Identifier.ValueText is "_activeDownload" or "_activeFileOperation"))))
+            .Replace("__TEARDOWN__", string.Join("\n", teardown.Skip(first).Take(last - first + 1).Select(statement => statement.ToFullString())));
+        return new[]
+        {
+            SrcUtil.Read(projectDir, "Features/Replay/Codec/BoundedFile.cs"),
+            SrcUtil.Read(projectDir, "State/AtomicFile.cs"), source
+        };
+    }
+
+    private sealed class DownloadTaskBoundary : CSharpSyntaxRewriter
+    {
+        public override SyntaxNode VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+            => node.ToString() switch
+            {
+                "System.Threading.Tasks.Task.Run" => SyntaxFactory.ParseExpression("ControlledDownloadTasks.Run").WithTriviaFrom(node),
+                "Task.Run" => SyntaxFactory.ParseExpression("ControlledDownloadTasks.Read").WithTriviaFrom(node),
+                _ => base.VisitMemberAccessExpression(node)
+            };
+    }
+
+    private const string DownloadCancellationFixture = """
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using SpectreReplay;
+using SpectreReplay.Features.Replay;
+using SpectreReplay.Features.Cloud;
+using SpectreReplay.Ui;
+using Playback = SpectreReplay.Pages.Pages;
+using UnityEngine;
+namespace UnityEngine
+{
+    internal static class Debug
+    {
+        internal static void Log(object message) { }
+        internal static void LogWarning(object message) { }
+        internal static void LogError(object message) { }
+    }
+}
+namespace SpectreReplay
+{
+    internal static class Settings { internal static string SavePath; internal static bool CloudSyncOn = true; }
+    internal static class AudioRecorder
+    {
+        internal static bool IsAudioDataHashMatch(byte[] bytes, string hash) => bytes != null && bytes.Length > 0;
+    }
+    internal static class ControlledDownloadTasks
+    {
+        private static readonly Queue<Action> Pending = new();
+        internal static bool DeferRead;
+        internal static Task<ReplayReadOperation.FileSnapshot> PendingSnapshot;
+        internal static Task<ReplayReadOperation.FileSnapshot> Read(Func<ReplayReadOperation.FileSnapshot> read)
+        {
+            if (!DeferRead) return Task.Run(read);
+            return PendingSnapshot = Run(read);
+        }
+        internal static Task<T> Run<T>(Func<T> action)
+        {
+            var completion = new TaskCompletionSource<T>();
+            Pending.Enqueue(() =>
+            {
+                try { completion.SetResult(action()); }
+                catch (Exception error) { completion.SetException(error); }
+            });
+            return completion.Task;
+        }
+        internal static void Complete() { while (Pending.Count > 0) Pending.Dequeue()(); }
+    }
+    internal static class MainThread
+    {
+        internal static int StartMode;
+        internal static int StartCalls;
+        internal static Action OnUninstall;
+        internal static CloudReplay.DownloadOperation StartedOperation;
+        internal static IEnumerator Routine;
+        internal static object StartCoroutine(IEnumerator routine)
+        {
+            StartCalls++;
+            StartedOperation = Pages.Pages.ActiveDownload;
+            if (StartMode == 2) throw new InvalidOperationException("controlled start failure");
+            Routine = routine;
+            return StartMode == 1 ? null : new object();
+        }
+        internal static void Uninstall() => OnUninstall?.Invoke();
+    }
+    internal static class MainSubject
+    {
+        internal static void Teardown()
+        {
+            __TEARDOWN__
+        }
+        private static void CleanupError(Exception error) => throw new InvalidOperationException("teardown failed", error);
+    }
+}
+namespace SpectreReplay.Features.VideoRender { internal static class HdrProbe { internal static void Stop() { } } }
+namespace SpectreReplay.Ui
+{
+    internal static class Status
+    {
+        internal static int Warnings;
+        internal static string LastWarning;
+        internal static string LastMessage;
+        internal static void Warn(string key, string detail) { Warnings++; LastWarning = detail; }
+        internal static void Say(string key, string detail) { LastMessage = key; }
+    }
+}
+namespace SpectreReplay.Features.Replay
+{
+    internal sealed class ReplayData
+    {
+        internal string KeybdSoundFileName, KeybdSoundHash;
+        internal AudioData KeybdAudio;
+    }
+    internal struct AudioData { internal bool HasData; }
+    internal static class ReplayManager { internal static readonly string[] ReadableExtensions = { ".sprp", ".psprp" }; }
+    internal sealed class ReplayReadOperation
+    {
+        internal ReplayData Data;
+        internal byte[] Raw;
+        __FILE_SNAPSHOT__
+        __READ_SNAPSHOT__
+        internal static TaskCompletionSource<ReplayReadOperation> Pending;
+        internal static ReplayData Metadata;
+        internal static Task<ReplayReadOperation> Start(string path) => Start(File.ReadAllBytes(path), path);
+        internal static Task<ReplayReadOperation> Start(byte[] bytes, string name)
+            => Pending?.Task ?? Task.FromResult(new ReplayReadOperation { Data = Metadata ?? new ReplayData(), Raw = bytes });
+    }
+}
+namespace SpectreReplay.Features.Cloud
+{
+    internal static class SteamCloud
+    {
+        internal static bool Ready = true;
+        internal static byte[] DownloadBytes = new byte[] { 1, 2, 3 };
+        internal static int Downloads;
+        internal static int Uploads, Deletes;
+        internal const int MaxFileBytes = 1024;
+        internal struct Entry { internal int Size; }
+        internal static bool Exists(string name) => false;
+        internal static bool Upload(string name, byte[] bytes, out string error) { Uploads++; error = null; return true; }
+        internal static bool Delete(string name, out string error) { Deletes++; error = null; return true; }
+        internal static bool TryGetEntry(string name, out Entry entry, out string error)
+        { entry = new Entry { Size = DownloadBytes.Length }; error = null; return true; }
+        internal static bool Download(string name, out byte[] body, out string error)
+        {
+            Downloads++;
+            body = DownloadBytes;
+            error = null;
+            return true;
+        }
+    }
+    internal static class CloudReplay
+    {
+        private const int MaxWavBytes = 48 * 1024 * 1024;
+        internal static int Invalidations;
+        private static string RemoteNameOf(string name) => name;
+        private static void InvalidateStats() => Invalidations++;
+        private static void LogQuotaHint() { }
+        __DOWNLOAD_OPERATION__
+        __DOWNLOAD_METHODS__
+    }
+}
+namespace SpectreReplay.Pages
+{
+    internal static class Pages
+    {
+        __UI_OWNER__
+        private static string _pendingDelete, _pendingCloudDelete;
+        private static ReplayData data = new();
+        internal static int Loads;
+        internal static CloudReplay.DownloadOperation ActiveDownload => _activeDownload;
+        internal static bool Loading => _activeFileOperation != null;
+        internal static void StartUpload(string path) => UploadReplayFile(path);
+        internal static void StartDelete(string name) => DeleteCloudReplay(name);
+        internal static void LoadCloud(string name) => LoadReplayFromCloud(name);
+        internal static void LoadLocal(string path) => LoadReplayFile(path);
+        private static void CompleteReplayCloudLoad(string name, ReplayReadOperation result) => Loads++;
+        private static void CompleteReplayFileLoad(string name, ReplayReadOperation result, ReplayData previous) => Loads++;
+        internal static int Invalidations;
+        internal static void InvalidateReplayList() => Invalidations++;
+        private static string CloudErrorText(string error) => error;
+        internal static void StartDownload(string name) => DownloadCloudReplay(name);
+        internal static IEnumerator WaitForDownload(CloudReplay.DownloadOperation operation)
+        {
+            _activeDownload = operation;
+            _activeFileOperation = DownloadCloudReplayRoutine("waiting.sprp", operation, false);
+            return RunFileOperation(_activeFileOperation);
+        }
+        internal static void ResetForNextCase()
+        {
+            _activeDownload?.Dispose();
+            _activeDownload = null;
+            _activeFileOperation = null;
+            MainThread.Routine = null;
+            MainThread.OnUninstall = null;
+            MainThread.StartMode = 0;
+            ReplayReadOperation.Pending = null;
+            ReplayReadOperation.Metadata = null;
+            ControlledDownloadTasks.DeferRead = false;
+            ControlledDownloadTasks.Complete();
+            ControlledDownloadTasks.PendingSnapshot?.Result.Dispose();
+            ControlledDownloadTasks.PendingSnapshot = null;
+        }
+        __UI_METHODS__
+    }
+}
+public static class RenderRepairFixture_CloudDownloadCancellation
+{
+    private static readonly List<ReplayReadOperation.FileSnapshot> Snapshots = new();
+    private static ReplayReadOperation.FileSnapshot Snapshot(string path)
+    {
+        var snapshot = ReplayReadOperation.ReadSnapshot(path).GetAwaiter().GetResult();
+        if (snapshot.Source == null || snapshot.Error != null) throw new IOException("snapshot failed " + snapshot.Error);
+        Snapshots.Add(snapshot);
+        return snapshot;
+    }
+    private static bool Exclusive(string path)
+    {
+        try
+        {
+            using var writer = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException) { return false; }
+    }
+    private static bool Released(string path) => SpinWait.SpinUntil(() => Exclusive(path), 2000);
+    private static string NewFile(string root, string name)
+    {
+        string path = Path.Combine(root, name);
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+        return path;
+    }
+    private static void Check(List<string> results, bool ok, string label)
+        => results.Add((ok ? "✓ " : "✗ ") + label);
+
+    private static void CheckUploadCancellation(List<string> results, string root)
+    {
+        Settings.SavePath = Directory.CreateDirectory(Path.Combine(root, "upload")).FullName;
+        string body = NewFile(Settings.SavePath, "one.psprp");
+        string wav = NewFile(Settings.SavePath, "one.wav");
+        bool released = true, stopped = true;
+        foreach (bool batch in new[] { false, true })
+        foreach (bool destroyHost in new[] { false, true })
+        {
+            Playback.ResetForNextCase();
+            ReplayReadOperation.Metadata = new ReplayData { KeybdSoundFileName = "one.wav" };
+            ControlledDownloadTasks.DeferRead = true;
+            int uploads = SteamCloud.Uploads;
+            bool reported = false;
+            IEnumerator routine;
+            if (batch) routine = CloudReplay.UploadAllLocalRoutine(_ => reported = true);
+            else
+            {
+                Playback.StartUpload(body);
+                routine = MainThread.Routine;
+            }
+            bool pending = routine.MoveNext() && ControlledDownloadTasks.PendingSnapshot is { IsCompleted: false };
+            if (destroyHost) MainSubject.Teardown(); // No iterator disposal by Unity.
+            else ((IDisposable)routine).Dispose();
+            ControlledDownloadTasks.Complete();
+            var snapshot = ControlledDownloadTasks.PendingSnapshot?.Result;
+            released &= pending && snapshot?.Raw?.Length == 3 && Released(wav) && snapshot.Source.SafeFileHandle.IsClosed;
+            bool resumed = routine.MoveNext();
+            stopped &= !resumed && !Playback.Loading && !reported && SteamCloud.Uploads == uploads;
+            ((IDisposable)routine).Dispose();
+        }
+        Check(results, released, "CLOUD-CANCEL-UPLOAD single and batch upload workers close late WAV handles without any further polling");
+        Check(results, stopped, "CLOUD-CANCEL-BATCH disposed or unloaded uploads cannot publish files or report completion on resume");
+    }
+
+    private static void CheckFileOwners(List<string> results, string root)
+    {
+        Settings.SavePath = Directory.CreateDirectory(Path.Combine(root, "restart")).FullName;
+        string path = NewFile(Settings.SavePath, "old.psprp");
+        bool restarted = true, isolated = true;
+        foreach (Action start in new Action[] { () => Playback.LoadLocal(path), () => Playback.LoadCloud("old.psprp"),
+            () => Playback.StartDelete("old.psprp"), () => Playback.StartUpload(path), () => Playback.StartDownload("old.psprp") })
+        {
+            Playback.ResetForNextCase();
+            var validation = ReplayReadOperation.Pending = new TaskCompletionSource<ReplayReadOperation>();
+            start();
+            var old = MainThread.Routine;
+            bool pending = old.MoveNext() && Playback.Loading;
+            bool idleBeforeDestroy = false;
+            MainThread.OnUninstall = () => idleBeforeDestroy = !Playback.Loading;
+            MainSubject.Teardown();
+            ReplayReadOperation.Pending = new TaskCompletionSource<ReplayReadOperation>();
+            MainThread.Routine = null;
+            Playback.StartDownload("next.psprp");
+            var next = MainThread.Routine;
+            var owner = Playback.ActiveDownload;
+            restarted &= pending && idleBeforeDestroy && next != null && next.MoveNext() && owner != null;
+            int loads = Playback.Loads, uploads = SteamCloud.Uploads, deletes = SteamCloud.Deletes;
+            validation.SetResult(new ReplayReadOperation { Data = new ReplayData(), Raw = SteamCloud.DownloadBytes });
+            bool resumed = old.MoveNext();
+            ((IDisposable)old).Dispose();
+            isolated &= !resumed && Playback.Loading && ReferenceEquals(Playback.ActiveDownload, owner)
+                && owner?.IsDisposed == false && Playback.Loads == loads && SteamCloud.Uploads == uploads && SteamCloud.Deletes == deletes;
+            (next as IDisposable)?.Dispose();
+        }
+        Check(results, restarted, "CLOUD-CANCEL-RESTART teardown releases each of the five busy owners before host destruction and allows a fresh download");
+        Check(results, isolated, "CLOUD-CANCEL-STALE a late iterator cannot commit the old operation or clear the new owner");
+    }
+
+    private static void CheckReplacedDownload(List<string> results, string root)
+    {
+        Settings.SavePath = Directory.CreateDirectory(Path.Combine(root, "replacement")).FullName;
+        string path = Path.Combine(Settings.SavePath, "replaced.psprp");
+        bool feedback = true;
+        foreach (bool existing in new[] { false, true })
+        {
+            Playback.ResetForNextCase();
+            if (existing) File.WriteAllBytes(path, SteamCloud.DownloadBytes);
+            ReplayReadOperation.Metadata = new ReplayData { KeybdSoundFileName = "obsolete.wav" };
+            ControlledDownloadTasks.DeferRead = true;
+            Status.LastMessage = Status.LastWarning = null;
+            int before = SteamCloud.Downloads;
+            Playback.StartDownload("replaced.psprp");
+            var routine = MainThread.Routine;
+            bool pending = routine.MoveNext() && Playback.ActiveDownload?.BodyWritten == !existing
+                && File.ReadAllBytes(path).SequenceEqual(SteamCloud.DownloadBytes);
+            File.WriteAllBytes(path, new byte[] { 9 });
+            ControlledDownloadTasks.Complete();
+            bool finished = !routine.MoveNext();
+            feedback &= pending && finished && !Playback.Loading && Exclusive(path)
+                && File.ReadAllBytes(path).SequenceEqual(new byte[] { 9 }) && SteamCloud.Downloads == before + (existing ? 0 : 1)
+                && !File.Exists(Path.Combine(Settings.SavePath, "obsolete.wav"))
+                && (existing ? Status.LastMessage == "playback.cloud.download.exists" && Status.LastWarning == null
+                    : Status.LastMessage == null && Status.LastWarning == "changed");
+        }
+        Check(results, feedback, "CLOUD-CANCEL-CHANGED replaced publication warns, pre-existing changes retain local priority, neither fetches stale WAV");
+    }
+
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        string root = Path.Combine(Path.GetTempPath(), "SpectreReplay-CloudCancel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Settings.SavePath = root;
+        try
+        {
+            string replayPath = NewFile(root, "owned.sprp"), wavPath = NewFile(root, "owned.wav");
+            var replaySnapshot = Snapshot(replayPath);
+            var wavSnapshot = Snapshot(wavPath);
+            var owned = new CloudReplay.DownloadOperation { Snapshot = replaySnapshot, LocalWavSnapshot = wavSnapshot };
+            bool locked = !Exclusive(replayPath) && !Exclusive(wavPath);
+            owned.Dispose();
+            owned.Dispose();
+            string canceledPath = Path.Combine(root, "canceled.sprp");
+            owned.LocalPath = canceledPath;
+            owned.Body = new byte[] { 1, 2, 3 };
+            bool canceled = !CloudReplay.CompleteDownloadOne(owned, out string cancelError, out _) && cancelError == "canceled";
+            owned.LocalSnapshot?.GetAwaiter().GetResult()?.Dispose(); // Release a handle even if the cancellation gate regresses.
+            bool canceledWithoutPublication = canceled && !File.Exists(canceledPath)
+                && CloudReplay.Invalidations == 0 && SpectreReplay.Pages.Pages.Invalidations == 0;
+            var finished = new CloudReplay.DownloadOperation
+            {
+                LocalPath = NewFile(root, "finished.sprp"), BodyWritten = true, BodyExisted = true
+            };
+            bool finishedOnce = CloudReplay.CompleteDownloadOne(finished, out _, out _);
+            finished.Dispose();
+            finishedOnce &= finished.IsDisposed && CloudReplay.Invalidations == 1 && SpectreReplay.Pages.Pages.Invalidations == 1;
+            Check(results, RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && locked && owned.IsDisposed
+                && Released(replayPath) && Released(wavPath) && replaySnapshot.Source.SafeFileHandle.IsClosed
+                && wavSnapshot.Source.SafeFileHandle.IsClosed && canceledWithoutPublication && finishedOnce,
+                "CLOUD-CANCEL-OWNED disposal releases real replay/WAV locks, rejects canceled publication and invalidates completed bodies once");
+
+            var replayCompletion = new TaskCompletionSource<ReplayReadOperation.FileSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var wavCompletion = new TaskCompletionSource<ReplayReadOperation.FileSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var late = new CloudReplay.DownloadOperation { LocalSnapshot = replayCompletion.Task, LocalWavSnapshotTask = wavCompletion.Task };
+            late.Dispose();
+            replayPath = NewFile(root, "late.sprp"); wavPath = NewFile(root, "late.wav");
+            replaySnapshot = Snapshot(replayPath); wavSnapshot = Snapshot(wavPath);
+            bool lateLocked = !Exclusive(replayPath) && !Exclusive(wavPath);
+            replayCompletion.SetResult(replaySnapshot); wavCompletion.SetResult(wavSnapshot);
+            string completedPath = NewFile(root, "completed.sprp");
+            var completedSnapshot = Snapshot(completedPath);
+            var completed = new CloudReplay.DownloadOperation { LocalSnapshot = Task.FromResult(completedSnapshot) };
+            completed.Dispose();
+            string hashPath = NewFile(root, "hash.sprp"), hashWavPath = NewFile(root, "hash.wav");
+            var hashing = new CloudReplay.DownloadOperation
+            {
+                LocalPath = hashPath,
+                BodyExisted = true,
+                LocalSnapshot = Task.FromResult(Snapshot(hashPath)),
+                LocalWavSnapshotTask = Task.FromResult(Snapshot(hashWavPath)),
+                Validation = Task.FromResult(new ReplayReadOperation
+                {
+                    Raw = new byte[] { 1, 2, 3 },
+                    Data = new ReplayData { KeybdSoundFileName = "hash.wav", KeybdSoundHash = "hash" }
+                })
+            };
+            bool hashPending = !CloudReplay.CompleteDownloadOne(hashing, out string hashError, out _) && hashError == "still_running";
+            hashing.Dispose();
+            ControlledDownloadTasks.Complete();
+            bool hashFinished = hashing.LocalWavHashValidation?.Status == TaskStatus.RanToCompletion && hashing.LocalWavHashValidation.Result;
+            Check(results, lateLocked && Released(replayPath) && Released(wavPath) && Released(completedPath)
+                && hashPending && hashFinished && Released(hashPath) && Released(hashWavPath),
+                "CLOUD-CANCEL-LATE cancellation releases completed/late snapshot handles and queued hashing safely finishes after disposal");
+
+            replayPath = NewFile(root, "ui.sprp");
+            var waiting = new CloudReplay.DownloadOperation
+            {
+                Snapshot = Snapshot(replayPath),
+                Validation = new TaskCompletionSource<ReplayReadOperation>().Task
+            };
+            var routine = SpectreReplay.Pages.Pages.WaitForDownload(waiting);
+            bool yielded = routine.MoveNext() && SpectreReplay.Pages.Pages.Loading && !Exclusive(replayPath);
+            ((IDisposable)routine).Dispose();
+            bool uiCanceled = yielded && waiting.IsDisposed && SpectreReplay.Pages.Pages.ActiveDownload == null
+                && !SpectreReplay.Pages.Pages.Loading && Released(replayPath);
+            bool savedReady = SteamCloud.Ready;
+            byte[] savedDownloadBytes = SteamCloud.DownloadBytes;
+            string savedSavePath = Settings.SavePath;
+            int savedStartMode = MainThread.StartMode;
+            var savedStartedOperation = MainThread.StartedOperation;
+            try
+            {
+                foreach (var failure in new[]
+                {
+                    (Ready: false, Name: "not-ready.sprp", SavePath: root, Bytes: savedDownloadBytes, Error: "not_available", Downloads: 0),
+                    (Ready: true, Name: "../invalid.sprp", SavePath: root, Bytes: savedDownloadBytes, Error: "bad_name", Downloads: 0),
+                    (Ready: true, Name: "no-directory.sprp", SavePath: "", Bytes: savedDownloadBytes, Error: "no_dir", Downloads: 0),
+                    (Ready: true, Name: "empty-download.sprp", SavePath: root, Bytes: Array.Empty<byte>(), Error: "empty_file", Downloads: 1)
+                })
+                {
+                    SteamCloud.Ready = failure.Ready;
+                    SteamCloud.DownloadBytes = failure.Bytes;
+                    Settings.SavePath = failure.SavePath;
+                    MainThread.StartMode = 0;
+                    MainThread.StartedOperation = null;
+                    int starts = MainThread.StartCalls, downloads = SteamCloud.Downloads, warnings = Status.Warnings;
+                    SpectreReplay.Pages.Pages.StartDownload(failure.Name);
+                    uiCanceled &= SpectreReplay.Pages.Pages.ActiveDownload == null && !SpectreReplay.Pages.Pages.Loading
+                        && MainThread.StartedOperation == null && MainThread.StartCalls == starts
+                        && SteamCloud.Downloads == downloads + failure.Downloads
+                        && Status.Warnings == warnings + 1 && Status.LastWarning == failure.Error;
+                }
+            }
+            finally
+            {
+                SteamCloud.Ready = savedReady;
+                SteamCloud.DownloadBytes = savedDownloadBytes;
+                Settings.SavePath = savedSavePath;
+                MainThread.StartMode = savedStartMode;
+                MainThread.StartedOperation = savedStartedOperation;
+            }
+            foreach (int mode in new[] { 1, 2 })
+            {
+                MainThread.StartMode = mode;
+                int warnings = Status.Warnings;
+                SpectreReplay.Pages.Pages.StartDownload("startup.sprp");
+                uiCanceled &= !SpectreReplay.Pages.Pages.Loading && SpectreReplay.Pages.Pages.ActiveDownload == null
+                    && MainThread.StartedOperation?.IsDisposed == true && Status.Warnings == warnings + 1;
+            }
+            string oldPath = NewFile(root, "old-owner.sprp"), newPath = NewFile(root, "new-owner.sprp");
+            var oldOwner = new CloudReplay.DownloadOperation
+            {
+                Snapshot = Snapshot(oldPath), Validation = new TaskCompletionSource<ReplayReadOperation>().Task
+            };
+            var oldRoutine = SpectreReplay.Pages.Pages.WaitForDownload(oldOwner);
+            bool oldSuspended = oldRoutine.MoveNext();
+            SpectreReplay.Pages.Pages.CancelCloudDownload();
+            bool oldCanceled = oldOwner.IsDisposed && SpectreReplay.Pages.Pages.ActiveDownload == null
+                && !SpectreReplay.Pages.Pages.Loading && Released(oldPath);
+            var newOwner = new CloudReplay.DownloadOperation
+            {
+                Snapshot = Snapshot(newPath), Validation = new TaskCompletionSource<ReplayReadOperation>().Task
+            };
+            var newRoutine = SpectreReplay.Pages.Pages.WaitForDownload(newOwner);
+            bool newSuspended = newRoutine.MoveNext();
+            int busyStarts = MainThread.StartCalls, busyDownloads = SteamCloud.Downloads, busyWarnings = Status.Warnings;
+            var busyStartedOperation = MainThread.StartedOperation;
+            SpectreReplay.Pages.Pages.StartDownload("busy-click.sprp");
+            bool busyClickRetainedOwner = ReferenceEquals(SpectreReplay.Pages.Pages.ActiveDownload, newOwner)
+                && SpectreReplay.Pages.Pages.Loading && !newOwner.IsDisposed && !Exclusive(newPath)
+                && MainThread.StartCalls == busyStarts && SteamCloud.Downloads == busyDownloads
+                && Status.Warnings == busyWarnings && ReferenceEquals(MainThread.StartedOperation, busyStartedOperation);
+            bool oldExited = !oldRoutine.MoveNext(); // Its validation is still pending when the canceled coroutine resumes.
+            ((IDisposable)oldRoutine).Dispose();
+            bool newerRetained = ReferenceEquals(SpectreReplay.Pages.Pages.ActiveDownload, newOwner)
+                && SpectreReplay.Pages.Pages.Loading && !newOwner.IsDisposed && !Exclusive(newPath);
+            ((IDisposable)newRoutine).Dispose();
+            uiCanceled &= oldSuspended && oldCanceled && newSuspended && busyClickRetainedOwner && oldExited && newerRetained
+                && newOwner.IsDisposed && SpectreReplay.Pages.Pages.ActiveDownload == null
+                && !SpectreReplay.Pages.Pages.Loading && Released(newPath);
+            Check(results, uiCanceled, "CLOUD-CANCEL-UI actual cleanup resets busy state, startup failures dispose ownership and an old canceled coroutine preserves its newer owner");
+
+            replayPath = NewFile(root, "unload.sprp");
+            var unloadCompletion = new TaskCompletionSource<ReplayReadOperation.FileSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var unloading = new CloudReplay.DownloadOperation
+            {
+                Snapshot = Snapshot(replayPath), LocalWavSnapshotTask = unloadCompletion.Task, BodyWritten = true,
+                Validation = new TaskCompletionSource<ReplayReadOperation>().Task
+            };
+            var unloadRoutine = SpectreReplay.Pages.Pages.WaitForDownload(unloading);
+            bool unloadSuspended = unloadRoutine.MoveNext() && SpectreReplay.Pages.Pages.Loading && !Exclusive(replayPath);
+            int cacheBefore = CloudReplay.Invalidations, listBefore = SpectreReplay.Pages.Pages.Invalidations;
+            bool releasedBeforePumpRemoval = false;
+            MainThread.OnUninstall = () => releasedBeforePumpRemoval = unloading.IsDisposed
+                && SpectreReplay.Pages.Pages.ActiveDownload == null && !SpectreReplay.Pages.Pages.Loading && Exclusive(replayPath);
+            MainSubject.Teardown();
+            wavPath = NewFile(root, "unload-late.wav");
+            wavSnapshot = Snapshot(wavPath);
+            unloadCompletion.SetResult(wavSnapshot);
+            unloading.Dispose();
+            ((IDisposable)unloadRoutine).Dispose();
+            Check(results, unloadSuspended && releasedBeforePumpRemoval && SpectreReplay.Pages.Pages.ActiveDownload == null
+                && !SpectreReplay.Pages.Pages.Loading && Released(wavPath)
+                && CloudReplay.Invalidations == cacheBefore + 1 && SpectreReplay.Pages.Pages.Invalidations == listBefore + 1,
+                "CLOUD-CANCEL-UNLOAD actual teardown clears owner/busy before pump removal, releases late handles and invalidates a written body once");
+            CheckUploadCancellation(results, root);
+            CheckFileOwners(results, root);
+            CheckReplacedDownload(results, root);
+            return results.ToArray();
+        }
+        finally
+        {
+            Playback.ResetForNextCase();
+            foreach (var snapshot in Snapshots) snapshot.Source?.Dispose();
+            Directory.Delete(root, true);
+        }
+    }
+}
+""";
 
     private const string Fixture = """
 using System;

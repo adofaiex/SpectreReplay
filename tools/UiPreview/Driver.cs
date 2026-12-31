@@ -163,6 +163,9 @@ namespace UiPreview
             total += boundaryRegressionFail;
             total += EffectSaveGuardCheck.Run();
             total += UiToolRepairCheck.Run();
+            total += AuditFixCheck.Run();
+            total += ReplayInputRepairCheck.Run();
+            total += EffectRestoreCheck.Run();
             total += SessionRepairCheck.Run(ProjectDir);
             total += AsyncRepairCheck.Run();
             total += RenderRepairCheck.Run();
@@ -260,6 +263,14 @@ namespace UiPreview
                 return ReplayFixCheck.Run() + ShippingReplayCheck.Run() + RenderFeatureCheck.Run() + AudioRepairCheck.Run();
             if (args.Length == 1 && args[0] == "--render-pipeline")
                 return RenderPipelineCheck.Run() + ReadbackLifetimeCheck.Run() + RenderPipelineSetupCheck.Run();
+            if (args.Length == 1 && args[0] == "--audit-fixes")
+                return AuditFixCheck.Run() + CursorTrackCheck.Run() + LifecycleRegressionCheck.Run()
+                    + ShippingCloudCheck.Run() + ReplayFixCheck.Run()
+                    + ReplayInputRepairCheck.Run() + EffectRestoreCheck.Run() + RenderFeatureCheck.RunLifecycleFixes();
+            if (args.Length == 1 && args[0] == "--cloud-download-cancellation")
+                return ShippingCloudCheck.RunDownloadCancellation(ProjectDir);
+            if (args.Length == 1 && args[0] == "--practice-length")
+                return ReplayCheck.PracticeLengthTail();
             if (args.Length == 1 && args[0] == "--decoration-placeholders")
                 return DecorationPlaceholderCheck.Run();
             if (args.Length > 0 && args[0] == "--render-followup") return RunRenderFollowup("all");

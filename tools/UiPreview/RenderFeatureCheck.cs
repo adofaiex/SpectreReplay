@@ -158,6 +158,7 @@ internal static class RenderFeatureCheck
         failures += RenderRepairCheck.RunFixture("FeatureCleanup", Real("RenderRecovery.cs"), Real("RenderOutputCommit.cs"), Real("RenderMuxPolicy.cs"), Real("RenderDiskBudget.cs"),
             SrcUtil.Source(Driver.ProjectDir, "Loader/LegacyDataPaths.cs"),
             SrcUtil.Source(Driver.ProjectDir, "State/AtomicFile.cs"), CleanupBoundary.Replace("__PRUNE__", prune));
+        failures += RunLifecycleFixes();
         failures += RunBgaOffline();
         return failures;
     }
@@ -450,6 +451,468 @@ public static class RenderRepairFixture_BgaEffectiveSettings
         return string.Join("\n", statements.Skip(start).Take(end - start + 1).Select(s => s.ToFullString()));
     }
 
+    // Execute the real clock-start slice and the complete frame source at Unity boundaries.
+    internal static int RunLifecycleFixes()
+    {
+        string overlayPath = Path.Combine(Driver.ProjectDir, "Features/VideoRender/Pipeline/RenderOverlayCapture.cs");
+        var overlay = CSharpSyntaxTree.ParseText(File.ReadAllText(overlayPath)).GetRoot();
+        string[] clockFields = { "clockTarget", "clockStopwatchField", "anchorJrpTicks", "lastJrpTicks", "anchorVirtualSeconds", "anchorTaken" };
+        string fields = string.Join("\n", overlay.DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Where(field => field.Declaration.Variables.Any(variable => clockFields.Contains(variable.Identifier.ValueText)))
+            .Select(field => field.ToFullString()));
+        string methods = string.Join("\n", new[] { "PrimeAnchor", "TryVirtualTicks", "RainClockTicks", "ReadJrpClockTicks" }
+            .Select(name => MethodSource(overlayPath, name)));
+        string clockSource = """
+using System;
+using System.Diagnostics;
+using System.Reflection;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+namespace UnityEngine
+{
+    public static class Time { public static int captureFramerate; }
+    public static class Debug { public static void Log(object value) { } }
+}
+public static class JrpClock { public static Stopwatch Stopwatch = new(); }
+namespace SpectreReplay.Features.VideoRender
+{
+    internal static class VideoRender { internal static bool Active = true; }
+    internal static class UnscaledDeltaPin
+    {
+        internal static bool Installed;
+        internal static double CurrentUnscaledD = 100;
+        internal static void Install(int fps) { Installed = true; }
+        internal static void InstallDsp() { }
+    }
+    internal static class RenderOverlayCapture
+    {
+""" + fields + "\n" + methods + """
+        internal static void Configure()
+        {
+            anchorTaken = false;
+            clockTarget = typeof(RenderOverlayCapture).GetMethod(nameof(RainClockTicks), BindingFlags.Static | BindingFlags.NonPublic);
+            clockStopwatchField = typeof(JrpClock).GetField(nameof(JrpClock.Stopwatch));
+        }
+    }
+    internal sealed class CaptureStart
+    {
+        private int fps = 60;
+        internal void Begin()
+        {
+""" + StatementsBetween("VideoRenderJob.cs", "Phases", "if (!UnscaledDeltaPin.Installed)", "UnscaledDeltaPin.InstallDsp()")
+            + "\n        }\n    }\n}\n";
+        int failures = RenderRepairCheck.RunFixture("JrpStartupAnchor", clockSource, JrpStartupAnchorFixture);
+        failures += RenderRepairCheck.RunFixture("CameraTargetRestore",
+            Real("RenderPipelineBudget.cs"), Real("RenderStageTiming.cs"), Real("FrameBufferOwnership.cs"),
+            Real("VideoFrameSource.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Data/CursorSample.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Runtime/CursorTrackSampler.cs"),
+            ReadbackLifetimeCheck.Boundary, CameraTargetRestoreFixture);
+        failures += RunCaptureCancellation();
+        return failures;
+    }
+
+    private static int RunCaptureCancellation()
+    {
+        string path = Path.Combine(Driver.ProjectDir, "Features/VideoRender/Pipeline/VideoRenderJob.cs");
+        var job = CSharpSyntaxTree.ParseText(File.ReadAllText(path)).GetRoot().DescendantNodes()
+            .OfType<ClassDeclarationSyntax>().Single(type => type.Identifier.ValueText == "VideoRenderJob");
+        MethodDeclarationSyntax Method(string name) => job.Members.OfType<MethodDeclarationSyntax>()
+            .Single(method => method.Identifier.ValueText == name);
+        var phases = Method("Phases");
+        var capture = phases.DescendantNodes().OfType<WhileStatementSyntax>()
+            .Single(loop => loop.Condition.ToString().Contains("frameIndex < hardStop", StringComparison.Ordinal));
+        var statements = ((BlockSyntax)capture.Statement).Statements;
+        int position = statements.Select((statement, index) => (statement, index)).Single(item =>
+            item.statement is LocalDeclarationStatementSyntax local && local.Declaration.Variables
+                .Any(variable => variable.Identifier.ValueText == "frameSongPosition")).index;
+        int firstCapture = statements.Select((statement, index) => (statement, index))
+            .Single(item => item.statement.ToString() == "mixdown.CaptureFrame();").index;
+        int lastCapture = statements.Select((statement, index) => (statement, index))
+            .Single(item => item.statement.ToString() == "frameIndex++;").index;
+        var audio = statements.Single(statement => statement.ToString() == "AudioListener.pause = false;");
+        var tick = capture.DescendantNodes().OfType<ExpressionStatementSyntax>()
+            .First(statement => statement.ToString() == "UnscaledDeltaPin.TickFrame();");
+        var flush = statements.OfType<WhileStatementSyntax>().Single(loop => loop.Condition.ToString() == "!Flush()");
+        string captureFlow = capture.WithStatement(SyntaxFactory.Block(statements.Take(position)
+            .Append(audio).Append(tick).Concat(statements.Skip(firstCapture).Take(lastCapture - firstCapture + 1))
+            .Append(flush))).ToFullString();
+        string drainFlow = string.Join("\n", phases.Body.Statements.SkipWhile(statement => statement != capture).Skip(1)
+            .TakeWhile(statement => !statement.ToString().StartsWith("if (frameIndex >= hardStop)", StringComparison.Ordinal))
+            .Select(statement => statement.ToFullString()));
+        var release = Method("ReleaseGameControl").Body.Statements;
+        string releaseFlow = string.Join("\n", release.Take(2).Concat(release.Where(statement =>
+            statement.ToString().Contains("frames?.RestoreTargets()", StringComparison.Ordinal)
+            || statement.ToString() == "RestoreGlobalState();")).Select(statement => statement.ToFullString()));
+        string driver = string.Join("\n", new[] { "Drive", "RequestCancel", "CancelForSceneExit", "AbortOnPlaybackRestart",
+            "WaitForBackpressure", "Flush", "ReleasePendingFrame" }
+            .Select(name => Method(name).ToFullString()));
+        var facade = CSharpSyntaxTree.ParseText(Real("VideoRender.cs")).GetRoot();
+        var patches = CSharpSyntaxTree.ParseText(SrcUtil.Source(Driver.ProjectDir,
+            "Features/VideoRender/Patches/VideoRenderPatches.cs")).GetRoot();
+        string Prefix(string name) => patches.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(type => type.Identifier.ValueText == name).Members.OfType<MethodDeclarationSyntax>()
+            .Single(method => method.Identifier.ValueText == "Prefix").WithAttributeLists(default).ToString();
+        string guards = string.Join("\n", facade.DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Where(property => property.Identifier.ValueText is "Active" or "ControlsGame").Select(property => property.ToString()));
+        string restart = facade.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(method => method.Identifier.ValueText == "NotifyPlaybackRestarted").ToString();
+        string controlsGame = job.Members.OfType<PropertyDeclarationSyntax>()
+            .Single(property => property.Identifier.ValueText == "ControlsGame").ToString();
+        string boundary = ReadbackLifetimeCheck.Boundary
+            .Replace("public static VideoSurface? CurrentSurface;", "public static VideoSurface? CurrentSurface; "
+                + "public static VideoRenderJob Job; public static bool CaptureInProgress; " + guards + "\n" + restart)
+            .Replace("public static void Log(object message)", "public static void LogWarning(object message) { } public static void Log(object message)")
+            .Replace("public void CaptureFrame() => Captures++;", "public void CaptureFrame() => Captures++; public void Seal() { }")
+            .Replace("internal static class UnscaledDeltaPin { public static int Ticks; public static void TickFrame() => Ticks++; }",
+                "internal static class UnscaledDeltaPin { public static int Ticks, Waits; public static void TickFrame() => Ticks++; public static void BeginBackpressureWait() => Waits++; public static void EndBackpressureWait() { } }")
+            .Replace("{ public static void CaptureScreenshotIntoRenderTexture(UnityEngine.RenderTexture texture) { } }",
+                "{ public static int Captures; public static void CaptureScreenshotIntoRenderTexture(UnityEngine.RenderTexture texture) { Captures++; } }");
+        string fixture = CaptureCancellationFixture.Replace("__DRIVER__", driver)
+            .Replace("__CONTROLS_GAME__", controlsGame).Replace("__ANGLE__", Prefix("Patch_VideoLockAsyncAngle"))
+            .Replace("__HIT_TEXT__", Prefix("Patch_VideoHideHitText"))
+            .Replace("__RELEASE__", releaseFlow).Replace("__CAPTURE__", captureFlow)
+            .Replace("__DRAIN__", drainFlow);
+        return RenderRepairCheck.RunFixture("CaptureCancellation",
+            Real("RenderPipelineBudget.cs"), Real("RenderStageTiming.cs"), Real("FrameBufferOwnership.cs"),
+            Real("RenderFrameSchedule.cs"), Real("VideoFrameSource.cs"), Real("RenderOutputPolicy.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Data/CursorSample.cs"),
+            SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Runtime/CursorTrackSampler.cs"), boundary, fixture);
+    }
+
+    private const string CaptureCancellationFixture = """
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using SpectreReplay.Features.VideoRender;
+using UnityEngine;
+using UnityEngine.Rendering;
+namespace UnityEngine { public static class AudioListener { public static bool pause; } }
+namespace SpectreReplay.Ui { public static class Loc { public static string T(string key) => key; } }
+namespace SpectreReplay.Features.VideoRender
+{
+    internal static class Angle { __ANGLE__ }
+    internal static class HitText { __HIT_TEXT__ }
+    internal sealed class VideoEncoder
+    {
+        internal sealed class PreStartException : Exception { }
+        internal static string ClassifyPreStartFailure(Exception failure) => "failure";
+        internal static string PreStartFailureLocalizationKey(string failure) => failure;
+        internal int Slots = int.MaxValue, Attempts;
+        internal readonly List<byte> Pixels = new();
+        internal bool TrySubmit(byte[] data, int length, int repeats, Action<byte[]> recycle, Func<bool> canceled)
+        {
+            Attempts++;
+            if (canceled()) throw new OperationCanceledException();
+            if (Slots == 0) return false;
+            Slots--;
+            for (int i = 0; i < repeats; i++) Pixels.Add(data[0]);
+            recycle?.Invoke(data);
+            return true;
+        }
+    }
+    internal sealed partial class VideoRenderJob
+    {
+        internal VideoFrameSource frames;
+        private bool cancelRequested, sceneExited, controlReleased, finalizingReplay, suppressExitPlaytest;
+        internal int hardStop = 1, fps = 60, capturedFrames, delivered, FramesDone;
+        internal double EtaSeconds;
+        private int frameIndex, outputFrameIndex, outputFps = 60, deliveredOutputFrames, pendingRepeats, failedReadbacks;
+        private bool playbackRestarted;
+        internal bool endingCapture = true;
+        private double replayEndSongPosition = 10;
+        private System.Diagnostics.Stopwatch captureClock;
+        private readonly byte[] blackout = new byte[8];
+        internal byte[] pendingPixels;
+        private Action<byte[]> pendingRecycle;
+        internal readonly VideoEncoder encoder = new();
+        private bool rangeCaptureStarted = true;
+        private double? frameSongPosition;
+        private readonly Queue<int> captureRepeats = new();
+        private readonly RenderBackpressureTiming backpressureTiming = new();
+        internal readonly Mixdown mixdown = new();
+        internal bool Finalized, Canceled;
+        internal string Failure;
+        __CONTROLS_GAME__
+        __DRIVER__
+        internal IEnumerator Run() => Drive();
+        internal void Release() => ReleaseGameControl();
+        private void NotifyCanceled() { Canceled = true; }
+        private void NotifyFailed(string failure) { Failure = failure; }
+        private void TearDown() { ReleaseGameControl(); ReleasePendingFrame(); frames.Dispose(); VideoRender.Job = null; }
+        private void RestoreGlobalState() { AudioListener.pause = true; UnscaledDeltaPin.EndBackpressureWait(); }
+        private void ReleaseGameControl() { __RELEASE__ }
+        private IEnumerator Phases()
+        {
+            __CAPTURE__
+            __DRAIN__
+            finalizingReplay = true;
+            ReleaseGameControl();
+            yield return null;
+            Finalized = true;
+        }
+    }
+}
+public static class RenderRepairFixture_CaptureCancellation
+{
+    private static RenderTexture Target() => new RenderTexture(2, 1, 24, RenderTextureFormat.ARGB32);
+    private static bool Targets(scrCamera cameras, RenderTexture target)
+        => cameras.Bgcamstatic.targetTexture == target && cameras.BGcam.targetTexture == target
+            && cameras.camobj.targetTexture == target;
+    private static VideoRenderJob Job(VideoSurface surface)
+    {
+        AsyncGPUReadback.Reset();
+        UnscaledDeltaPin.Ticks = UnscaledDeltaPin.Waits = ScreenCapture.Captures = 0;
+        AudioListener.pause = true;
+        scrCamera.instance = new scrCamera();
+        VideoRender.CaptureInProgress = true;
+        VideoRender.PinnedSongPosition = 0;
+        return VideoRender.Job = new VideoRenderJob { frames = new VideoFrameSource(surface, 2, 1) };
+    }
+    // Reach both production Flush sites. The second 120 Hz step has no new 60 fps frame,
+    // so TryTake can remove the last request before the encoder rejects its pixels.
+    private static bool Suspend(VideoRenderJob job, IEnumerator flow, string wait)
+    {
+        bool after = wait == "encoder-after";
+        int count = after ? 1 : job.frames.MaxInFlight;
+        job.hardStop = count + 2;
+        if (after) job.fps = 120;
+        if (!flow.MoveNext() || flow.Current is not WaitForEndOfFrame) return false;
+        if (wait == "eof") return true;
+        for (int i = 0; i < count; i++)
+            if (!flow.MoveNext() || flow.Current is not WaitForEndOfFrame) return false;
+        if (wait == "gpu") return job.frames.InFlight == count;
+        for (int i = 0; i < count; i++) AsyncGPUReadback.Complete(i, (byte)(0x40 + i));
+        job.encoder.Slots = count - 1;
+        return flow.MoveNext() && flow.Current is WaitForEndOfFrame && job.pendingPixels != null
+            && job.frames.InFlight == 0 && job.capturedFrames == count && job.delivered == count - 1;
+    }
+    private static bool Canceled(VideoSurface surface, string wait, int stop)
+    {
+        var job = Job(surface);
+        var cameras = scrCamera.instance;
+        var flow = job.Run();
+        bool suspended = Suspend(job, flow, wait);
+        int ticks = UnscaledDeltaPin.Ticks, waits = UnscaledDeltaPin.Waits;
+        int requests = AsyncGPUReadback.Requests.Count, screenshots = ScreenCapture.Captures;
+        int attempts = job.encoder.Attempts;
+        if (stop == 0) job.CancelForSceneExit();
+        if (stop == 1) job.RequestCancel();
+        if (stop == 2) job.Release();
+        if (stop == 3)
+        {
+            VideoRender.NotifyPlaybackRestarted();
+            job.encoder.Slots = int.MaxValue;
+            if (wait == "gpu")
+                for (int index = 0; index < requests; index++) AsyncGPUReadback.Complete(index, 0x41);
+        }
+        RenderTexture gameTarget = stop == 1 || stop == 3 ? null : Target();
+        if (stop == 0 || stop == 2)
+            cameras.Bgcamstatic.targetTexture = cameras.BGcam.targetTexture = cameras.camobj.targetTexture = gameTarget;
+        AudioListener.pause = true;
+        bool advanced = flow.MoveNext();
+        if (stop == 3 && advanced && flow.Current == null) advanced = flow.MoveNext();
+        bool ended = !advanced;
+        if (!ended) job.frames.Dispose();
+        bool terminal = stop == 3 ? job.Finalized && !job.Canceled && job.delivered == job.capturedFrames
+            : job.Canceled && !job.Finalized && job.encoder.Attempts == attempts;
+        return suspended && ended && terminal && job.Failure == null && job.pendingPixels == null
+            && UnscaledDeltaPin.Ticks == ticks && UnscaledDeltaPin.Waits == waits
+            && AsyncGPUReadback.Requests.Count == requests && ScreenCapture.Captures == screenshots
+            && AudioListener.pause && Targets(cameras, gameTarget);
+    }
+    private static bool TailDrain(VideoSurface surface, string wait, bool cancel)
+    {
+        var job = Job(surface);
+        var flow = job.Run();
+        if (!Suspend(job, flow, wait)) return false;
+        int captured = job.capturedFrames, ticks = UnscaledDeltaPin.Ticks;
+        VideoRender.NotifyPlaybackRestarted();
+        if (!flow.MoveNext() || flow.Current is not WaitForEndOfFrame || VideoRender.CaptureInProgress) return false;
+        int attempts = job.encoder.Attempts;
+        if (cancel)
+        {
+            job.RequestCancel();
+            return !flow.MoveNext() && job.Canceled && !job.Finalized && job.Failure == null
+                && job.pendingPixels == null && job.encoder.Attempts == attempts;
+        }
+        job.encoder.Slots = 1;
+        if (!flow.MoveNext() || flow.Current != null || flow.MoveNext()) return false;
+        if (!job.Finalized || job.Canceled || job.Failure != null || job.delivered != captured
+            || job.encoder.Pixels.Count != captured || AsyncGPUReadback.Requests.Count != captured
+            || UnscaledDeltaPin.Ticks != ticks || job.mixdown.Captures != ticks) return false;
+        for (int i = 0; i < captured; i++) if (job.encoder.Pixels[i] != 0x40 + i) return false;
+        return true;
+    }
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        void Check(bool ok, string label) => results.Add((ok ? "✓ " : "✗ ") + label);
+        bool eof = true, pressure = true, tail = true;
+        foreach (VideoSurface surface in new[] { VideoSurface.CleanCamera, VideoSurface.WholeScreen })
+        {
+            for (int stop = 0; stop < 4; stop++) eof &= Canceled(surface, "eof", stop);
+            foreach (string wait in new[] { "gpu", "encoder-before", "encoder-after" })
+                for (int stop = 0; stop < 4; stop++) pressure &= Canceled(surface, wait, stop);
+            foreach (string wait in new[] { "encoder-before", "encoder-after" })
+                foreach (bool cancel in new[] { false, true }) tail &= TailDrain(surface, wait, cancel);
+        }
+        Check(eof, "RFIX08-CANCEL-EOF real cancellation and Drive stop an EOF continuation before clock/audio/camera/readback changes");
+        Check(pressure, "RFIX08-CANCEL-BACKPRESSURE real Drive stops GPU and encoder wait continuations without entering another pause or capture");
+        Check(tail, "RFIX08-TAIL-DRAIN both encoder waits retry the sole pending pixels in FIFO order after tail exit, and cancellation stops the retry");
+        bool closed = true, drains = true, normal = true;
+        bool angle = true, hitText = true;
+        foreach (VideoSurface surface in new[] { VideoSurface.CleanCamera, VideoSurface.WholeScreen })
+        {
+            var job = Job(surface);
+            var source = job.frames;
+            var cameras = scrCamera.instance;
+            source.Grab(0, null);
+            source.RestoreTargets();
+            RenderTexture gameTarget = Target();
+            cameras.Bgcamstatic.targetTexture = cameras.BGcam.targetTexture = cameras.camobj.targetTexture = gameTarget;
+            int screenshots = ScreenCapture.Captures;
+            source.Grab(1, null);
+            bool noNewCapture = AsyncGPUReadback.Requests.Count == 1 && ScreenCapture.Captures == screenshots;
+            AsyncGPUReadback.Complete(0, 0x72);
+            bool taken = source.TryTake(out int index, out byte[] pixels, out bool failed);
+            drains &= taken && index == 0 && !failed && pixels != null && pixels[0] == 0x72;
+            if (pixels != null) source.RecycleOrHold(pixels);
+            source.Dispose(); source.Dispose(); source.Grab(2, null);
+            closed &= noNewCapture && AsyncGPUReadback.Requests.Count == 1 && source.InFlight == 0
+                && ScreenCapture.Captures == screenshots && Targets(cameras, gameTarget);
+            job = Job(surface);
+            var flow = job.Run();
+            bool waitingFrame = flow.MoveNext() && flow.Current is WaitForEndOfFrame;
+            angle &= !Angle.Prefix();
+            hitText &= HitText.Prefix() == (surface == VideoSurface.WholeScreen);
+            bool waitingReadback = flow.MoveNext() && flow.Current is WaitForEndOfFrame;
+            AsyncGPUReadback.Complete(0, 0x44);
+            bool waitingFinalize = flow.MoveNext() && flow.Current == null;
+            angle &= waitingFinalize && VideoRender.Active && Angle.Prefix();
+            hitText &= waitingFinalize && VideoRender.Active && HitText.Prefix();
+            bool completed = !flow.MoveNext();
+            angle &= !VideoRender.Active && Angle.Prefix();
+            hitText &= !VideoRender.Active && HitText.Prefix();
+            normal &= waitingFrame && waitingReadback && waitingFinalize && completed && job.Finalized
+                && job.delivered == 1 && job.mixdown.Captures == 1 && UnscaledDeltaPin.Ticks == 1
+                && AsyncGPUReadback.Requests.Count == 1 && Targets(scrCamera.instance, null);
+        }
+        Check(closed, "RFIX08-SOURCE-CLOSED restored and disposed complete frame sources reject new grabs and preserve game targets on both surfaces");
+        Check(drains, "RFIX08-SOURCE-DRAIN restoring complete frame sources still permits pending callbacks and FIFO delivery");
+        Check(normal, "RFIX08-NORMAL-DRAIN real capture and Drive drain pending frames and complete finalization after releasing game control");
+        Check(angle, "RFIX08-RELEASE-ANGLE async angle correction resumes while the completed capture is still finalizing");
+        Check(hitText, "RFIX08-RELEASE-HITTEXT only clean camera capture suppresses hit text and finalizing restores both surfaces");
+        return results.ToArray();
+    }
+}
+""";
+
+    private const string JrpStartupAnchorFixture = """
+using System;
+using SpectreReplay.Features.VideoRender;
+public static class RenderRepairFixture_JrpStartupAnchor
+{
+    public static string[] Run()
+    {
+        RenderOverlayCapture.Configure();
+        UnscaledDeltaPin.Installed = false;
+        RenderOverlayCapture.PrimeAnchor(); // Frame-source construction precedes clock pinning in ordinary levels.
+        var start = new CaptureStart();
+        start.Begin();
+        long first = RenderOverlayCapture.RainClockTicks();
+        UnscaledDeltaPin.CurrentUnscaledD += 0.25;
+        long second = RenderOverlayCapture.RainClockTicks();
+        start.Begin(); // An editor session may already have its anchor before this slice.
+        UnscaledDeltaPin.CurrentUnscaledD += 0.25;
+        long third = RenderOverlayCapture.RainClockTicks();
+        VideoRender.Active = false;
+        long inactive = RenderOverlayCapture.RainClockTicks();
+        bool ok = UnscaledDeltaPin.Installed && second - first == 2_500_000L
+            && third - second == 2_500_000L && inactive == 0;
+        VideoRender.Active = true;
+        bool precise = true;
+        foreach (int fps in new[] { 120, 240, 480 })
+        {
+            RenderOverlayCapture.Configure();
+            UnscaledDeltaPin.CurrentUnscaledD = 65_536;
+            start.Begin();
+            long anchor = RenderOverlayCapture.RainClockTicks();
+            for (int frame = 1; frame <= fps; frame++)
+            {
+                UnscaledDeltaPin.CurrentUnscaledD = 65_536 + frame / (double)fps;
+                long elapsed = RenderOverlayCapture.RainClockTicks() - anchor;
+                precise &= Math.Abs(elapsed - frame * TimeSpan.TicksPerSecond / fps) <= 1;
+            }
+        }
+        return new[] {
+            (ok ? "✓ " : "✗ ") + "RFIX06-JRP ordinary-level capture primes JRP after installing the clock, preserves an existing anchor and releases inactive reads",
+            (precise ? "✓ " : "✗ ") + "RFIX06-JRP-PRECISION at 65536 seconds each 120/240/480 fps sample is within one tick of relative frame time"
+        };
+    }
+}
+""";
+
+    private const string CameraTargetRestoreFixture = """
+using System.Collections.Generic;
+using SpectreReplay.Features.VideoRender;
+using UnityEngine;
+using UnityEngine.Rendering;
+public static class RenderRepairFixture_CameraTargetRestore
+{
+    private static RenderTexture Target() => new RenderTexture(2, 1, 24, RenderTextureFormat.ARGB32);
+    private static bool Targets(scrCamera cameras, RenderTexture a, RenderTexture b, RenderTexture c)
+        => cameras.Bgcamstatic.targetTexture == a && cameras.BGcam.targetTexture == b && cameras.camobj.targetTexture == c;
+    public static string[] Run()
+    {
+        var results = new List<string>();
+        AsyncGPUReadback.Reset();
+        var cameras = scrCamera.instance = new scrCamera();
+        RenderTexture original = Target();
+        cameras.Bgcamstatic.targetTexture = cameras.BGcam.targetTexture = cameras.camobj.targetTexture = original;
+        var source = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1);
+        RenderTexture capture = cameras.camobj.targetTexture;
+        RenderTexture latestStatic = null, latestBackground = null, latestMain = null;
+        bool reclaimed = capture != original;
+        for (int rebuild = 0; rebuild < 3; rebuild++)
+        {
+            latestStatic = Target();
+            latestBackground = rebuild == 2 ? null : Target(); // SetupRTCam(false) may restore the backbuffer.
+            latestMain = Target();
+            cameras.Bgcamstatic.targetTexture = latestStatic;
+            cameras.BGcam.targetTexture = latestBackground;
+            cameras.camobj.targetTexture = latestMain;
+            source.Grab(rebuild, null);
+            reclaimed &= Targets(cameras, capture, capture, capture);
+        }
+        var replacement = scrCamera.instance = new scrCamera();
+        RenderTexture untouched = replacement.camobj.targetTexture = Target();
+        source.RestoreTargets();
+        source.Dispose();
+        bool latestRestored = reclaimed && Targets(cameras, latestStatic, latestBackground, latestMain)
+            && replacement.camobj.targetTexture == untouched;
+        scrCamera.instance = cameras;
+        source = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1);
+        source.Grab(0, null); // A session without a game-side rebuild retains its original targets.
+        source.RestoreTargets();
+        source.Dispose();
+        latestRestored &= Targets(cameras, latestStatic, latestBackground, latestMain);
+        results.Add((latestRestored ? "✓ " : "✗ ") + "RFIX07-RT-SNAPSHOT CleanCamera reclaims every rebuilt target and restores the latest snapshot on the captured cameras");
+
+        source = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1);
+        source.Grab(0, null);
+        latestStatic = cameras.Bgcamstatic.targetTexture = Target();
+        latestBackground = cameras.BGcam.targetTexture = null;
+        latestMain = cameras.camobj.targetTexture = Target();
+        source.RestoreTargets();
+        source.Dispose();
+        bool finalRebindPreserved = Targets(cameras, latestStatic, latestBackground, latestMain);
+        results.Add((finalRebindPreserved ? "✓ " : "✗ ") + "RFIX07-RT-OWNERSHIP CleanCamera preserves game-owned targets rebound after the last capture through repeated teardown");
+        return results.ToArray();
+    }
+}
+""";
+
     private static string ParticleCaptureSource() => """
 using System;
 using UnityEngine;
@@ -457,6 +920,7 @@ public class scrDecorationManager { public static scrDecorationManager instance 
 namespace UnityEngine { public static class Time { public static int captureFramerate; } }
 namespace SpectreReplay.Features.VideoRender {
  internal static class UnscaledDeltaPin { internal static bool Installed, Dsp; internal static void Install(int fps) { Installed = true; } internal static void InstallDsp() { Dsp = true; } }
+ internal static class RenderOverlayCapture { internal static void PrimeAnchor() { } }
  internal static class Patch_VideoDeferStartMusic { internal static Action Released; internal static void Release() => Released?.Invoke(); }
  internal sealed class VideoRenderJob {
   private RenderRandomScope randomScope; private int fps = 60;

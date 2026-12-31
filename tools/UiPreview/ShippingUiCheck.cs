@@ -364,24 +364,21 @@ internal static class ShippingUiCheck
         }, new[] { "UI-ICONS 一级分类均有有效透明图标并已登记为嵌入资源" });
         Execute(() =>
         {
-            var methods = new[] { "LoadReplayFile", "LoadReplayFileRoutine", "CompleteReplayFileLoad", "LoadReplayFromCloud", "LoadReplayCloudRoutine", "CompleteReplayCloudLoad", "NotifyReplayLoaded" }
-                .SelectMany(n => Class("Pages/PlaybackPage.cs", "Pages").Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText == n));
-            return RunFixture(PlaybackFixture.Replace("__METHODS__", string.Join("\n", methods), StringComparison.Ordinal));
-        }, new[] { "SU24 本地/云端装载在总开关off时明确未启用（包括缺键音），不偷偷开启" });
+            string[] methods = { "LoadReplayFile", "LoadReplayFileRoutine", "CompleteReplayFileLoad", "LoadReplayFromCloud",
+                "LoadReplayCloudRoutine", "CompleteReplayCloudLoad", "NotifyReplayLoaded", "StartFileOperation",
+                "RunFileOperation", "FinishFileOperation", "DownloadCloudReplay", "DownloadCloudReplayRoutine",
+                "DeleteCloudReplay", "DeleteCloudReplayRoutine" };
+            var members = Class("Pages/PlaybackPage.cs", "Pages").Members.Where(member =>
+                member is MethodDeclarationSyntax method && methods.Contains(method.Identifier.ValueText)
+                || member is FieldDeclarationSyntax field && field.Declaration.Variables.Any(v =>
+                    v.Identifier.ValueText is "_activeFileOperation" or "_activeDownload"));
+            return RunFixture(PlaybackFixture.Replace("__METHODS__", string.Join("\n", members), StringComparison.Ordinal));
+        }, new[] {
+            "SU24 本地/云端装载在总开关off时明确未启用（包括缺键音），不偷偷开启",
+            "SU31 云端下载启动异常与删除协程结束都会解除操作忙碌锁"
+        });
         Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString() + "\n" + Method("Pages/CloudPanel.cs", "ReportUpload") + "\n" + Method("Pages/CloudPanel.cs", "ReportRestore"), StringComparison.Ordinal)),
             new[] { "SU29 上传/恢复部分成功同时汇报成功数、失败数、错误，采用警告级别" });
-        Execute(() =>
-        {
-            var page = Class("Pages/PlaybackPage.cs", "Pages");
-            var download = page.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "DownloadCloudReplay");
-            var deleteRoutine = page.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "DeleteCloudReplayRoutine");
-            bool CatchResetsLoading(CatchClauseSyntax clause) => clause.Block.DescendantNodes()
-                .OfType<AssignmentExpressionSyntax>().Any(a => a.Left.ToString() == "_loadingFile" && a.Right.ToString() == "false");
-            bool deleteFinallyResets = deleteRoutine.DescendantNodes().OfType<FinallyClauseSyntax>().Any(clause =>
-                clause.Block.DescendantNodes().OfType<AssignmentExpressionSyntax>()
-                    .Any(a => a.Left.ToString() == "_loadingFile" && a.Right.ToString() == "false"));
-            return new[] { download.DescendantNodes().OfType<CatchClauseSyntax>().Any(CatchResetsLoading) && deleteFinallyResets };
-        }, new[] { "SU31 云端下载启动异常与删除协程结束都会解除操作忙碌锁" });
         Execute(() =>
         {
             var menu = Class("Ui/OnGui.cs", "OnGui").Members.OfType<FieldDeclarationSyntax>()
@@ -401,6 +398,48 @@ internal static class ShippingUiCheck
         }, new[] { "UI-RENDER-SECTIONS 队列与故障恢复分组在现代渲染导航中可达，不被 section filter 隐藏" });
         Execute(() => RunFixture(RecoveryFixture.Replace("__RETRY__", Method("Pages/RenderPage.cs", "RetryRecovery").ToString(), StringComparison.Ordinal)),
             new[] { "UI-RECOVERY-PROBE 检测中与失败分别提示，只有就绪时启动恢复" });
+        Execute(() => RunFixture("""
+using System;
+using System.Globalization;
+using System.Text;
+static class ProbeClock
+{
+    internal const long Frequency = 1000;
+    internal static long Ticks = 1;
+    internal static long GetTimestamp() => Ticks;
+}
+public static class Fixture
+{
+    public static bool[] Run()
+    {
+        UiStartupTiming.Reset();
+        bool silent = UiStartupTiming.Start() == 0 && UiStartupTiming.Collect(10) == null;
+        UiStartupTiming.Begin(10);
+        long start = UiStartupTiming.Start();
+        ProbeClock.Ticks += 7;
+        UiStartupTiming.End(UiStartupTiming.Phase.FontAsset, start);
+        bool deferred = UiStartupTiming.Collect(10) == null && UiStartupTiming.Collect(11) == null;
+        UiStartupTiming.Painted();
+        string first = UiStartupTiming.Collect(11);
+        bool once = first != null && first.Contains("opening=1") && first.Contains("FontAssetMs=7.00")
+            && UiStartupTiming.Collect(12) == null && UiStartupTiming.Start() == 0;
+        UiStartupTiming.Begin(20);
+        ProbeClock.Ticks += 5;
+        UiStartupTiming.Painted();
+        string second = UiStartupTiming.Collect(21);
+        bool reset = second != null && second.Contains("opening=2") && second.Contains("FontAssetMs=0.00");
+        UiStartupTiming.Begin(30);
+        bool limited = UiStartupTiming.Start() == 0 && UiStartupTiming.Collect(31) == null;
+        UiStartupTiming.Reset();
+        UiStartupTiming.Begin(40);
+        bool timeout = UiStartupTiming.Collect(69) == null && UiStartupTiming.Collect(70) != null;
+        UiStartupTiming.Reset();
+        return new[] { silent && deferred && once && reset && limited && timeout };
+    }
+}
+""" + Class("Ui/UiStartupTiming.cs", "UiStartupTiming").ToString()
+            .Replace("System.Diagnostics.Stopwatch", "ProbeClock", StringComparison.Ordinal)),
+            new[] { "UI-STARTUP-TIMING 前两次开窗分段计时只报告一次，后续静默且卸载重置" });
         return failed;
     }
 
@@ -448,6 +487,10 @@ public class Fixture
             .Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == name);
     private static bool[] RunFixture(string code)
     {
+        if (code.Contains("UiStartupTiming", StringComparison.Ordinal) && !code.Contains("class UiStartupTiming", StringComparison.Ordinal))
+            code += Class("Ui/UiStartupTiming.cs", "UiStartupTiming").ToString()
+                .Replace("new StringBuilder", "new System.Text.StringBuilder", StringComparison.Ordinal)
+                .Replace("CultureInfo.InvariantCulture", "System.Globalization.CultureInfo.InvariantCulture", StringComparison.Ordinal);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
             .Where(p => !string.Equals(p, typeof(Driver).Assembly.Location, StringComparison.OrdinalIgnoreCase))
             .Select(p => MetadataReference.CreateFromFile(p));
@@ -1255,7 +1298,7 @@ static class Screen { public static int width=1280,height=720; }
 static class Application { public static bool isFocused = true; }
 static class AppearanceSettings { public static bool Windowed; }
 static class Debug { public static int Errors; public static void LogError(string message) => Errors++; public static void Log(string message) { } }
-static class Time { public static double realtimeSinceStartupAsDouble; }
+static class Time { public static int frameCount; public static double realtimeSinceStartupAsDouble; }
 static class UiInputBlock { public static void Clear() { } }
 static class OnGui
 {
@@ -1858,7 +1901,7 @@ public class Fixture
 struct Rect { public float x,y,width,height; public float xMax=>x+width; public float yMax=>y+height; public Rect(float x,float y,float w,float h) { this.x=x;this.y=y;width=w;height=h; } public bool Contains((float x,float y) p)=>p.x>=x && p.x<xMax && p.y>=y && p.y<yMax; }
 enum EventType { Layout, Repaint }
 class Event { public static Event current=new(); public EventType type=EventType.Repaint; public (float x,float y) mousePosition; public bool isMouse; public void Use(){} }
-static class Time { public static float unscaledDeltaTime=2f; }
+static class Time { public static int frameCount; public static float unscaledDeltaTime=2f; }
 struct Color { public float a; }
 class GUIContent { public string text; public GUIContent(string s){text=s;} }
 class Style { public bool Bold; public (float x,float y) CalcSize(GUIContent c)=>(c.text.Length*(Bold ? 11 : 10),20); }
@@ -2079,7 +2122,7 @@ public class Fixture
 
 struct Vector2 { public float y; public static Vector2 zero => default; }
 static class OnGui { public static SettingsMenuNode[] Menu; public static int CurrentTab, CurrentSubTab; public static void SetSubTab(int index) => CurrentSubTab=index; }
-static class Time { public static float unscaledDeltaTime; }
+static class Time { public static int frameCount; public static float unscaledDeltaTime; }
 static class Mathf
 {
     public static float SmoothStep(float start,float end,float t) => start + (end-start)*t*t*(3f-2f*t);
@@ -2149,10 +2192,11 @@ static class GUILayout
     private const string PlaybackFixture = """
 using System;
 using System.IO;
+using CloudReplay = Features.Cloud.CloudReplay;
 public static class Fixture
 {
-    static string _pendingDelete, _loadedPath, _loadedCloudName; static bool PlayMode=true,is_playing;
-    static bool _loadingFile; static ReplayData data=new ReplayData();
+    static string _pendingDelete, _pendingCloudDelete, _loadedPath, _loadedCloudName; static bool PlayMode=true,is_playing;
+    static ReplayData data=new ReplayData();
     __METHODS__
     static void ApplyLoadedReplay(ReplayData data) { }
     static string CloudErrorText(string error) => error;
@@ -2162,7 +2206,16 @@ public static class Fixture
         LoadReplayFile("local.psprp"); ok &= Status.Keys.Contains("status.loaded_disabled") && !Status.Keys.Contains("status.pending_replay") && !Settings.ReplayOn;
         foreach(bool lost in new[]{false,true}) { Status.Keys=""; CloudReplay.Lost=lost; LoadReplayFromCloud("cloud.psprp"); ok &= Status.Keys.Contains("status.loaded_disabled") && !Status.Keys.Contains("status.pending_replay") && !Settings.ReplayOn; }
         Settings.ReplayOn=true; Status.Keys=""; LoadReplayFile("on.psprp"); ok &= Status.Keys.Contains("status.pending_replay");
-        return new[]{ok};
+        MainThread.ThrowOnStart = true;
+        Status.Keys = "";
+        DownloadCloudReplay("download.psprp");
+        bool released = _activeFileOperation == null && _activeDownload == null
+            && CloudReplay.Disposed && Status.Keys == "playback.cloud.failed;";
+        MainThread.ThrowOnStart = false;
+        Status.Keys = "";
+        DeleteCloudReplay("delete.psprp");
+        released &= _activeFileOperation == null && Status.Keys == "playback.cloud.deleted;";
+        return new[]{ok, released};
     }
 }
 static class Settings { public static bool ReplayOn; }
@@ -2171,14 +2224,36 @@ namespace Features.Replay {
     class ReplayReadOperation { public ReplayData Data=new ReplayData(); public string Error; public static System.Threading.Tasks.Task<ReplayReadOperation> Start(string path)=>System.Threading.Tasks.Task.FromResult(new ReplayReadOperation()); }
     static class ReplayManager { public static bool LoadReplayAuto(out ReplayData data,string path, ReplayData decoded=null) { data=decoded??new(); return true; } }
 }
-static class MainThread { public static object StartCoroutine(System.Collections.IEnumerator routine) { while(routine.MoveNext()) {} return new object(); } }
+static class MainThread {
+    public static bool ThrowOnStart;
+    public static object StartCoroutine(System.Collections.IEnumerator routine) {
+        if (ThrowOnStart) throw new InvalidOperationException();
+        while(routine.MoveNext()) { }
+        return null; // completed without a yield
+    }
+}
+namespace Features.Cloud {
 static class CloudReplay {
+    public static bool Disposed;
+    public sealed class DownloadOperation : IDisposable {
+        public System.Threading.Tasks.Task Validation;
+        public void Dispose() => Disposed = true;
+    }
+    public sealed class DeleteOperation { public System.Threading.Tasks.Task Validation; }
+    public static bool BeginDownloadOne(string name, out DownloadOperation operation, out string error, out bool exists)
+    { operation = new(); error = null; exists = false; return true; }
+    public static bool CompleteDownloadOne(DownloadOperation operation, out string error, out bool exists) => throw new InvalidOperationException();
+    public static bool BeginDeleteOne(string name, out DeleteOperation operation, out string error)
+    { operation = new(); error = null; return true; }
+    public static bool CompleteDeleteOne(DeleteOperation operation, out string error, out bool wavDeleted)
+    { error = null; wavDeleted = false; return true; }
     public static bool Lost;
     public static System.Threading.Tasks.Task<Features.Replay.ReplayReadOperation> BeginRead(string path,out string error) { error=null; return Features.Replay.ReplayReadOperation.Start(path); }
     public static bool LoadFromCloud(out ReplayData data,string path,out string error,out bool lost,ReplayData decoded=null) { data=decoded??new();error="";lost=Lost;return true; }
 }
+}
 static class Status { public static string Keys=""; public static void Say(string key,string detail=null) { Keys+=key+";"; } public static void Warn(string key,string detail=null) { Keys+=key+";"; } }
-static class Debug { public static void LogWarning(string text) { } public static void LogError(string text) {} }
+static class Debug { public static void Log(string text) { } public static void LogWarning(string text) { } public static void LogError(string text) {} }
 """;
 
     private const string CloudFixture = """

@@ -274,10 +274,14 @@ public static class LifecycleFixture
         Frame();
         Check(audio.Attempts == 0 && File.Deletes == 0 && !data.KeybdSoundStartTick.HasValue && recordedFrames == 1,
             "LC02 旧录音清理期间不删临时音频、不起录，按键仍记录");
+        bool blockedRequest = data.KeybdSoundRequested;
+        data = new ReplayData();
         audio.cleanupPending = false;
         audio.NextSucceeds = false;
         Frame();
         bool retry = audio.Attempts == 1 && !data.KeybdSoundStartTick.HasValue && recordedFrames == 2;
+        Check(blockedRequest && data.KeybdSoundRequested && Warnings.Count == 0,
+            "LC-KEYBD-REQUEST 旧录音清理或新设备起录失败时，首次请求即登记，保留短局保存提示");
         int deleted = File.Deletes;
         Frame();
         Check(audio.Attempts == 1 && File.Deletes == deleted && recordedFrames == 3,
@@ -563,7 +567,7 @@ public static class LifecycleFixture
     }
 }
 
-class ReplayData { public List<KeyEvent> KeyEvents = new List<KeyEvent>(); public double? KeybdSoundStartTick; public string SceneName; public int? CheckpointsUsed, StartTile, EndTile; public double? PercentXacc; }
+class ReplayData { public List<KeyEvent> KeyEvents = new List<KeyEvent>(); public double? KeybdSoundStartTick; public bool KeybdSoundRequested; public string SceneName; public int? CheckpointsUsed, StartTile, EndTile; public double? PercentXacc; }
 __KEY_EVENT__
 class Info { public int[] JudgmentCounts = new int[1]; public double PercentXacc, Xacc, CrossXacc, CrossAccuracy; }
 static class KeySoundPlayer { public static void Pump(double position, scrConductor conductor) { } }
@@ -601,6 +605,7 @@ class scnEditor
     }
 }
 static class Application { public static bool isFocused = true, runInBackground; public static int targetFrameRate; }
+static class RenderOverlayCapture { public static void PrimeAnchor() { } }
 static class QualitySettings { public static int vSyncCount; }
 static class Time { public static int captureFramerate; public static double RealTime; public static double unscaledTime => UnscaledDeltaPin.Installed ? UnscaledDeltaPin.Base : RealTime; }
 static class UnscaledDeltaPin { public static bool Installed, DspInstalled; public static double Base; public static void Install(int fps) { Base = Time.RealTime; Installed = true; } public static void InstallDsp() { DspInstalled = true; } public static void Uninstall() { Installed = DspInstalled = false; } }

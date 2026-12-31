@@ -122,6 +122,7 @@ namespace SpectreReplay.Ui
 
         private void OnDisable()
         {
+            UiStartupTiming.Reset();
             EndWindowGesture();
             foreach (var icon in _menuIcons.Values)
                 if (icon != null) Destroy(icon);
@@ -159,6 +160,8 @@ namespace SpectreReplay.Ui
             if (open)
             {
                 if (_open || VideoRender.CapturesWholeScreen) return;
+                UiStartupTiming.Begin(Time.frameCount);
+                long openStarted = UiStartupTiming.Start();
                 var host = Main.Loader;
                 if (host != null && host.HasNativeSettingsWindow && host.NativeSettingsWindowOpen)
                 {
@@ -173,7 +176,10 @@ namespace SpectreReplay.Ui
                 _windowed = AppearanceSettings.Windowed;
                 PrepareWindowLayout();
                 LogWindowOpened();
+                long inputStarted = UiStartupTiming.Start();
                 BlockScreen();
+                UiStartupTiming.End(UiStartupTiming.Phase.InputBlock, inputStarted);
+                UiStartupTiming.End(UiStartupTiming.Phase.Open, openStarted);
             }
             else if (_open)
             {
@@ -314,6 +320,8 @@ namespace SpectreReplay.Ui
         private void Update()
         {
             if (_instance != this) return;
+            string startup = UiStartupTiming.Collect(Time.frameCount);
+            if (startup != null) Debug.Log(startup);
             LogPhysicalPointerOnUpdate();
             if (_closeForRender || ((_open || _closing) && VideoRender.CapturesWholeScreen))
             {
@@ -412,7 +420,9 @@ namespace SpectreReplay.Ui
                 // 沿用游戏编辑器的本地化正文字体（见 RDString.LoadLevelEditorFonts），
                 // 只取普通字重的源字体，不修改游戏或其他模组的后备字体表。
                 string code = language == SystemLanguage.Chinese ? "ChineseSimplified" : language.ToString();
+                long fontStarted = UiStartupTiming.Start();
                 var asset = Resources.Load<TMPro.TMP_FontAsset>($"SourceHanSans/{code}/{code}-Normal");
+                UiStartupTiming.End(UiStartupTiming.Phase.FontAsset, fontStarted);
                 _textFont = asset == null ? null : asset.sourceFontFile;
                 _warmGlyphs = _textFont != null;
             }
@@ -433,7 +443,12 @@ namespace SpectreReplay.Ui
             if (_closeForRender || VideoRender.CapturesWholeScreen) return;
             if (!_open && !_closing) return;
             LogRootPointerEvent();
+            bool startupRepaint = Event.current.type == EventType.Repaint;
+            var startupPhase = startupRepaint ? UiStartupTiming.Phase.Repaint : UiStartupTiming.Phase.Layout;
+            long drawStarted = UiStartupTiming.Start();
+            long backdropStarted = startupRepaint ? UiStartupTiming.Start() : 0;
             if (Event.current.type == EventType.Repaint) _glass = LiveBackdrop.Capture();
+            UiStartupTiming.End(UiStartupTiming.Phase.Background, backdropStarted);
             if (_open && Event.current.type == EventType.Layout && _windowed != AppearanceSettings.Windowed)
             {
                 _windowed = AppearanceSettings.Windowed;
@@ -468,9 +483,12 @@ namespace SpectreReplay.Ui
                     GUI.matrix *= Matrix4x4.Translate(new Vector3(0f, (1f - opacity) * 18f, 0f));
                 var e = Event.current;
                 bool escapeDown = _open && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape;
+                long skinStarted = UiStartupTiming.Start();
                 var textSkin = WindowSkin(skin);
+                UiStartupTiming.End(UiStartupTiming.Phase.FontSkin, skinStarted);
                 if (textSkin != skin) GUI.skin = textSkin;
                 GUI.Window(0x53524D, _panelRect, DrawFadingWindow, GUIContent.none, GUIStyle.none);
+                if (startupRepaint) UiStartupTiming.Painted();
                 if (e.type == EventType.Repaint && !_presented) _presented = true;
                 if (escapeDown)
                 {
@@ -480,6 +498,7 @@ namespace SpectreReplay.Ui
             }
             finally
             {
+                UiStartupTiming.End(startupPhase, drawStarted);
                 Gui.WindowOpacity = previousOpacity;
                 Gui.ViewportOverride = null;
                 if (GUI.skin != skin) GUI.skin = skin;
@@ -549,8 +568,15 @@ namespace SpectreReplay.Ui
                     _warmGlyphs = false;
                     Loc.LayoutGlyphs = new HashSet<uint>();
                 }
+                long controlsStarted = UiStartupTiming.Start();
                 DrawWindow(id);
-                if (warm) WarmVisibleGlyphs(Loc.LayoutGlyphs);
+                UiStartupTiming.End(UiStartupTiming.Phase.Controls, controlsStarted);
+                if (warm)
+                {
+                    long glyphStarted = UiStartupTiming.Start();
+                    WarmVisibleGlyphs(Loc.LayoutGlyphs);
+                    UiStartupTiming.End(UiStartupTiming.Phase.Glyphs, glyphStarted);
+                }
             }
             finally
             {

@@ -316,20 +316,20 @@ public static class Fixture
         {
             SpectreState.PrevKeyState = new byte[256]; SpectreState.CurrKeyState = new byte[256];
             SpectreState.data = new ReplayData(); SpectreState.is_recording = true;
-            Application.isFocused = true; SkyHook.AsyncInputManager.isActive = true;
+            Application.isFocused = true; AsyncInputManager.isActive = true;
             AudioSettings.dspTime = 10;
             ADOBase.conductor = new scrConductor();
             AsyncKeyRecorder.BeginRecording();
             AsyncKeyRecorder.OnKeyUpdated(new SkyHook.SkyHookEvent(65, true));
             AsyncKeyRecorder.FlushFrame();
             if (gap % 2 == 0) Application.isFocused = false;
-            else SkyHook.AsyncInputManager.isActive = false;
+            else AsyncInputManager.isActive = false;
             if (gap >= 2) ADOBase.conductor = null;
             AsyncKeyRecorder.OnKeyUpdated(new SkyHook.SkyHookEvent(65, false));
             AsyncKeyRecorder.OnKeyUpdated(new SkyHook.SkyHookEvent(66, true));
             AsyncKeyRecorder.FlushFrame();
             bool discarded = PendingCount() == 0 && SpectreState.data.KeyEvents.Count == 1;
-            Application.isFocused = true; SkyHook.AsyncInputManager.isActive = true;
+            Application.isFocused = true; AsyncInputManager.isActive = true;
             if (gap >= 2)
             {
                 AsyncKeyRecorder.FlushFrame();
@@ -663,8 +663,8 @@ namespace SkyHook
         internal static Action ReadHook;
         internal long GetTimeInTicks() { ReadHook?.Invoke(); return ticks; }
     }
-    static class AsyncInputManager { internal static bool isActive = true; }
 }
+static class AsyncInputManager { internal static bool isActive = true; }
 class Song { public double pitch = 1; }
 class scrConductor { public Song song = new Song(); public double dspTimeSong = 10, addoffset, songposition_minusi = 1; public static double calibration_i; }
 class scrController

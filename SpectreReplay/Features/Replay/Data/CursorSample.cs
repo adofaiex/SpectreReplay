@@ -7,10 +7,16 @@
 /// </summary>
 public class CursorSample
 {
+    internal const int EncodedBytes = sizeof(double) + 2 * sizeof(float);
+
     /// <summary>采样时刻的歌曲位置（songposition_minusi，倒计时期间为负）。</summary>
     public double SongPosition;
 
     public float X;
 
     public float Y;
+
+    // 写新轨迹与读取旧的超长轨迹使用同一抽样位置。首尾都在，乘法先升为 long。
+    internal static int SourceIndex(int index, int sourceCount, int keptCount)
+        => sourceCount == keptCount ? index : (int)((long)index * (sourceCount - 1) / (keptCount - 1));
 }

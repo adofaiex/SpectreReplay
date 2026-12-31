@@ -76,6 +76,8 @@ internal static class VideoRender
     internal static Snapshot Current { get; } = new Snapshot();
     internal static VideoRenderJob Job { get; private set; }
     internal static bool Active => Job != null;
+    // 交还游戏后作业仍可查询和取消，游戏输入与画面补丁应立即放行。
+    internal static bool ControlsGame => Active && Job.ControlsGame;
     // 准备/等待起跑也占用这份回放；进入合成后已不再消费输入，允许换装且正常消费不自取消。
     internal static bool ReplayInputInUse => (Active && CurrentPhase != Phase.Finalizing) || CpuRetryPending;
     internal static bool CapturesWholeScreen => Job?.CapturesWholeScreen == true;

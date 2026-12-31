@@ -91,7 +91,7 @@ internal static class Patch_VideoLockAsyncAngle
 {
     [SpectrePatch(typeof(AsyncInputUtils), nameof(AsyncInputUtils.AdjustAngle), PatchType.Prefix)]
     internal static bool Prefix()
-        => !VideoRender.Active;
+        => !VideoRender.ControlsGame;
 }
 
 // ——— scrConductor.StartMusic 推迟 ————————————————————————
@@ -182,7 +182,7 @@ internal static class Patch_VideoHideHitText
 {
     [SpectrePatch(typeof(scrHitTextManager), nameof(scrHitTextManager.ShowHitText), PatchType.Prefix)]
     internal static bool Prefix()
-        => !(VideoRender.Active && VideoRender.CurrentSurface == VideoSurface.CleanCamera);
+        => !(VideoRender.ControlsGame && VideoRender.CurrentSurface == VideoSurface.CleanCamera);
 }
 
 // ——— scnEditor.RemakePath ————————————————————————————————
@@ -291,7 +291,7 @@ internal static class UnscaledDeltaPin
             // 安装前读原始基值（此时 getter 尚未被替换）
             baseUnscaled = Time.unscaledTime;
             baseRealtime = Time.realtimeSinceStartup;
-            virtualElapsed = 0.0;
+            System.Threading.Volatile.Write(ref virtualElapsed, 0.0);
             // 帧率快照由调用方显式传入：安装点（SaveGlobalState）先于
             // captureFramerate 设置，读 Time.captureFramerate 只会拿到上一局的
             // 残值（通常 0 → 60），自定义帧率下 unscaled 虚拟时钟就会走错步长。
@@ -340,15 +340,15 @@ internal static class UnscaledDeltaPin
     internal static void TickFrame()
     {
         if (!backpressurePaused)
-            virtualElapsed += 1.0 / armedFps;
+            System.Threading.Volatile.Write(ref virtualElapsed, virtualElapsed + 1.0 / armedFps);
     }
 
     // 供 RenderClock 时间源 Transpiler 复用：unscaled 绝对时间只有一个权威实现。
     // 否则"Transpiler 用 dsp 锚点"与"原生 detour 用 unscaled 基值"会形成两套虚拟时钟，
     // 同一帧内游戏读到的 unscaled 时间取决于调用点，产生难以定位的分叉。
     internal static bool Installed => detours.Count > 0;
-    internal static double CurrentUnscaledD => baseUnscaled + virtualElapsed;
-    internal static float CurrentUnscaledF => (float)(baseUnscaled + virtualElapsed);
+    // 主线程每帧只写一次，JRP 的显示线程也会读取，32 位进程同样要原子发布 double。
+    internal static double CurrentUnscaledD => baseUnscaled + System.Threading.Volatile.Read(ref virtualElapsed);
     internal static float CurrentDelta => backpressurePaused ? 0f : 1f / armedFps;
 
     // 捕获就绪时调用一次：把 AudioSettings.dspTime getter 钉到虚拟时钟。

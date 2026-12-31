@@ -47,6 +47,25 @@ public class Replay
     /// 的 0.9875^n 惩罚次数，见 <see cref="ReplayData.CheckpointsUsed"/>。
     /// </summary>
     public int? CheckpointsUsed { get; set; }
+    /// <summary>起录时已使用的检查点次数。旧文件缺段时为 null。</summary>
+    public int? StartCheckpointsUsed { get; set; }
+    /// <summary>起录时的练习长度。null 表示未知，0 表示明确未开启练习。</summary>
+    public int? PracticeLength { get; set; }
+
+    // 修改键盘音偏好会重编码原文件。未识别的尾部按原字节附回，不猜测段长。
+    internal ArraySegment<byte> UnknownTail { get; set; }
+
+    internal static void ValidatePracticeLength(int startTile, int length)
+    {
+        // r152 先用 int 计算起点加长度，再按谱面末砖截短。
+        if (length < 0 || (long)startTile + length > int.MaxValue)
+            throw new System.IO.InvalidDataException($"Invalid practice length {length} for start tile {startTile}");
+    }
+
+    internal static void ValidateStartCheckpointsUsed(int count)
+    {
+        if (count < 0) throw new System.IO.InvalidDataException($"Negative initial checkpoint count: {count}");
+    }
 
     public class StableHashes
     {

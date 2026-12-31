@@ -272,6 +272,7 @@ namespace UnityEngine.SceneManagement { public struct Scene { public string name
 namespace VideoRender { public static class VideoRender { public static bool ReplayInputInUse; } }
 public static class GCS { public static int checkpointNum; public static bool speedTrialMode,practiceMode,editorQuickPitchedPlaying; public static float currentSpeedTrial=1f,nextSpeedRun=1f; }
 public static class SpectreState { public static bool PlayMode=true, is_playing; public static ReplayData data=new ReplayData(); }
+public static class OpenReplayLevel { public static void ApplyGameStart(scnGame game, ref int seqID) { } }
 public static class Settings { public static bool ReplayOn=true; }
 public static class MainThread { public static void Defer(Action action) { action(); } }
 public class scnGame {

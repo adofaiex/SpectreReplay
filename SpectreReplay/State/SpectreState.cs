@@ -51,6 +51,164 @@ public static class SpectreState
     /// </summary>
     internal static class OpenReplayLevel
     {
+        private static int requestId;
+        private sealed class GameRequest
+        {
+            internal ReplayData Replay;
+            internal int Generation;
+            internal string CustomPath;
+            internal float Speed;
+            internal bool ProgressChecked;
+            internal scnGame Target;
+            internal int? StartTile;
+        }
+
+        private static GameRequest pendingGame;
+
+        // 原生编辑器可能延迟或取消跳转。确认前不改 GCS，也不停止旧场景的录制。
+        private static void ConfirmOpen(Action open)
+        {
+            var replay = data;
+            if (!PlayMode || replay == null) return;
+            int generation = replay.RecordingGeneration;
+            CancelPending();
+            int request = requestId;
+            var editor = ADOBase.editor;
+            void Continue()
+            {
+                if (!Main.IsEnabled || !PlayMode || request != requestId || !ReferenceEquals(replay, data)
+                    || generation != replay.RecordingGeneration || !ReferenceEquals(editor, ADOBase.editor)) return;
+                // r152 保存失败后仍会调用 quitLevelAction。主动放弃也会抵达这里，
+                // 所以只在 SaveAndQuit 调用栈内检查未保存标志。
+                if (editor != null && AccessTools.Property(typeof(scnEditor), "unsavedChanges")?.GetValue(editor) is not false
+                    && (ReferenceEquals(editor, Patch_ReplayEditorSave.Saving)
+                        || !SpectrePatchHub.IsApplied(typeof(Patch_ReplayEditorSave))))
+                {
+                    CancelPending();
+                    Debug.LogWarning("[SpectreReplay] 编辑器保存未完成，取消打开回放关卡");
+                    TriggerMessage(Ui.Loc.T("playback.openlevel.unsaved"), type: NotifType.Warning);
+                    return;
+                }
+                PlayActions.StopPlaying();
+                PlayActions.StopRecording();
+                if (!PlayMode || !ReferenceEquals(replay, data) || request != requestId
+                    || generation != replay.RecordingGeneration) return;
+                try { open(); }
+                catch (Exception ex)
+                {
+                    CancelPending();
+                    Debug.LogWarning("[SpectreReplay] 打开回放关卡失败：" + ex.Message);
+                    TriggerMessage(Ui.Loc.T("playback.openlevel.failed"), type: NotifType.Warning);
+                }
+            }
+            if (editor == null) Continue();
+            else
+            {
+                Ui.ModernSettingsWindow.Close();
+                editor.CheckUnsavedChanges(Continue);
+            }
+        }
+
+        private static void PrepareGame(string customPath)
+        {
+            float speed = data.SpeedTrailMode == true ? (float)(data.SpeedTrail ?? 1.0) : 1f;
+            if (!(speed > 0f) || float.IsInfinity(speed))
+                throw new InvalidOperationException("Invalid recorded speed");
+
+            // 切场时先按普通关初始化。换回放、取消或读谱失败均不应把录像倍率带入下一局。
+            ResetGameStart();
+            GCS.speedTrialModeBeforePractice = false;
+            GCS.speedRunBeforePractice = 1f;
+            GCS.checkpointBeforePractice = 0;
+            GCS.previousScene = "scnGame";
+            GCS.customLevelId = null;
+            pendingGame = new GameRequest
+            {
+                Replay = data, Generation = data.RecordingGeneration, CustomPath = customPath, Speed = speed
+            };
+        }
+
+        private static void ResetGameStart()
+        {
+            GCS.practiceMode = GCS.speedTrialMode = false;
+            GCS.currentSpeedTrial = GCS.nextSpeedRun = 1f;
+            GCS.checkpointNum = 0;
+        }
+
+        private static bool IsCurrentGameRequest => pendingGame != null && PlayMode && ReferenceEquals(pendingGame.Replay, data)
+            && pendingGame.Generation == data.RecordingGeneration;
+
+        // 官方 Boss 的 Awake 会读上次存档并覆盖起点。只在直达同一份录像时跳过该次恢复。
+        internal static bool ConsumeOfficialRequest()
+        {
+            if (!IsCurrentGameRequest || pendingGame.ProgressChecked || pendingGame.CustomPath != null) return false;
+            pendingGame.ProgressChecked = true;
+            return data.InternalLevelName == GCS.internalLevelName;
+        }
+
+        // 直达只属于下一次加载。改开另一谱时失效，之后手动打开同路径也不再接管。
+        internal static void BeginGameLoad(scnGame game, string levelPath)
+        {
+            if (pendingGame == null) return;
+            string customPath = pendingGame.CustomPath;
+            bool matches = customPath == null
+                ? pendingGame.Replay.InternalLevelName == GCS.internalLevelName && levelPath == GCS.internalLevelName
+                : GCS.internalLevelName == null && ReplayAnalyzer.PathsEqual(customPath, levelPath);
+            if (IsCurrentGameRequest && matches && ADOBase.editor == null) pendingGame.Target = game;
+            else CancelPending();
+        }
+
+        // RemakePath(false) 已建好实际砖表，随后的 ApplyEventsToFloors 即将使用歌曲音高。
+        // 越界时让新关保持普通速度和第 0 砖，交给开播校验拒播。
+        internal static void PrepareGamePath(scnGame game)
+        {
+            if (!IsCurrentGameRequest || !ReferenceEquals(game, pendingGame.Target)) return;
+            int startTile = Math.Max(0, data.StartTile ?? 0);
+            int count = ADOBase.lm.listFloors.Count;
+            if (startTile >= count)
+            {
+                Debug.LogWarning($"[SpectreReplay] 回放起点 {startTile} 超出当前谱面 {count} 砖");
+                CancelPending();
+                return;
+            }
+
+            pendingGame.StartTile = startTile;
+            bool scaled = data.SpeedTrailMode == true;
+            float speed = pendingGame.Speed;
+            // 老文件共用速度标志。非零起点按练习处理，EndTile 只是停录位置，不能据此放置过关门。
+            GCS.practiceMode = data.PracticeLength.HasValue ? data.PracticeLength > 0 : scaled && startTile > 0;
+            GCS.speedTrialMode = scaled && !GCS.practiceMode;
+            GCS.currentSpeedTrial = speed;
+            GCS.nextSpeedRun = speed;
+            if (GCS.practiceMode)
+                GCS.practiceLength = Math.Min(data.PracticeLength ?? int.MaxValue, count - 1 - startTile);
+            if (speed != 1f) ADOBase.conductor.SetupConductorWithLevelData(game.levelData);
+        }
+
+        internal static void ApplyGameStart(scnGame game, ref int seqID)
+        {
+            if (!IsCurrentGameRequest || !ReferenceEquals(game, pendingGame.Target)
+                || pendingGame.StartTile is not int startTile) return;
+            pendingGame = null;
+            seqID = GCS.checkpointNum = startTile;
+            // Start() 会清零，Play() 则立即缓存。失败动作还会再加一次，优先还原录制起始次数。
+            scrController.checkpointsUsed = Math.Max(0, data.StartCheckpointsUsed ?? data.CheckpointsUsed
+                ?? (GCS.practiceMode ? 1 : 0));
+        }
+
+        internal static void FinishGameLoad(scnGame game)
+        {
+            // 正常加载已在 Play 消费请求，解析失败或读文件抛错时则不会经过 Play。
+            if (pendingGame != null && ReferenceEquals(pendingGame.Target, game)) CancelPending();
+        }
+
+        internal static void CancelPending()
+        {
+            requestId++;
+            if (pendingGame?.StartTile != null) ResetGameStart();
+            pendingGame = null;
+        }
+
         /// <summary>
         /// 跳到回放录自的关卡。<paramref name="editorReplay"/> 为真时走编辑器。
         ///
@@ -59,23 +217,21 @@ public static class SpectreState
         /// </summary>
         internal static void Go(string levelPath, bool editorReplay)
         {
-            if (string.IsNullOrEmpty(levelPath))
-            {
-                return;
-            }
-            // 跳转前必须停掉正在跑的录制/回放：否则旧场景的协程会带着
-            // 旧状态跨场景活下来，在新关卡里继续注入按键。
-            PlayActions.StopPlaying();
-            PlayActions.StopRecording();
+            if (string.IsNullOrEmpty(levelPath)) return;
+            ConfirmOpen(() => OpenCustom(levelPath, editorReplay));
+        }
 
-            int startTile = data != null && data.StartTile is int stv
-                ? Math.Max(0, stv) : 0;
+        private static void OpenCustom(string levelPath, bool editorReplay)
+        {
+            int startTile = Math.Max(0, data.StartTile ?? 0);
 
             if (editorReplay)
             {
                 // 编辑器：让编辑器加载完自己打开这个谱面，并把选中砖定位到起点。
                 // SelectFloor 是异步的（谱面加载要几帧），所以用协程等就绪。
+                var previous = ADOBase.editor;
                 scnEditor.levelToOpenOnLoad = levelPath;
+                GCS.customLevelId = null;
                 GCS.sceneToLoad = "scnEditor";
                 GCS.checkpointNum = startTile;
                 // 只从非关卡场景进来时才清掉试玩/练习标记——上游原样保留这个判断：
@@ -86,24 +242,18 @@ public static class SpectreState
                     GCS.practiceMode = false;
                 }
                 ADOBase.loader.LoadSceneWithTransition(WipeDirection.StartsFromRight);
-                MainThread.StartCoroutine(SelectEditorFloorWhenReady(startTile));
+                MainThread.StartCoroutine(SelectEditorFloorWhenReady(previous, levelPath, startTile, requestId, data));
             }
             else
             {
-                GCS.checkpointNum = startTile;
-                GCS.previousScene = "scnGame";
-                if (data != null && data.SpeedTrailMode is bool stm)
-                {
-                    GCS.speedTrialMode = stm;
-                    if (stm && data.SpeedTrail is double st)
-                    {
-                        GCS.currentSpeedTrial = (float)st;
-                    }
-                }
+                // 单谱入口不能继承官方关名或自制世界中的选关索引。
+                PrepareGame(levelPath);
+                GCS.internalLevelName = null;
+                GCS.customLevelIndex = 0;
                 scrController controller = scrController.instance;
                 if (controller != null)
                 {
-                    // 已经在关卡里：直接换谱面，不重载场景（更快，也不闪白）
+                    // 交给游戏的自制谱加载入口完成场景转换。
                     controller.LoadCustomLevel(levelPath);
                 }
                 else
@@ -162,42 +312,31 @@ public static class SpectreState
                 return;
             }
 
-            // 与 Go() 同理：跳转前必须停掉录制/回放，否则旧场景的协程会带着
-            // 旧状态跨场景活下来，在新关卡里继续注入按键。
-            PlayActions.StopPlaying();
-            PlayActions.StopRecording();
-
-            int startTile = data.StartTile is int stv
-                ? Math.Max(0, stv) : 0;
-
-            GCS.checkpointNum = startTile;
-            GCS.previousScene = "scnGame";
-            // 官方关卡：**清掉**自制谱路径，只留 internalLevelName 这一条路。
-            // 这两个字段是 scnGame.Update 里二选一的两边，同时有值会打架。
-            GCS.customLevelPaths = null;
-            GCS.loadCustomFromBundle = false;
-            GCS.internalLevelName = internalName;
-            if (data.SpeedTrailMode is bool stm)
+            ConfirmOpen(() =>
             {
-                GCS.speedTrialMode = stm;
-                if (stm && data.SpeedTrail is double st)
-                {
-                    GCS.currentSpeedTrial = (float)st;
-                }
-            }
-            GCS.sceneToLoad = "scnGame";
-            scrController.deaths = 0;
-            ADOBase.loader.LoadSceneWithTransition(WipeDirection.StartsFromRight);
-            Debug.Log("[SpectreReplay] open replay official level: " + internalName
-                + " (startTile=" + startTile + ")");
+                int startTile = Math.Max(0, data.StartTile ?? 0);
+                PrepareGame(null);
+                GCS.customLevelPaths = null;
+                GCS.loadCustomFromBundle = false;
+                GCS.internalLevelName = internalName;
+                GCS.sceneToLoad = "scnGame";
+                scrController.deaths = 0;
+                ADOBase.loader.LoadSceneWithTransition(WipeDirection.StartsFromRight);
+                Debug.Log("[SpectreReplay] open replay official level: " + internalName
+                    + " (startTile=" + startTile + ")");
+            });
         }
 
-        private static System.Collections.IEnumerator SelectEditorFloorWhenReady(int floor)
+        private static System.Collections.IEnumerator SelectEditorFloorWhenReady(scnEditor previous,
+            string levelPath, int floor, int request, ReplayData replay)
         {
             for (int i = 0; i < 1800; i++)
             {
+                if (!PlayMode || request != requestId || !ReferenceEquals(replay, data)) yield break;
                 scnEditor editor = ADOBase.editor;
-                if (editor != null && !editor.isLoading
+                if (editor != null && !ReferenceEquals(editor, previous) && !editor.isLoading
+                    && string.IsNullOrEmpty(scnEditor.levelToOpenOnLoad) && editor.customLevel != null
+                    && ReplayAnalyzer.PathsEqual(levelPath, editor.customLevel.levelPath)
                     && editor.floors != null && editor.floors.Count > floor)
                 {
                     // cameraJump 必须 true：这是交互式定位，镜头要跟到起始砖。
@@ -538,6 +677,7 @@ public static class SpectreState
             catch (Exception ex) { Debug.LogWarning("[SpectreReplay] WAV cleanup: " + ex.Message); }
         }
         var snapshot = data.SnapshotForSave();
+        snapshot.KeybdSoundRequested &= Settings.KeybdSoundRecordActive;
         snapshot.FileName ??= CreateFileName();
         string safeName = retry ? snapshot.FileName : CreateFileName(safe_mode: true);
         bool noEncryption = debug_no_encryption;

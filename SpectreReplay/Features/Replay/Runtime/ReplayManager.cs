@@ -84,9 +84,7 @@ internal static class ReplayManager
                 error = "changed";
                 return false;
             }
-            Replay replay = ReplayDecoder.Decode(payload);
-            replay.KeybdPrefs = replayData.KeybdPrefs;
-            byte[] encoded = ReplayEncoder.Encode(replay);
+            byte[] encoded = ReplayEncoder.RewriteKeybdPrefs(payload, replayData.KeybdPrefs);
             byte[] bytes = noEncryption ? encoded : ReplayCrypto.Encrypt(encoded);
             if (bytes == null)
             {

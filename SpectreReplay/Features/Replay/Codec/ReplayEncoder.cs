@@ -9,6 +9,10 @@ internal static class ReplayEncoder
 {
     public static byte[] Encode(Replay replay)
     {
+        // 按键与判定不能抽样。超过读取器上限时在发布文件前明确失败。
+        if (replay.KeyEvents.Count > ReplayConstants.MaxRecords || replay.HitSnapshots.Count > ReplayConstants.MaxRecords)
+            throw new InvalidDataException($"Too many replay records: keys={replay.KeyEvents.Count}, hits={replay.HitSnapshots.Count}, limit={ReplayConstants.MaxRecords}");
+
         using var ms = new MemoryStream();
         using (var writer = new BinaryWriter(ms))
         {
@@ -19,32 +23,83 @@ internal static class ReplayEncoder
             WriteStr(writer, replay.EndTime?.ToString("O") ?? "");
             WriteKeyEvents(writer, replay.KeyEvents);
             WriteHitSnapshots(writer, replay.HitSnapshots);
-            // 尾部可选段：空轨迹也写（count=0），布局恒定；旧构建读到即止、不受影响
-            WriteCursorTrack(writer, replay.CursorTrack);
-            // 键盘音段**必须**在指针轨迹之后：它是「更晚出现的尾部段」，
-            // 旧构建读完 CursorTrack 就返回，因而完全不会读到这一段。
-            // 没有音频时不写——省 32 字节头，也让「有没有声音」在文件里
-            // 只有一种表示（段不存在），而不是「段存在但长度为 0」两种。
-            WriteKeybdAudio(writer, replay.KeybdAudio);
-            // 播放覆盖段必须排在键盘音之后：它是更晚出现的尾部段，旧构建连
-            // 音频段都读不到，因而绝不会读到它。没有覆盖值时一个字节都不写——
-            // 与音频段同一约定（「段不存在」就是「没有覆盖值」）。
-            WriteKeybdPrefs(writer, replay.KeybdPrefs);
-            // 结构校验段排在覆盖段之后：更晚出现的尾部段，旧构建读不到。
-            // 没有值时（旧数据容器）一个字节都不写——「段不存在」就是
-            // 「这份回放没有结构校验」，播放侧跳过比对。
-            WriteStructureHash(writer, replay.StructureHash);
-            // 稳定哈希段排在结构校验段之后：更晚出现的尾部段。四个稳定哈希
-            // 都在才算在场（录制时一起算出），缺任一则整段不写——「段缺席」
-            // 就是「回落旧字段比较」，两种表示不并存。
-            WriteHashesV2(writer, replay.HashesV2);
-            // 检查点次数段排在稳定哈希段之后：更晚出现的尾部段。没有值时
-            // 一个字节都不写——「段不存在」就是「不知道」，显示不乘惩罚。
-            WriteCheckpointsUsed(writer, replay.CheckpointsUsed);
+            long tailStart = ms.Position;
+            int count = Math.Min(replay.CursorTrack.Count, ReplayConstants.MaxRecords);
+            WriteTail(writer, replay, count);
+            long excess = ms.Length - ReplayCompression.MaxDecompressed;
+            if (excess > 0)
+            {
+                // 各段均合法时总量仍可能超标。只减少轨迹样本，按实际尾段大小给音频和偏好留位。
+                int dropped = (int)((excess + CursorSample.EncodedBytes - 1) / CursorSample.EncodedBytes);
+                if (count - dropped < 2)
+                    throw new InvalidDataException("Replay payload exceeds the decompressed size limit");
+                ms.SetLength(tailStart);
+                WriteTail(writer, replay, count - dropped);
+            }
         }
+        return ReplayCompression.Compress(ms.ToArray());
+    }
 
-        var compressed = ReplayCompression.Compress(ms.ToArray());
-        return compressed;
+    // 播放时可对旧轨迹抽样，修改键盘音偏好时必须逐字节保留原轨迹和其余各段。
+    internal static byte[] RewriteKeybdPrefs(byte[] payload, KeybdPrefs prefs)
+    {
+        ReplayDecoder.DecodeWithPrefsRange(payload, out var previous);
+        using var section = new MemoryStream();
+        using (var writer = new BinaryWriter(section))
+            WriteKeybdPrefs(writer, prefs);
+        byte[] replacement = section.ToArray();
+        byte[] original = previous.Array;
+        int length = original.Length - previous.Count + replacement.Length;
+        if (length > ReplayCompression.MaxDecompressed)
+            throw new InvalidDataException("Keyboard preferences would exceed the replay size limit");
+
+        var updated = new byte[length];
+        int suffix = previous.Offset + previous.Count;
+        Buffer.BlockCopy(original, 0, updated, 0, previous.Offset);
+        Buffer.BlockCopy(replacement, 0, updated, previous.Offset, replacement.Length);
+        Buffer.BlockCopy(original, suffix, updated, previous.Offset + replacement.Length, original.Length - suffix);
+        return ReplayCompression.Compress(updated);
+    }
+
+    private static void WriteTail(BinaryWriter writer, Replay replay, int cursorCount)
+    {
+        WriteCursorTrack(writer, replay.CursorTrack, cursorCount);
+        // 键盘音段**必须**在指针轨迹之后：它是「更晚出现的尾部段」，
+        // 旧构建读完 CursorTrack 就返回，因而完全不会读到这一段。
+        // 没有音频时不写——省 32 字节头，也让「有没有声音」在文件里
+        // 只有一种表示（段不存在），而不是「段存在但长度为 0」两种。
+        WriteKeybdAudio(writer, replay.KeybdAudio);
+        // 播放覆盖段必须排在键盘音之后：它是更晚出现的尾部段，旧构建连
+        // 音频段都读不到，因而绝不会读到它。没有覆盖值时一个字节都不写——
+        // 与音频段同一约定（「段不存在」就是「没有覆盖值」）。
+        WriteKeybdPrefs(writer, replay.KeybdPrefs);
+        // 结构校验段排在覆盖段之后：更晚出现的尾部段，旧构建读不到。
+        // 没有值时（旧数据容器）一个字节都不写——「段不存在」就是
+        // 「这份回放没有结构校验」，播放侧跳过比对。
+        WriteStructureHash(writer, replay.StructureHash);
+        // 稳定哈希段排在结构校验段之后：更晚出现的尾部段。四个稳定哈希
+        // 都在才算在场（录制时一起算出），缺任一则整段不写——「段缺席」
+        // 就是「回落旧字段比较」，两种表示不并存。
+        WriteHashesV2(writer, replay.HashesV2);
+        // 检查点次数段排在稳定哈希段之后：更晚出现的尾部段。没有值时
+        // 一个字节都不写——「段不存在」就是「不知道」，显示不乘惩罚。
+        WriteCheckpointsUsed(writer, replay.CheckpointsUsed);
+        if (replay.PracticeLength is int length)
+        {
+            Replay.ValidatePracticeLength(replay.Metadata.StartTile, length);
+            writer.Write(ReplayConstants.MagicPracticeLength);
+            writer.Write(ReplayConstants.PracticeLengthVersion);
+            writer.Write(length);
+        }
+        if (replay.StartCheckpointsUsed is int initialCount)
+        {
+            Replay.ValidateStartCheckpointsUsed(initialCount);
+            writer.Write(ReplayConstants.MagicStartCheckpointsUsed);
+            writer.Write(ReplayConstants.StartCheckpointsUsedVersion);
+            writer.Write(initialCount);
+        }
+        var tail = replay.UnknownTail;
+        if (tail.Count > 0) writer.Write(tail.Array, tail.Offset, tail.Count);
     }
 
     private static void WriteMetadata(BinaryWriter w, Replay.ReplayMetadata m)
@@ -129,13 +184,15 @@ internal static class ReplayEncoder
         }
     }
 
-    private static void WriteCursorTrack(BinaryWriter w, List<CursorSample> track)
+    private static void WriteCursorTrack(BinaryWriter w, List<CursorSample> track, int count)
     {
         w.Write(ReplayConstants.MagicCursorTrack);
         w.Write(ReplayConstants.CursorTrackVersion);
-        w.Write(track.Count);
-        foreach (var s in track)
+        // 长局高帧率轨迹按索引均匀抽样并保留首尾，避免成功写出读取器拒绝的条数。
+        w.Write(count);
+        for (int i = 0; i < count; i++)
         {
+            var s = track[CursorSample.SourceIndex(i, track.Count, count)];
             w.Write(s.SongPosition);
             w.Write(s.X);
             w.Write(s.Y);

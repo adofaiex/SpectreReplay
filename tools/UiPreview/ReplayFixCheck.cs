@@ -147,7 +147,7 @@ public static class RenderRepairFixture_ReplayFix
             Check(AudioClip.first == 440960 && new FileInfo(mic.LastStop.AudioPath).Length == 44 + 120 * 2,
                 "RFIX06 下一局首帧内停录跨环形缓冲末尾仍保留全部样本");
 
-            data = new ReplayData { KeybdSoundStartTick = 0 };
+            data = new ReplayData { KeybdSoundStartTick = 0, KeybdSoundRequested = true };
             is_recording = true;
             Microphone.position = 0;
             mic.StartRecording(temp, "demo");
@@ -156,7 +156,7 @@ public static class RenderRepairFixture_ReplayFix
             Frame(11025);
             DrainCleanup();
             Frame(33075);
-            bool off = !mic.IsRecording && !Microphone.active && data.KeybdSoundStartTick == null
+            bool off = !mic.IsRecording && !Microphone.active && data.KeybdSoundStartTick == null && !data.KeybdSoundRequested
                 && Directory.GetFiles(root).Length == 0;
             Settings.KeybdSoundRecordActive = true;
             bool restarted = mic.StartRecording(temp, "demo");
@@ -173,6 +173,36 @@ public static class RenderRepairFixture_ReplayFix
             mic.LastStop.SaveQueued = false;
             AudioRecorder.StopAllMicrophones();
             Check(kept && Directory.GetFiles(root).Length == 0, "RFIX05 退出仅清理未认领的独占 WAV");
+
+            Microphone.position = 0;
+            int failedReads = AudioClip.FailedReads;
+            AudioClip.FailGetData = true;
+            bool faultStarted = mic.StartRecording(temp, "demo");
+            Frame(4096);
+            string failedHash = StopAndWait();
+            var failedTake = mic.LastStop;
+            var faultField = typeof(AudioRecorder).GetField("processingFailed", BindingFlags.NonPublic | BindingFlags.Instance);
+            bool discardedFailure = faultStarted && AudioClip.FailedReads > failedReads
+                && (bool)faultField.GetValue(mic) && !mic.IsRecording && !mic.IsCleanupPending
+                && failedTake.IsCompleted && failedHash == null && failedTake.Hash == null
+                && failedTake.AudioPath == null && !File.Exists(temp)
+                && Directory.GetFiles(root).Length == 0 && !Microphone.active;
+            AudioClip.FailGetData = false;
+            Microphone.position = 0;
+            bool healthyStarted = mic.StartRecording(temp, "demo");
+            Frame(4096);
+            Microphone.position = 8192;
+            string healthyHash = StopAndWait();
+            string healthyPath = mic.LastStop.AudioPath;
+            bool healthyAfterFailure = healthyStarted && !(bool)faultField.GetValue(mic)
+                && mic.LastStop.IsCompleted && !string.IsNullOrEmpty(healthyHash)
+                && !string.IsNullOrEmpty(healthyPath) && File.Exists(healthyPath)
+                && new FileInfo(healthyPath).Length == 44 + 8192 * 2
+                && AudioRecorder.VerifyAudioFile(healthyPath, healthyHash) && !Microphone.active;
+            Check(discardedFailure && healthyAfterFailure,
+                "AUDIT-GETDATA-FALSE 读样本返回 false 进入失败态、空哈希、删除 WAV 并释放设备，下一局健康录音可完成");
+            AudioRecorder.StopAllMicrophones();
+
             Microphone.position = -1;
             Check(!mic.StartRecording(temp, "demo") && !Microphone.active && !File.Exists(temp),
                 "RFIX06 无效起点不启动录音、不占用设备");
@@ -207,6 +237,7 @@ public static class RenderRepairFixture_ReplayFix
         }
         finally
         {
+            AudioClip.FailGetData = false;
             AudioRecorder.StopAllMicrophones();
             DrainCleanup();
             Directory.Delete(root, true);
@@ -1303,9 +1334,16 @@ namespace UnityEngine
         }
         public int frequency = 44100, samples = 441000, channels = 1;
         public static int first = -1;
+        public static volatile bool FailGetData;
+        public static int FailedReads;
         public float length;
         public bool GetData(float[] buffer, int start)
         {
+            if (FailGetData)
+            {
+                System.Threading.Interlocked.Increment(ref FailedReads);
+                return false;
+            }
             if (Microphone.sampleAudio != null)
             {
                 if (start != frequency / 4 || buffer.Length != Microphone.sampleAudio.Length) return false;

@@ -61,7 +61,7 @@ namespace SpectreReplay.Ui
             int nl = trimmed.IndexOf('\n');
             string title = nl < 0 ? trimmed : trimmed.Substring(0, nl);
             string detail = nl < 0 ? "" : trimmed.Substring(nl + 1).TrimStart('\n');
-            float life = Mathf.Max(2f, seconds > 0f ? seconds : Life);
+            float life = Mathf.Max(1f, seconds > 0f ? seconds : Life);
             float now = Time.unscaledTime;
             for (int i = 0; i < Cards.Count; i++)
             {

@@ -37,14 +37,14 @@ if ($Loader -eq 'MelonLoader') {
         $modsRoot = Join-Path $gameRoot 'Mods'
     }
     $resolved = [pscustomobject]@{
-        Root = [System.IO.Path]::GetFullPath($modsRoot)
+        Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($modsRoot)
         IsValid = (Test-Path -LiteralPath (Join-Path $gameRoot 'MelonLoader') -PathType Container)
         Source = $modsRootSource
     }
 } elseif (-not [string]::IsNullOrWhiteSpace($ModsRoot)) {
     # An explicit UMM root is an operator choice. Do not silently redirect it
     # to the default game\Mods just because it is empty before this deployment.
-    $explicitRoot = [System.IO.Path]::GetFullPath($ModsRoot)
+    $explicitRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ModsRoot)
     $resolved = [pscustomobject]@{
         Root = $explicitRoot
         IsValid = (Test-SrmLooksLikeModsRoot -Path $explicitRoot)
@@ -83,10 +83,10 @@ if (-not $resolved.IsValid) {
 }
 
 $dll = Join-Path $binDir 'SpectreReplay.dll'
-if (-not (Test-Path $dll)) { throw "build output missing: $dll" }
+if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw "build output missing: $dll" }
 $loaderDllName = if ($Loader -eq 'UMM') { 'SpectreReplay.Loader.UMM.dll' } else { 'SpectreReplay.Loader.Melon.dll' }
 $loaderDll = Join-Path $loaderBinDir $loaderDllName
-if (-not (Test-Path -LiteralPath $loaderDll)) { throw "loader build output missing: $loaderDll" }
+if (-not (Test-Path -LiteralPath $loaderDll -PathType Leaf)) { throw "loader build output missing: $loaderDll" }
 
 # 游戏在跑时覆盖 dll 会失败（文件被锁），先探一下再动手
 $running = Get-Process -Name 'A Dance of Fire and Ice' -ErrorAction SilentlyContinue
@@ -112,19 +112,21 @@ New-Item -ItemType Directory -Path $modDir, $assemblyDir -Force | Out-Null
 # 不会改变任何加载行为。**别再把它当成"修了没效果"的解释**：那个现象的真因
 # 通常更朴素（dll 没覆盖成功 / 游戏没重启 / 部署到了加载器不扫描的目录，
 # 判定方法见 tools\_gameroot.ps1 开头。
-Get-ChildItem -Path $assemblyDir -Filter "$([System.IO.Path]::GetFileName($dll)).*.cache*" -ErrorAction SilentlyContinue |
+# 只允许缓存文件名使用通配符，部署目录和枚举出来的完整路径都可能带方括号。
+Get-ChildItem -LiteralPath $assemblyDir -File -Filter "$([System.IO.Path]::GetFileName($dll)).*.cache*" -ErrorAction SilentlyContinue |
     ForEach-Object {
-        Remove-Item $_.FullName -Force
+        Remove-Item -LiteralPath $_.FullName -Force
         Write-Output "removed redundant cache copy: $($_.Name)"
     }
 
-Copy-Item $dll (Join-Path $assemblyDir 'SpectreReplay.dll') -Force
-if (Test-Path (Join-Path $binDir 'SpectreReplay.pdb')) {
-    Copy-Item (Join-Path $binDir 'SpectreReplay.pdb') (Join-Path $assemblyDir 'SpectreReplay.pdb') -Force
+Copy-Item -LiteralPath $dll -Destination (Join-Path $assemblyDir 'SpectreReplay.dll') -Force
+$pdb = Join-Path $binDir 'SpectreReplay.pdb'
+if (Test-Path -LiteralPath $pdb -PathType Leaf) {
+    Copy-Item -LiteralPath $pdb -Destination (Join-Path $assemblyDir 'SpectreReplay.pdb') -Force
 }
-Copy-Item $loaderDll (Join-Path $assemblyDir $loaderDllName) -Force
+Copy-Item -LiteralPath $loaderDll -Destination (Join-Path $assemblyDir $loaderDllName) -Force
 if ($Loader -eq 'UMM') {
-    Copy-Item (Join-Path $projDir 'info.json') (Join-Path $assemblyDir 'info.json') -Force
+    Copy-Item -LiteralPath (Join-Path $projDir 'info.json') -Destination (Join-Path $assemblyDir 'info.json') -Force
 }
 
 # ffmpeg 是外部程序，没有它视频渲染会在启动编码器时直接失败。
@@ -138,12 +140,12 @@ if ($Loader -eq 'UMM') {
 # 不看目的地，模组目录里早就有的 ffmpeg.exe 也会被报成 not found（2026-11-23 实测）。
 $ownFfmpeg = Join-Path $projectRoot 'tools\ffmpeg.exe'
 if (Test-Path -LiteralPath $ownFfmpeg -PathType Leaf) {
-    Copy-Item $ownFfmpeg (Join-Path $modDir 'ffmpeg.exe') -Force
+    Copy-Item -LiteralPath $ownFfmpeg -Destination (Join-Path $modDir 'ffmpeg.exe') -Force
     Write-Output 'ffmpeg: copied from project tools/'
 } else {
     $spectreFfmpeg = Get-SrmSpectreFfmpeg -ModsRoot $ModsRoot
     if ($spectreFfmpeg) {
-        Copy-Item $spectreFfmpeg (Join-Path $modDir 'ffmpeg.exe') -Force
+        Copy-Item -LiteralPath $spectreFfmpeg -Destination (Join-Path $modDir 'ffmpeg.exe') -Force
         Write-Output "ffmpeg: copied from Spectre (read-only): $spectreFfmpeg"
     }
 }
@@ -170,7 +172,7 @@ foreach ($name in @('SpectreReplay.dll', $loaderDllName, 'SpectreReplay.pdb', 'i
 }
 if ($modDir -ne $assemblyDir) {
     Write-Output 'data contents:'
-    Get-ChildItem $modDir | ForEach-Object {
+    Get-ChildItem -LiteralPath $modDir | ForEach-Object {
         if ($_.PSIsContainer) { Write-Output ("  {0}/" -f $_.Name) }
         else { Write-Output ("  {0}  ({1} bytes)" -f $_.Name, $_.Length) }
     }

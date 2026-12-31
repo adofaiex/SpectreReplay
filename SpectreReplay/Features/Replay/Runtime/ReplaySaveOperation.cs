@@ -97,6 +97,8 @@ internal sealed class ReplaySaveOperation
         try
         {
             if (IsCanceled) return;
+            bool audioExpected = data.KeybdSoundRequested || data.KeybdSoundStop != null || data.KeybdSoundStartTick.HasValue
+                || !string.IsNullOrEmpty(data.KeybdSoundFileName) || data.KeybdAudio.HasData;
             byte[] wav = null;
             if (withSound && !data.KeybdAudio.HasData && !string.IsNullOrEmpty(data.KeybdSoundFileName))
             {
@@ -158,7 +160,8 @@ internal sealed class ReplaySaveOperation
             string owned = data.KeybdSoundStop?.AudioPath;
             if (owned == null)
             {
-                if (withSound && !data.KeybdAudio.HasData) AudioFailed = true;
+                if (withSound && audioExpected && !data.KeybdAudio.HasData && WavPath == null)
+                    AudioFailed = true;
                 return;
             }
             if (withSound && !data.KeybdAudio.HasData && WavPath == null)

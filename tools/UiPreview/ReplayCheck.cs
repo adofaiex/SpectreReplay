@@ -30,6 +30,7 @@ namespace UiPreview
             fail += StructureHashTailRoundTrip();
             fail += HashesV2TailRoundTrip();
             fail += CheckpointsUsedTailRoundTrip();
+            fail += PracticeLengthTail();
             if (fail == 0) Console.WriteLine("    ✓ 回放格式往返全部一致");
             return fail;
         }
@@ -222,6 +223,133 @@ namespace UiPreview
                 Console.WriteLine("    ✗ ⑾ 抛异常 " + ex.GetType().Name + ": " + ex.Message);
                 return 1;
             }
+        }
+
+        internal static int PracticeLengthTail()
+        {
+            int failed = 0;
+            void Check(bool ok, string label)
+            {
+                Console.WriteLine((ok ? "    ✓ " : "    ✗ ") + label);
+                if (!ok) failed++;
+            }
+
+            static bool RejectsValue(Action operation, string reason)
+            {
+                try { operation(); }
+                catch (InvalidDataException error) when (error.Message.StartsWith(reason, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+                return false;
+            }
+
+            // 直接构造尾段，防止读写两侧同时改变布局仍通过普通往返。
+            static byte[] Append(byte[] prefix, int version, int value, string magic = "PractLen")
+            {
+                using var stream = new MemoryStream();
+                using var writer = new BinaryWriter(stream);
+                writer.Write(prefix);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes(magic));
+                writer.Write(version);
+                writer.Write(value);
+                return stream.ToArray();
+            }
+
+            foreach (var (start, length) in new (int, int?)[] { (12, null), (0, 0), (0, 20), (12, 20) })
+            {
+                var data = new ReplayData { StartTile = start, EndTile = 15, SpeedTrailMode = true,
+                    PracticeLength = length, CheckpointsUsed = 3, StructureHash = 42,
+                    FloorHashS = 1, SpeedHashS = 2, TimeHashS = 3, StructureHashS = 4 };
+                var snapshot = data.SnapshotForSave();
+                data.Reset();
+                var replay = ReplayDecoder.FromReplayData(snapshot);
+                byte[] bytes = ReplayEncoder.Encode(replay);
+                var back = ReplayDecoder.ToReplayData(ReplayDecoder.Decode(bytes));
+                string value = length?.ToString() ?? "null";
+                Check(data.PracticeLength == null && snapshot.PracticeLength == length
+                    && back.PracticeLength == length && back.StartTile == start && back.EndTile == 15
+                    && back.CheckpointsUsed == 3 && back.StructureHash == 42 && back.StructureHashS == 4,
+                    $"PRAC01 起点 {start} 停录砖 15，快照和重载保留练习长度 {value}，下一局已重置");
+                var prefix = ReplayCompression.Decompress(bytes);
+                int checkpoint = IndexOfBytes(prefix, "ChkCount"u8.ToArray());
+                int afterCheckpoint = checkpoint + 16;
+                Check(checkpoint >= 0 && afterCheckpoint <= prefix.Length && (length.HasValue
+                    ? prefix.AsSpan().SequenceEqual(Append(prefix[..afterCheckpoint], 1, length.Value))
+                    : prefix.Length == afterCheckpoint),
+                    $"PRAC02 长度 {value} 的练习段仅在已知时紧跟 ChkCount，按 v1 小端布局写入");
+            }
+
+            Replay source = Sample(1, 2, 7);
+            source.Metadata.StartTile = 12;
+            byte[] emptyCursor = ReplayCompression.Decompress(ReplayEncoder.Encode(source));
+            int cursor = IndexOfBytes(emptyCursor, "MousePts"u8.ToArray());
+            if (cursor < 0) throw new InvalidOperationException("Practice fixture lacks the expected empty cursor section");
+            byte[] legacy = emptyCursor[..cursor];
+            var old = ReplayDecoder.Decode(ReplayCompression.Compress(legacy));
+            var sparse = ReplayDecoder.Decode(ReplayCompression.Compress(Append(legacy, 1, 20)));
+            Check(old.PracticeLength == null && sparse.PracticeLength == 20 && sparse.CheckpointsUsed == null
+                && sparse.CursorTrack.Count == 0 && sparse.HitSnapshots.Count == 1 && sparse.KeyEvents.Count == 2,
+                "PRAC03 无任何前序可选段的旧文件和直接追加练习段的文件均能读取");
+
+            byte[] future = Append(Array.Empty<byte>(), 2, 99);
+            byte[] unknown = Append("NewChunk"u8.ToArray(), 1, 17);
+            foreach (var (suffix, expected) in new (byte[], int?)[] {
+                (future, null), (unknown, null), (future[..10], null), (Append(Array.Empty<byte>(), 1, 20), 20) })
+            {
+                byte[] raw = new byte[emptyCursor.Length + suffix.Length];
+                emptyCursor.CopyTo(raw, 0);
+                suffix.CopyTo(raw, emptyCursor.Length);
+                bool preserved = true;
+                foreach (int offset in new[] { 123, -45 })
+                {
+                    var edited = ReplayDecoder.Decode(ReplayCompression.Compress(raw));
+                    edited.KeybdPrefs = new KeybdPrefs { HasOffset = true, OffsetMs = offset };
+                    byte[] saved = ReplayEncoder.Encode(edited);
+                    raw = ReplayCompression.Decompress(saved);
+                    var reopened = ReplayDecoder.Decode(saved);
+                    preserved &= edited.PracticeLength == expected && reopened.PracticeLength == expected
+                        && reopened.KeybdPrefs.OffsetMs == offset && raw.AsSpan().EndsWith(suffix)
+                        && raw.Length == emptyCursor.Length + 21 + suffix.Length;
+                }
+                Check(preserved, $"PRAC04 连续写回偏好保留尾段原字节及状态 {Convert.ToHexString(suffix)}");
+            }
+
+            foreach (int invalid in new[] { -1, int.MinValue, int.MaxValue })
+            {
+                source.PracticeLength = invalid;
+                byte[] malformed = ReplayCompression.Compress(Append(legacy, 1, invalid));
+                const string reason = "Invalid practice length";
+                Check(RejectsValue(() => ReplayEncoder.Encode(source), reason) && RejectsValue(() => ReplayDecoder.Decode(malformed), reason),
+                    $"PRAC05 编解码均拒绝起点 12 的负长度或终点溢出，长度 {invalid}");
+            }
+
+            foreach (var (initial, final) in new (int?, int?)[] { (1, 1), (1, 2), (null, 2), (0, null) })
+            {
+                var data = new ReplayData { StartCheckpointsUsed = initial, CheckpointsUsed = final,
+                    PracticeLength = final.HasValue ? 20 : null };
+                var snapshot = data.SnapshotForSave();
+                data.Reset();
+                var saved = ReplayDecoder.FromReplayData(snapshot);
+                var back = ReplayDecoder.ToReplayData(ReplayDecoder.Decode(ReplayEncoder.Encode(saved)));
+                Check(data.StartCheckpointsUsed == null && snapshot.StartCheckpointsUsed == initial
+                    && back.StartCheckpointsUsed == initial && back.CheckpointsUsed == final
+                    && back.PracticeLength == snapshot.PracticeLength,
+                    $"PRAC06 起局检查点 {initial?.ToString() ?? "未知"}、结算 {final?.ToString() ?? "未知"} 独立保存，下一局已重置");
+            }
+
+            byte[] futureCount = Append(legacy, 2, 7, "ChkStart");
+            var editedCount = ReplayDecoder.Decode(ReplayCompression.Compress(futureCount));
+            editedCount.KeybdPrefs = new KeybdPrefs { IsMuted = true };
+            byte[] rewritten = ReplayCompression.Decompress(ReplayEncoder.Encode(editedCount));
+            Check(editedCount.StartCheckpointsUsed == null && rewritten.AsSpan().EndsWith(futureCount.AsSpan(legacy.Length)),
+                "PRAC07 未知版本 ChkStart 保持起局次数未知，修改偏好时保留完整尾段");
+
+            const string countReason = "Negative initial checkpoint count";
+            byte[] negative = ReplayCompression.Compress(Append(legacy, 1, -1, "ChkStart"));
+            Check(RejectsValue(() => ReplayEncoder.Encode(new Replay { StartCheckpointsUsed = -1 }), countReason)
+                && RejectsValue(() => ReplayDecoder.Decode(negative), countReason), "PRAC08 编解码均拒绝负起局检查点次数");
+            return failed;
         }
 
         private static int RoundTrip(string name, Replay src)

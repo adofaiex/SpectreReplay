@@ -11,7 +11,7 @@ internal static class ReplayCompression
     // 2497 层的 Kaleidoscope 也远不到 10MB。64MB 是 8 倍以上的余量——超过它
     // 的「回放」只可能是压缩炸弹，没有正当业务。旧值 512MB 允许一个几 MB 的
     // 未加密 .psprp 换出 GB 级内存放大。
-    private const long MaxDecompressed = 64L * 1024 * 1024;
+    internal const long MaxDecompressed = 64L * 1024 * 1024;
 
     /// <summary>原文不压缩的阈值。低于它时 Brotli 的头开销比省下来的还多。</summary>
     private const int NoCompressBelow = 512;

@@ -19,6 +19,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using SpectreReplay.Features.Replay;
 
 namespace UiPreview
 {
@@ -1284,7 +1285,7 @@ namespace UiPreview
                 "㊴b 雨滴时钟必须换轨到虚拟时钟（墙钟雨滴在慢放成片里是快放废片）",
                 "Features\\VideoRender\\Pipeline\\RenderOverlayCapture.cs",
                 s => s.Contains("PatchManager.RegisterManualPrefix", StringComparison.Ordinal)
-                    && s.Contains("UnscaledDeltaPin.CurrentUnscaledF", StringComparison.Ordinal));
+                    && s.Contains("UnscaledDeltaPin.CurrentUnscaledD - anchorVirtualSeconds", StringComparison.Ordinal));
             // Quartz ships its own KeyViewer and wall-clock rain timeline. Its
             // public KvExternalDriver is the intended offline-render bridge:
             // Begin supplies the virtual clock, Key supplies replay edges, End
@@ -1346,7 +1347,7 @@ namespace UiPreview
                 "判定飘字：ShowHitText 前缀常驻早退，且只拦纯净相机来源",
                 "Features\\VideoRender\\Patches\\VideoRenderPatches.cs",
                 s => s.Contains("typeof(scrHitTextManager), nameof(scrHitTextManager.ShowHitText)", StringComparison.Ordinal)
-                    && s.Contains("VideoRender.Active && VideoRender.CurrentSurface == VideoSurface.CleanCamera", StringComparison.Ordinal));
+                    && s.Contains("VideoRender.ControlsGame && VideoRender.CurrentSurface == VideoSurface.CleanCamera", StringComparison.Ordinal));
             fail += Check(projectRoot,
                 "判定飘字：CurrentSurface 随帧源装/卸（构造上报、失败与 Dispose 都清）",
                 "Features\\VideoRender\\Pipeline\\VideoFrameSource.cs",
@@ -1559,7 +1560,7 @@ namespace UiPreview
                     && s.Contains("RainClockToStopwatchTicks(long eventTicks)", StringComparison.Ordinal)
                     && s.Contains("callee.Name == \"get_CurrentTicks\"", StringComparison.Ordinal)
                     && s.Contains("callee.Name == \"ToStopwatchTicks\"", StringComparison.Ordinal)
-                        && s.Contains("list[i].operand = bridgeLong;", StringComparison.Ordinal)
+                    && s.Contains("list[i].operand = bridgeLong;", StringComparison.Ordinal)
                     && s.Contains("PrimeAnchor();", StringComparison.Ordinal)
                     && s.Contains("ClearQuartzHeldOnUninstall();", StringComparison.Ordinal)
                     && s.Contains("JRP 雨滴时钟：调用点替换 0 处", StringComparison.Ordinal)
@@ -1567,7 +1568,7 @@ namespace UiPreview
                     // QPC 域会与 ToStopwatchTicks 的 _eventOffsetTicks 错位，
                     // 让雨滴在一帧内消失（2026-11-08 二次实测）。
                     && s.Contains("long jrp = ReadJrpClockTicks();", StringComparison.Ordinal)
-                    && s.Contains("* 10_000_000L", StringComparison.Ordinal)
+                    && s.Contains("* TimeSpan.TicksPerSecond", StringComparison.Ordinal)
                     && s.Contains("watch.ElapsedTicks", StringComparison.Ordinal)
                     && !s.Contains("anchorStopwatchTicks", StringComparison.Ordinal));
             fail += Check(projectRoot,
@@ -1818,8 +1819,9 @@ namespace UiPreview
             fail += Check(projectRoot,
                 "㊾b ReadCount 必须有绝对条数上限——比例校验挡不住大密文体量",
                 "Features\\Replay\\Codec\\ReplayDecoder.cs",
-                s => s.Contains("MaxRecords = 1_000_000", StringComparison.Ordinal)
-                    && s.Contains("if (raw > MaxRecords)", StringComparison.Ordinal)
+                s => ReplayConstants.MaxRecords == 1_000_000
+                    && s.Contains("int maxRecords = ReplayConstants.MaxRecords", StringComparison.Ordinal)
+                    && s.Contains("if (raw > maxRecords)", StringComparison.Ordinal)
                     && s.Contains("exceeds absolute cap", StringComparison.Ordinal));
             // ㊿ 版本政策（审计 A-F3，用户裁定）：fail-open 于新版本——不做整体
             //    停用；fail-closed 于实际挂载失败——录制/回放入口按 IsAvailable

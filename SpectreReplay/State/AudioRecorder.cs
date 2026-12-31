@@ -385,7 +385,8 @@ public class AudioRecorder : MonoBehaviour
                 if (clip == null) break;
                 _getDataArgs[0] = _sampleBuffer;
                 _getDataArgs[1] = sampleStart;
-                _getDataMethod.Invoke(clip, _getDataArgs);
+                if (!(_getDataMethod.Invoke(clip, _getDataArgs) is bool readSucceeded) || !readSucceeded)
+                    throw new IOException("AudioClip.GetData failed while reading microphone samples");
                 ProcessAudioChunk(_sampleBuffer, needed, channels);
                 sampleStart += chunkLength;
                 remaining -= chunkLength;
@@ -970,9 +971,10 @@ public class AudioRecorder : MonoBehaviour
     // 回放只包含一段连续录音。关闭时舍弃这段，重新开启由播放补丁另取起点。
     internal static void DisableKeyboardRecording()
     {
+        var owner = SpectreState.data;
+        if (owner != null) owner.KeybdSoundRequested = false;
         var recorder = _instance;
         if (recorder == null) return;
-        var owner = SpectreState.data;
         if (recorder.IsRecording)
         {
             if (SpectreState.is_recording && owner != null) owner.KeybdSoundStartTick = null;

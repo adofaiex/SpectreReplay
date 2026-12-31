@@ -601,7 +601,7 @@ public sealed class Subject
                 .Append(SyntaxFactory.ParseStatement("UnscaledDeltaPin.TickFrame();"))
                 .Concat(captureStep).Append(captureFlush))).ToString();
         string drainFlow = phases.Body.Statements.OfType<WhileStatementSyntax>()
-            .Single(w => w.Condition.ToString().StartsWith("frames.InFlight > 0", StringComparison.Ordinal)).ToString();
+            .Single(w => w.Condition.ToString().Contains("frames.InFlight > 0", StringComparison.Ordinal)).ToString();
         int waits = phases.DescendantNodes().OfType<YieldStatementSyntax>()
             .Count(y => y.Expression is InvocationExpressionSyntax invocation
                 && invocation.Expression.ToString() == "WaitForBackpressure");
@@ -658,6 +658,7 @@ namespace SpectreReplay.Features.VideoRender
         public readonly FrameBoundary frames = new();
         public readonly AudioBoundary mixdown = new();
         public bool cancelRequested, sceneExited, GpuReady;
+        private byte[] pendingPixels;
         public bool QueueReady = true;
         private bool timelinePinned = true;
         private VideoRender.RenderRange range;

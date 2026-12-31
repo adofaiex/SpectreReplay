@@ -62,10 +62,10 @@ internal sealed class VideoFrameSource
     private readonly int screenW;
     private readonly int screenH;
 
-    // CleanCamera 模式保存的相机原渲染目标
-    private readonly RenderTexture oldStatic;
-    private readonly RenderTexture oldBackground;
-    private readonly RenderTexture oldMain;
+    // 游戏重建 RT 后会重新绑定相机，每次夺回目标前同步最新恢复目标。
+    private RenderTexture oldStatic;
+    private RenderTexture oldBackground;
+    private RenderTexture oldMain;
 
     // 构造时抓到的相机引用。还原必须照这三台来，不能用 scrCamera.instance：
     // 渲染途中切场景后 instance 已指向新相机，照它还原会打偏。
@@ -232,6 +232,8 @@ internal sealed class VideoFrameSource
 
     internal void Grab(int index, double? frameSongPosition)
     {
+        // 目标一经归还便结束捕获；已在途回读仍可完成并由 TryTake 排空。
+        if (targetsRestored || disposed) return;
         if (surface == VideoSurface.WholeScreen)
             ScreenCapture.CaptureScreenshotIntoRenderTexture(texture);
         // 第三方画布重建就重新套用切模式（仅纯净相机生效，时钟换轨与会话
@@ -245,9 +247,9 @@ internal sealed class VideoFrameSource
         // 降低/提升各一次）。每帧校验一次，被抢走立刻夺回。
         if (surface == VideoSurface.CleanCamera)
         {
-            if (camStatic != null && camStatic.targetTexture != texture) camStatic.targetTexture = texture;
-            if (camBackground != null && camBackground.targetTexture != texture) camBackground.targetTexture = texture;
-            if (camMain != null && camMain.targetTexture != texture) camMain.targetTexture = texture;
+            CaptureTarget(camStatic, ref oldStatic);
+            CaptureTarget(camBackground, ref oldBackground);
+            CaptureTarget(camMain, ref oldMain);
         }
         Flight flight = new Flight { Index = index };
         // 指针位置在**这一帧**采样：见 Flight 里 CursorDrawn 的注释。
@@ -302,6 +304,14 @@ internal sealed class VideoFrameSource
         }
         else
             AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, completed);
+    }
+
+    private void CaptureTarget(Camera camera, ref RenderTexture restoreTarget)
+    {
+        if (camera == null || camera.targetTexture == texture) return;
+        // scrCamera.Update 已释放旧 camRT，恢复时必须使用它本次新绑定的目标。
+        restoreTarget = camera.targetTexture;
+        camera.targetTexture = texture;
     }
 
     private void CompleteReadback(Flight flight, AsyncGPUReadbackRequest request)
@@ -509,11 +519,12 @@ internal sealed class VideoFrameSource
         // 逐项兜底：相机可能在渲染途中被销毁，任一抛异常都不能带走后面两台。
         // **用构造时抓到的引用**，不是 scrCamera.instance —— 渲染中切过场景的话，
         // instance 已经是新相机，照它还原会打偏，旧相机永远留在我们的纹理上。
-        try { if (camStatic != null) camStatic.targetTexture = oldStatic; }
+        // 最后一次 Grab 后游戏也可能重新绑定，只还原仍由我们占用的相机。
+        try { if (camStatic != null && camStatic.targetTexture == texture) camStatic.targetTexture = oldStatic; }
         catch (Exception ex) { Debug.LogException(ex); }
-        try { if (camBackground != null) camBackground.targetTexture = oldBackground; }
+        try { if (camBackground != null && camBackground.targetTexture == texture) camBackground.targetTexture = oldBackground; }
         catch (Exception ex) { Debug.LogException(ex); }
-        try { if (camMain != null) camMain.targetTexture = oldMain; }
+        try { if (camMain != null && camMain.targetTexture == texture) camMain.targetTexture = oldMain; }
         catch (Exception ex) { Debug.LogException(ex); }
     }
 

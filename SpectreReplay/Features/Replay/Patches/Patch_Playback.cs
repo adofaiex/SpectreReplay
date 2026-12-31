@@ -123,6 +123,8 @@ internal class Patch_PlayerControlUpdate
         bool keybdWanted = is_recording && Settings.KeybdSoundRecordActive
             && !AudioRecorder.Instance.IsRecording
             && !data.KeybdSoundStartTick.HasValue;
+        // 即使清理未结束或设备起录失败，短局保存时也需要知道本局请求过音轨。
+        if (keybdWanted) data.KeybdSoundRequested = true;
         if (!keybdWanted)
         {
             // 不需要起录（未开录制 / 已在录 / 已占位）：清掉失败计时，下一段失败重新计。

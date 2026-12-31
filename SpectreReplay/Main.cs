@@ -291,12 +291,14 @@ namespace SpectreReplay
             else retainedSavePatches = false;
 
             try { Features.VideoRender.RenderControl.Uninstall(); } catch (Exception ex) { CleanupError(ex); }
+            SpectreState.OpenReplayLevel.CancelPending();
             try { Ui.ModernSettingsWindow.Destroy(); } catch (Exception ex) { CleanupError(ex); }
             try { SpectreState.SetGetKeyAsyncEnabled(false); } catch (Exception ex) { CleanupError(ex); }
             if (!retainedSavePatches)
                 try { SpectrePatchHub.UnpatchAll(); } catch (Exception ex) { CleanupError(ex); }
             try { PatchManager.UnpatchAll(); } catch (Exception ex) { CleanupError(ex); }
             try { Features.VideoRender.HdrProbe.Stop(); } catch (Exception ex) { CleanupError(ex); }
+            try { Pages.Pages.CancelCloudDownload(); } catch (Exception ex) { CleanupError(ex); }
             try { MainThread.Uninstall(); } catch (Exception ex) { CleanupError(ex); }
             try { AudioRecorder.StopAllMicrophones(); } catch (Exception ex) { CleanupError(ex); }
             try { Ui.Timeline.TimelineOverlay.Destroy(); } catch (Exception ex) { CleanupError(ex); }

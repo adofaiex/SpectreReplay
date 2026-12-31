@@ -22,7 +22,7 @@ $OutputEncoding = [Console]::OutputEncoding
 
 $root = Split-Path -Parent $PSScriptRoot
 $mut = Join-Path $root 'tools\mutate.ps1'
-if (-not (Test-Path $mut)) { throw "找不到 $mut" }
+if (-not (Test-Path -LiteralPath $mut -PathType Leaf)) { throw "找不到 $mut" }
 
 $text = [IO.File]::ReadAllText($mut, [Text.Encoding]::UTF8)
 $all = [regex]::Matches($text, "'(MUT-[A-Za-z0-9-]+)'\s*\{") |

@@ -336,6 +336,13 @@ internal sealed class VideoRenderJob : MonoBehaviour
         Exception failure = null;
         while (true)
         {
+            // 任意捕获等待恢复前先结束取消；场景退出已归还全局状态，不能再进入内层回续。
+            // 合成期继续等 worker 发布结果，由原终态路径判定已发布的成片。
+            if ((cancelRequested || controlReleased) && !finalizingReplay)
+            {
+                NotifyCanceled();
+                break;
+            }
             object current;
             try
             {
@@ -672,6 +679,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 才能冻结绝对时间并由捕获循环推进。编辑器已在准备期装好，沿用原路径。
         if (!UnscaledDeltaPin.Installed)
             UnscaledDeltaPin.Install(fps);
+        // 普通关卡创建帧源时还未钉钟，InstallClockPatch 的预取会退出。
+        // 在主线程补取一次，再放行歌曲排程，避免整次会话一直退回 JRP 墙钟。
+        RenderOverlayCapture.PrimeAnchor();
         Time.captureFramerate = fps;
         UnscaledDeltaPin.InstallDsp();
         // 首次普通渲染不会再经过 ResetParticle；从真实谱面装饰关系补种已有自动粒子。
@@ -739,20 +749,27 @@ internal sealed class VideoRenderJob : MonoBehaviour
         while (frameIndex < hardStop && !cancelRequested && !sceneExited)
         {
             // 回读在途满时先排空再继续（反压）
-            while (frames.InFlight >= frames.MaxInFlight && !cancelRequested)
+            while (frames.InFlight >= frames.MaxInFlight && !cancelRequested && !sceneExited)
             {
-                while (!Flush()) yield return WaitForBackpressure(true);
+                while (!Flush())
+                {
+                    yield return WaitForBackpressure(true);
+                    if (sceneExited) break;
+                }
+                if (sceneExited) break;
                 if (frames.InFlight < frames.MaxInFlight)
                     break;
                 yield return WaitForBackpressure();
             }
-            if (cancelRequested) break;
+            if (cancelRequested || sceneExited) break;
 
             // 反压期间跳过的 Update 不对应输出帧。在上一帧末恢复，确保下一帧
             // 从 Unity 原生时间步计算起就正常推进，而不是在 Update 后半途解冻。
             UnscaledDeltaPin.EndBackpressureWait();
             backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
             yield return new WaitForEndOfFrame();
+            // 等待期间可能已退出/结束关卡；本帧不得再恢复音频、推进时钟或提交捕获。
+            if (cancelRequested || sceneExited || controlReleased) break;
 
             // 像素已按这一时刻完成；下面推进的是下一模拟帧，不能用于本帧光标。
             double? frameSongPosition = VideoRender.TryReadPinnedPosition(out double renderedPosition)
@@ -1081,7 +1098,11 @@ internal sealed class VideoRenderJob : MonoBehaviour
                             : $"pitch=- pin={VideoRender.PinnedSongPosition:0.000} dspPos=n/a (conductor gone)"));
             }
 
-            while (!Flush()) yield return WaitForBackpressure(true);
+            while (!Flush())
+            {
+                yield return WaitForBackpressure(true);
+                if (sceneExited) break;
+            }
             backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
 
             // 回放事件耗尽时回放引擎会自动停止，以此判定进入结尾
@@ -1131,8 +1152,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
         // 不等 GPU/编码器排空：最后一帧捕获后立即交还音频设备，后台只读封好的 WAV。
         mixdown.Seal();
 
-        // 排空残余在途回读
-        while (frames.InFlight > 0 && !cancelRequested)
+        // TryTake 已将像素移出回读队列。尾段切场可在编码器拒收后结束捕获，
+        // 此时即使 InFlight 已清零，作业仍持有最后一帧，必须重试交付。
+        while ((frames.InFlight > 0 || pendingPixels != null) && !cancelRequested)
         {
             while (!Flush()) yield return WaitForBackpressure(true);
             if (frames.InFlight > 0)
@@ -2211,6 +2233,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
     // ReleaseGameControl 是否已执行（幂等）
     private bool controlReleased;
+    internal bool ControlsGame => !controlReleased;
 
     private void ConsumeLoadedReplay()
     {

@@ -106,7 +106,7 @@ namespace SpectreReplay { static class AtomicFile {
     public static bool DiscardIfUnchanged(string p,byte[] b){Fixture.Writes++;return true;}
 } }
 namespace SpectreReplay.Features.Replay {
- class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public double? KeybdSoundStartTick; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
+ class ReplayData { public string FileName,KeybdSoundFileName,KeybdSoundHash,KeybdSoundSourcePath; public double? KeybdSoundStartTick; public bool KeybdSoundRequested; public byte[] KeybdSoundMemory;public Stop KeybdSoundStop;public Blob KeybdAudio; }
  class Stop { public bool SaveQueued, SaveCompleted; public string AudioPath, Hash; public bool DiscardOwnedFile(string path) => throw new InvalidOperationException(); }
  struct Blob {public byte[] Payload;public bool HasData=>Payload!=null;}
  class Replay {public DateTimeOffset EndTime;}static class ReplayDecoder{public static Replay FromReplayData(ReplayData d)=>new();}
@@ -1185,6 +1185,84 @@ static void CheckPreferences(bool plain){
         && File.ReadAllBytes(path).SequenceEqual(replacement) && Directory.GetFiles(Root, "*.edit.*").Length == 0,
         "RFIX03 同路径换成其他回放后拒绝连续写回，保留替换文件 " + Path.GetExtension(path));
 }
+// 直接拼接旧版连续采样，不分配百万个对象，也不经新写入器的主动抽样。
+// 预算用例用未知尾段填满，尾段里故意包含已知魔数，改偏好时必须原样保留。
+static byte[] PreferencePayload(ReplayData owner, int samples, int size = 0) {
+    var replay = ReplayDecoder.FromReplayData(owner);
+    replay.CursorTrack = new();
+    replay.KeybdAudio = KeybdAudioCodec.Encode(Wav(1), KeybdAudioCodec.QualityBalanced, out _);
+    replay.CheckpointsUsed = 2;
+    replay.PracticeLength = 20;
+    replay.StartCheckpointsUsed = 1;
+    byte[] template = ReplayCompression.Decompress(ReplayEncoder.Encode(replay));
+    int countAt = template.AsSpan().IndexOf("MousePts"u8) + 12;
+    if (countAt < 12 || !replay.KeybdAudio.HasData) throw new InvalidDataException("Invalid preference fixture");
+    ReadOnlySpan<byte> future = "NextTypeKbdPrefsPractLenChkStart"u8;
+    int tailAt = template.Length + samples * CursorSample.EncodedBytes;
+    var raw = new byte[size == 0 ? tailAt + future.Length + 1 : size];
+    template.AsSpan(0, countAt).CopyTo(raw);
+    BitConverter.TryWriteBytes(raw.AsSpan(countAt), samples);
+    int pos = countAt + sizeof(int);
+    for (int i = 0; i < samples; i++, pos += CursorSample.EncodedBytes) {
+        BitConverter.TryWriteBytes(raw.AsSpan(pos), i / 1000.0);
+        BitConverter.TryWriteBytes(raw.AsSpan(pos + 8), i == samples - 2 ? 1f : 0.1f);
+    }
+    template.AsSpan(countAt + sizeof(int)).CopyTo(raw.AsSpan(pos));
+    future.CopyTo(raw.AsSpan(tailAt));
+    raw[^1] = 0x7d;
+    return raw;
+}
+static void CheckLegacyPreferenceTrack() {
+    string path = Path.Combine(Root, "legacy-track.psprp");
+    var owner = NewData("legacy-track");
+    const int count = ReplayConstants.MaxRecords + 1;
+    byte[] original = PreferencePayload(owner, count);
+    byte[] encoded = ReplayCompression.Compress(original);
+    File.WriteAllBytes(path, encoded);
+    owner.IdentifySource(encoded);
+    owner.KeybdPrefs = new KeybdPrefs { HasOffset = true, OffsetMs = 27 };
+    bool saved = ReplayManager.TrySaveKeybdPrefs(owner, path, out string error);
+    byte[] edited = ReplayCompression.Decompress(File.ReadAllBytes(path));
+    int at = original.AsSpan().IndexOf("ChkCount"u8);
+    bool exact = at >= 0 && edited.Length == original.Length + 21
+        && edited.AsSpan(0, at).SequenceEqual(original.AsSpan(0, at))
+        && edited.AsSpan(at).StartsWith("KbdPrefs"u8) && BitConverter.ToInt32(edited, at + 17) == -27
+        && edited.AsSpan(at + 21).SequenceEqual(original.AsSpan(at));
+    owner.KeybdPrefs = default;
+    bool cleared = ReplayManager.TrySaveKeybdPrefs(owner, path, out string clearError);
+    bool restored = ReplayCompression.Decompress(File.ReadAllBytes(path)).AsSpan().SequenceEqual(original);
+    Check(saved && exact && cleared && restored,
+        $"RFIX03TRACK 旧版 {count} 个光标样本及未来尾段在偏好写入和清空后逐字节保留，写入={exact} 清空={restored} {error} {clearError}");
+}
+static void CheckPreferenceBudget(bool replace) {
+    string name = replace ? "prefs-full" : "prefs-overflow";
+    string path = Path.Combine(Root, name + ".psprp");
+    var owner = NewData(name);
+    if (replace) owner.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 5 };
+    // 剩 4 字节时，旧路径会悄悄删掉 2 个光标样本给新增的 21 字节段让位。
+    int size = (int)ReplayCompression.MaxDecompressed - (replace ? 0 : 4);
+    byte[] original = ReplayCompression.Compress(PreferencePayload(owner, 4, size));
+    byte[] history = ReplayEncoder.Encode(ReplayDecoder.FromReplayData(NewData("history")));
+    File.WriteAllBytes(path, original);
+    File.WriteAllBytes(path + ".rolling.bak", history);
+    owner.IdentifySource(original);
+    owner.KeybdPrefs = new KeybdPrefs { HasVolume = true, Volume = 12 };
+    bool saved = ReplayManager.TrySaveKeybdPrefs(owner, path, out string error);
+    byte[] current = File.ReadAllBytes(path);
+    byte[] backup = File.ReadAllBytes(path + ".rolling.bak");
+    if (replace) {
+        Check(saved && backup.SequenceEqual(original) && owner.SourceFingerprint == ReplayData.Fingerprint(current)
+            && ReplayCompression.Decompress(current).AsSpan().SequenceEqual(PreferencePayload(owner, 4, size)),
+            $"RFIX03FULL 已满 64 MiB 的回放允许等长替换偏好并保留原始轨迹和未来尾段 {error}");
+        return;
+    }
+    bool intact = current.SequenceEqual(original) && backup.SequenceEqual(history)
+        && owner.SourceFingerprint == ReplayData.Fingerprint(original);
+    owner.KeybdPrefs = default;
+    bool retried = ReplayManager.TrySaveKeybdPrefs(owner, path, out string retryError);
+    Check(!saved && error == "write_failed" && intact && retried && File.ReadAllBytes(path).SequenceEqual(original),
+        $"RFIX03LIMIT 首次添加偏好超出预算时保留原件、备份和指纹，清空后同一对象可重试，保存={saved} 保全={intact} 重试={retried} {error} {retryError}");
+}
 static void ReplaceExternally(string path, byte[] bytes) {
     string incoming = path + ".incoming";
     File.WriteAllBytes(incoming, bytes);
@@ -2117,6 +2195,9 @@ static string[] RunCases(){
      CheckReplacedRecording(true);
      CheckReplacedRecording(false);
      CheckEventClockJitter();
+     CheckLegacyPreferenceTrack();
+     CheckPreferenceBudget(replace: false);
+     CheckPreferenceBudget(replace: true);
      foreach (bool compact in new[] { false, true }) {
          CheckQuietRecording(compact, silent: false);
          CheckQuietRecording(compact, silent: true);

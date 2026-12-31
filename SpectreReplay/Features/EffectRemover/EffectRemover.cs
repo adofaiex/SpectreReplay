@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using ADOFAI;
 using UnityEngine.SceneManagement;
@@ -107,15 +108,6 @@ internal static class EffectRemover
 
     internal static void OnEditorLoadGameScenePostfix(scnEditor instance) => RefreshEditorSaveButtons(instance);
 
-    /// <summary>条件事件里引用的标签。带这些标签的装饰物会被保留——
-    /// 否则去完装饰物，谱面会变成"永远不触发的条件分支"，看着像关卡做坏了。</summary>
-    private static readonly string[] ConditionalTagKeys =
-    {
-        "perfectTag", "hitTag", "earlyPerfectTag", "latePerfectTag",
-        "barelyTag", "veryEarlyTag", "veryLateTag",
-        "missTag", "tooEarlyTag", "tooLateTag", "lossTag"
-    };
-
     private static bool Enabled => !ModDisabled && Settings.EffectRemoverOn;
 
     // Undo/Redo 会换对象；保存与还原始终查询当前对象的记录，不能查询最近一次 Decode。
@@ -185,16 +177,31 @@ internal static class EffectRemover
     internal static void RestoreOriginalLevelData()
     {
         LevelData data = CurrentLevelData;
-        if (!Safety.IsStripped(data)) return;
-        Restoring = true;
+        if (!Safety.TryGet(data, out var snapshot)) return;
         try
         {
+            var editor = scnEditor.instance;
+            if (editor != null && editor.customLevel != null && ReferenceEquals(editor.customLevel.levelData, data)
+                && SceneManager.GetActiveScene().name == "scnEditor" && editor.playMode)
+            {
+                // RemakePath destroys the components still queued by PrepVfx. The editor
+                // owns this wait so it survives a mod disable and ends with the scene.
+                if (editor.StartCoroutine(RestoreAfterPlaytest(editor, data, snapshot)) == null)
+                    throw new InvalidOperationException("editor restore coroutine did not start");
+                return;
+            }
+            Restoring = true;
             bool restored = Safety.Restore(data, data.Encode(), json =>
             {
                 if (!(GDMiniJSON.Json.Deserialize(json) is Dictionary<string, object> dict))
                     throw new InvalidOperationException("original level data JSON parse failed");
+                var editorState = EffectEditorRestoreState.Capture(data);
                 data.Decode(dict, out LoadResult status);
-                return status == LoadResult.Successful;
+                if (status != LoadResult.Successful) return false;
+                // Decode replaces every event instance. Complete the editor handoff before
+                // lifting file protection so property controls cannot keep editing old data.
+                editorState?.Rebind();
+                return true;
             });
             if (!restored)
                 UnityEngine.Debug.LogWarning("[SpectreReplay] 当前谱面在去特效后已被编辑或还原失败，保留当前修改及原文件保护；可另存到新路径。");
@@ -208,6 +215,22 @@ internal static class EffectRemover
             Restoring = false;
             RefreshEditorSaveButtons();
         }
+    }
+
+    private static IEnumerator RestoreAfterPlaytest(scnEditor editor, LevelData data, EffectDataSafety.Snapshot snapshot)
+    {
+        // SwitchToEditMode resets the effect queue and restores the actual floor
+        // (including Shift+Esc) or decorations before the coroutine resumes.
+        do
+        {
+            yield return null;
+            if (editor == null || !ReferenceEquals(editor, scnEditor.instance) || editor.customLevel == null
+                || !ReferenceEquals(editor.customLevel.levelData, data) || SceneManager.GetActiveScene().name != "scnEditor"
+                || !Safety.TryGet(data, out var current) || !ReferenceEquals(current, snapshot) || Enabled) yield break;
+        } while (editor.playMode || !editor.inStrictlyEditingMode);
+
+        RestoreOriginalLevelData();
+        if (ModDisabled && !HasProtectedEditorData()) DisabledEffectSaveGuard.Release();
     }
 
     /// <summary>编辑器里还能不能保存。
@@ -369,54 +392,55 @@ internal static class EffectRemover
             return;
         }
 
-        HashSet<string> conditionalEventTags = GetConditionalEventTags(levelData);
-        HashSet<string> preservedDecorationTags = GetPreservedDecorationTags(levelData, conditionalEventTags);
+        var conditionalEventTags = GetConditionalEventTags(levelData);
+        var preservedDecorationTags = new HashSet<string>();
+        foreach (LevelEvent action in levelData.levelEvents)
+        {
+            if (!IsDecorationData(action) || !IsConditional(action)) continue;
+            foreach (string tag in GetDecorationTags(action)) preservedDecorationTags.Add(tag);
+        }
 
         levelData.decorations.RemoveAll(data =>
-            IsDecorationData(data) && !ShouldPreserve(data, conditionalEventTags, preservedDecorationTags));
+            IsDecorationData(data) && !TargetsPreservedDecoration(data));
         levelData.levelEvents.RemoveAll(data =>
-            IsDecorationData(data) && !ShouldPreserve(data, conditionalEventTags, preservedDecorationTags));
+            IsDecorationData(data) && !IsConditional(data) && !TargetsPreservedDecoration(data));
+
+        bool IsConditional(LevelEvent action)
+            => action.active && conditionalEventTags.Contains((action.floor, action.GetString("eventTag")));
+
+        bool TargetsPreservedDecoration(LevelEvent action)
+        {
+            foreach (string tag in GetDecorationTags(action))
+                if (preservedDecorationTags.Contains(tag)) return true;
+            return false;
+        }
     }
 
-    private static HashSet<string> GetConditionalEventTags(LevelData levelData)
+    private static HashSet<(int Floor, string Tag)> GetConditionalEventTags(LevelData levelData)
     {
-        HashSet<string> tags = new HashSet<string>();
-
-        foreach (LevelEvent eventData in levelData.levelEvents)
+        // scnGame.ApplyEventsToFloors compares the whole eventTag on the source
+        // floor. A legacy pair applies only to sides without a specific tag.
+        var tags = new HashSet<(int Floor, string Tag)>();
+        foreach (LevelEvent condition in levelData.levelEvents)
         {
-            if (eventData == null || eventData.eventType != LevelEventType.SetConditionalEvents) continue;
+            if (condition?.eventType != LevelEventType.SetConditionalEvents || !condition.active) continue;
+            Add(condition.GetString("perfectTag"));
+            Add(condition.GetString("earlyPerfectTag").NullIfEmptyConditionalTag() ?? condition.GetString("hitTag"));
+            Add(condition.GetString("latePerfectTag").NullIfEmptyConditionalTag() ?? condition.GetString("hitTag"));
+            Add(condition.GetString("veryEarlyTag").NullIfEmptyConditionalTag() ?? condition.GetString("barelyTag"));
+            Add(condition.GetString("veryLateTag").NullIfEmptyConditionalTag() ?? condition.GetString("barelyTag"));
+            Add(condition.GetString("tooEarlyTag").NullIfEmptyConditionalTag() ?? condition.GetString("missTag"));
+            Add(condition.GetString("tooLateTag").NullIfEmptyConditionalTag() ?? condition.GetString("missTag"));
+            Add(condition.GetString("lossTag"));
+            Add(condition.GetString("onCheckpointTag"));
 
-            foreach (string key in ConditionalTagKeys)
+            void Add(string tag)
             {
-                if (!eventData.ContainsKey(key)) continue;
-
-                string tag = eventData.GetString(key);
-                if (!string.IsNullOrWhiteSpace(tag) && tag != "None" && tag != "없음")
-                    tags.Add(tag);
+                if (tag != null && !tag.IsNoneConditionalTag()) tags.Add((condition.floor, tag));
             }
         }
 
         return tags;
-    }
-
-    private static HashSet<string> GetPreservedDecorationTags(LevelData levelData, HashSet<string> conditionalEventTags)
-    {
-        HashSet<string> tags = new HashSet<string>();
-
-        foreach (LevelEvent eventData in levelData.levelEvents)
-        {
-            if (!IsDecorationData(eventData) || !HasAnyEventTag(eventData, conditionalEventTags)) continue;
-
-            foreach (string tag in GetTags(eventData, "tag"))
-                tags.Add(tag);
-        }
-
-        return tags;
-    }
-
-    private static bool ShouldPreserve(LevelEvent eventData, HashSet<string> conditionalEventTags, HashSet<string> preservedDecorationTags)
-    {
-        return HasAnyEventTag(eventData, conditionalEventTags) || HasAnyTag(eventData, preservedDecorationTags);
     }
 
     private static bool IsDecorationData(LevelEvent eventData)
@@ -434,37 +458,15 @@ internal static class EffectRemover
             || type == LevelEventType.SetObject;
     }
 
-    private static bool HasAnyEventTag(LevelEvent eventData, HashSet<string> tags)
+    private static IEnumerable<string> GetDecorationTags(LevelEvent eventData)
     {
-        foreach (string eventTag in GetTags(eventData, "eventTag"))
-        {
-            if (tags.Contains(eventTag)) return true;
-        }
-        return false;
-    }
-
-    private static bool HasAnyTag(LevelEvent eventData, HashSet<string> tags)
-    {
-        foreach (string tag in GetTags(eventData, "tag"))
-        {
-            if (tags.Contains(tag)) return true;
-        }
-        return false;
-    }
-
-    private static IEnumerable<string> GetTags(LevelEvent eventData, string key)
-    {
-        if (eventData == null || !eventData.ContainsKey(key)) yield break;
-
-        string tags = eventData.GetString(key);
-        if (string.IsNullOrWhiteSpace(tags)) yield break;
-
-        string[] split = tags.Split(' ');
-        for (int i = 0; i < split.Length; i++)
-        {
-            string tag = split[i];
-            if (!string.IsNullOrWhiteSpace(tag)) yield return tag;
-        }
+        // scrDecoration and ffxMoveDecorationsPlus split target tags on ASCII
+        // spaces only. An empty list addresses the game's untagged group.
+        string tags = eventData.GetString("tag");
+        if (tags == null) yield break;
+        string[] split = tags.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (split.Length == 0) yield return scnGame.NoTag;
+        foreach (string tag in split) yield return tag;
     }
 
     private static void RemoveTrackAnimations(List<LevelEventType> events, LevelData levelData)

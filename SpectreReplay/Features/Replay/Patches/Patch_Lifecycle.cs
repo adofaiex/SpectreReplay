@@ -14,6 +14,26 @@ using static SpectreReplay.SpectreState;
 
 namespace SpectreReplay.Features.Replay;
 
+internal static class Patch_RecordingPauseBoundary
+{
+    // audioPaused 的 setter 直接切换 AudioListener.pause。进入时先取未冻结的时钟，
+    // 恢复时等音频解冻后再关区间；暂停期间 controller 不再调用 UpdateInput。
+    [SpectrePatch(typeof(scrController), "audioPaused", PatchType.Prefix, PropertyAccessor.Set, Feature = FeatureKeys.Replay)]
+    internal static void Prefix(bool value)
+    {
+        if (value) AsyncKeyRecorder.SetGameplayPaused(true);
+    }
+
+    [SpectrePatch(typeof(scrController), "audioPaused", PatchType.Postfix, PropertyAccessor.Set, Feature = FeatureKeys.Replay)]
+    internal static void Postfix(bool value)
+    {
+        if (!value) AsyncKeyRecorder.SetGameplayPaused(false);
+    }
+
+    [SpectrePatch(typeof(scrConductor), "Update", PatchType.Postfix, Feature = FeatureKeys.Replay)]
+    internal static void ConductorUpdatePostfix() => AsyncKeyRecorder.SampleGameplayPause();
+}
+
 internal static class Patch_TimelineMusicSchedule
 {
     [SpectrePatch(typeof(scrConductor), "StartMusic", PatchType.Prefix)]
@@ -35,7 +55,52 @@ internal static class Patch_TimelineGameStart
 {
     [SpectrePatch(typeof(scnGame), nameof(scnGame.Play), PatchType.Prefix)]
     internal static void Prefix(scnGame __instance, ref int seqID)
-        => TimelineController.ApplyGameStartFloor(__instance, ref seqID);
+    {
+        OpenReplayLevel.ApplyGameStart(__instance, ref seqID);
+        TimelineController.ApplyGameStartFloor(__instance, ref seqID);
+    }
+}
+
+// 总开关关闭时回放页仍允许载入和直达。直达请求的生命周期与输入注入开关独立。
+internal static class Patch_ReplayGameLoad
+{
+    [SpectrePatch(typeof(scnGame), nameof(scnGame.LoadAndPlayLevel), PatchType.Prefix)]
+    internal static void Prefix(scnGame __instance, string levelPath) => OpenReplayLevel.BeginGameLoad(__instance, levelPath);
+
+    [SpectrePatch(typeof(scnGame), nameof(scnGame.RemakePath), PatchType.Postfix)]
+    internal static void Postfix(scnGame __instance, bool applyEventsToFloors, bool remakeLevel)
+    {
+        if (!applyEventsToFloors && remakeLevel) OpenReplayLevel.PrepareGamePath(__instance);
+    }
+
+    [SpectrePatch(typeof(scnGame), nameof(scnGame.LoadAndPlayLevel), PatchType.Finalizer)]
+    internal static Exception Finalizer(scnGame __instance, Exception __exception)
+    {
+        OpenReplayLevel.FinishGameLoad(__instance);
+        return __exception;
+    }
+}
+
+internal static class Patch_ReplayCheckpointProgress
+{
+    [SpectrePatch(typeof(scrMistakesManager), nameof(scrMistakesManager.LoadCheckpointProgress), PatchType.Prefix)]
+    internal static bool Prefix() => !OpenReplayLevel.ConsumeOfficialRequest();
+}
+
+// r152 保存与放弃共用 DoQuitAction。只有保存按钮会经过 SaveAndQuit。
+internal static class Patch_ReplayEditorSave
+{
+    internal static scnEditor Saving { get; private set; }
+
+    [SpectrePatch(typeof(scnEditor), "SaveAndQuit", PatchType.Prefix)]
+    internal static void Prefix(scnEditor __instance) => Saving = __instance;
+
+    [SpectrePatch(typeof(scnEditor), "SaveAndQuit", PatchType.Finalizer)]
+    internal static Exception Finalizer(Exception __exception)
+    {
+        Saving = null;
+        return __exception;
+    }
 }
 
 // ——— scrUIController.WipeToBlack ——————————————————————————
@@ -178,6 +243,16 @@ internal class Patch_StartRewind
             Debug.Log("[SpectreReplay] TryStartPlayback 进入（PlayMode=" + PlayMode
                 + " RecordMode=" + RecordMode + " is_playing=" + is_playing + "）");
             TimelineController.RefreshCurrentLevel();
+            // 起点校验必须使用当前关卡的砖数，设置页留下的标志可能来自另一张谱。
+            int fullRunTotal = ADOBase.lm != null && ADOBase.lm.listFloors != null
+                ? ADOBase.lm.listFloors.Count : -1;
+            IsFullRun = data != null && data.StartTile.HasValue && data.EndTile.HasValue
+                && data.StartTile == 0
+                && fullRunTotal > 0
+                && data.EndTile == fullRunTotal - 1;
+            Debug.Log("[SpectreReplay] fullrun 判定: StartTile=" + data?.StartTile
+                + " EndTile=" + data?.EndTile + " listFloors=" + fullRunTotal
+                + " => IsFullRun=" + IsFullRun + " scene=" + SceneManager.GetActiveScene().name);
             if (!DebugMode || !debug_skip_Verification)
             {
                 // fail-open 的落点（同 TryStartRecording）：核心补丁真挂不上
@@ -389,19 +464,6 @@ internal class Patch_StartRewind
             scrController.instance.noFail = true;
             SyncEditorNoFailButton();
 
-            // 全量回放 = 第 0 块录到本关最后一块。**这里必须打日志**：这个标志
-            // 依赖关卡数据，而它在「先装弹、后进关」与「已在关卡里再装弹」两条
-            // 路径上取到的值可能不同——不打出来就只能靠猜。
-            int fullRunTotal = ADOBase.lm != null && ADOBase.lm.listFloors != null
-                ? ADOBase.lm.listFloors.Count : -1;
-            IsFullRun = data.StartTile.HasValue && data.EndTile.HasValue
-                && data.StartTile == 0
-                && fullRunTotal > 0
-                && data.EndTile == fullRunTotal - 1;
-            Debug.Log("[SpectreReplay] fullrun 判定: StartTile=" + data.StartTile
-                + " EndTile=" + data.EndTile + " listFloors=" + fullRunTotal
-                + " => IsFullRun=" + IsFullRun + " scene=" + SceneManager.GetActiveScene().name);
-
             // **回放前核对（与录制前同一套自愈，见 EnsureApplied 文档）。**
             // 五类是回放判定的输入链与消费端：
             //   RDInput = PumpInput 泵 + GetMain/GetState/GetStateKeys 覆盖
@@ -542,6 +604,8 @@ internal class Patch_StartRewind
             data.JudgeMode = GCS.difficulty.ToString();
             data.SpeedTrail = GCS.currentSpeedTrial;
             data.SpeedTrailMode = GCS.speedTrialMode || GCS.practiceMode;
+            data.PracticeLength = GCS.practiceMode ? GCS.practiceLength : 0;
+            data.StartCheckpointsUsed = Math.Max(0, scrController.checkpointsUsed);
             data.InternalLevelName = GCS.internalLevelName ?? "";
             data.IsOfficialLevel = ADOBase.isOfficialLevel;
             data.QuickPitched = GCS.editorQuickPitchedPlaying;

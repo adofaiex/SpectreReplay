@@ -17,6 +17,7 @@ public sealed class ReplayData
     /// <summary>按键音 wav 内容哈希。原键 keybdsoundHash。</summary>
     public string KeybdSoundHash { get; set; }
     // 仅录制/保存时使用，不进入回放格式；Reset 后不得影响下一局。
+    internal bool KeybdSoundRequested { get; set; }
     internal RecordingStop KeybdSoundStop { get; set; }
     // 成功从内存装载的旁挂 WAV，仅供当前播放会话导出，不进入回放格式。
     internal byte[] KeybdSoundMemory { get; set; }
@@ -58,8 +59,10 @@ public sealed class ReplayData
     #region 整数字段（旧 ints 字典）
     /// <summary>起点砖块编号。原键 start_tile。</summary>
     public int? StartTile { get; set; }
-    /// <summary>终点砖块编号。原键 end_tile。</summary>
+    /// <summary>停录时所在的砖块编号。原键 end_tile。</summary>
     public int? EndTile { get; set; }
+    /// <summary>起录时的练习长度。null 表示旧文件或未知，0 表示非练习，正数表示计划练习的砖数。</summary>
+    public int? PracticeLength { get; set; }
     /// <summary>砖块角度表哈希。原键 floor_hash。</summary>
     public int? FloorHash { get; set; }
     /// <summary>速度事件表哈希。原键 speed_hash。</summary>
@@ -95,6 +98,8 @@ public sealed class ReplayData
     /// 文件后，事后重算与显示才有依据；null = 不知道（按无惩罚处理）。
     /// </summary>
     public int? CheckpointsUsed { get; set; }
+    /// <summary>起录时已使用的检查点次数。失败可能使结算次数再加一。旧文件缺失时为 null。</summary>
+    public int? StartCheckpointsUsed { get; set; }
     /// <summary>音高。原键 pitch。</summary>
     public int? Pitch { get; set; }
     /// <summary>关卡 ID。原键 levelID。</summary>
@@ -308,6 +313,7 @@ public sealed class ReplayData
         FileName = null;
         KeybdSoundFileName = null;
         KeybdSoundHash = null;
+        KeybdSoundRequested = false;
         KeybdSoundStop = null;
         KeybdSoundMemory = null;
         KeybdSoundSourcePath = null;
@@ -328,6 +334,7 @@ public sealed class ReplayData
         StartTime = null;
         StartTile = null;
         EndTile = null;
+        PracticeLength = null;
         FloorHash = null;
         SpeedHash = null;
         TimeHash = null;
@@ -337,6 +344,7 @@ public sealed class ReplayData
         TimeHashS = null;
         StructureHashS = null;
         CheckpointsUsed = null;
+        StartCheckpointsUsed = null;
         Pitch = null;
         LevelId = null;
         AudioBufferSize = null;

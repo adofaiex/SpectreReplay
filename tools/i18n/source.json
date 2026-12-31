@@ -719,9 +719,14 @@
   "en": "Chart file is gone: "
  },
  {
-  "key": "playback.openlevel.busy",
-  "zh": "正在跳转，请稍候。",
-  "en": "Switching, please wait."
+  "key": "playback.openlevel.unsaved",
+  "zh": "谱面尚未保存，已取消切换关卡。",
+  "en": "Level switch canceled because the chart was not saved."
+ },
+ {
+  "key": "playback.openlevel.failed",
+  "zh": "无法打开回放对应的关卡。",
+  "en": "Couldn't open the level for this replay."
  },
  {
   "key": "playback.analyze.hint",

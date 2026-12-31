@@ -417,6 +417,7 @@ namespace SpectreReplay {
         public static bool PlayMode, DebugMode, debug_skip_Verification, debug_no_encryption, debug_hide_text, debug_use_old_hit;
         public static void TriggerMessage(string text, float extra = 0, NotifType type = NotifType.Warning) { }
         public static void SetGetKeyAsyncEnabled(bool value) { }
+        public static class OpenReplayLevel { public static void CancelPending() { } }
         public static class PlayActions {
             public static void StopPlaying() => RenderRepairFixture_RenderLifecycle.StopHook?.Invoke();
             public static void StopRecording() { }
@@ -552,7 +553,7 @@ namespace SpectreReplay.Ui {
         internal static void Destroy() { }
     }
 }
-namespace SpectreReplay.Pages { internal static class Pages { internal static void InvalidateTimingAnalysisCache() { } } }
+namespace SpectreReplay.Pages { internal static class Pages { internal static void InvalidateTimingAnalysisCache() { } internal static void CancelCloudDownload() { } } }
 namespace SpectreReplay.Ui.Timeline { internal static class TimelineOverlay { internal static void Ensure() { } internal static void Destroy() { } } }
 namespace SpectreReplay.PatchShared {
     internal static class GameVersion { internal const int Release = 150; }
