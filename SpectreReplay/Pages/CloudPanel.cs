@@ -45,6 +45,7 @@ namespace SpectreReplay.Pages
                 case "local_missing":
                 case "changed":
                 case "body_conflict":
+                case "cloud_wav_conflict":
                     return Loc.T("playback.cloud.err.unreadable");
                 case "too_large_to_verify":
                     return Loc.T("playback.cloud.err.delete_too_large");
@@ -340,25 +341,23 @@ namespace SpectreReplay.Pages
         /// </summary>
         private static void QueueCloudAction(bool restore)
         {
+            int generation = CloudReplay.UploadGeneration;
             try
             {
                 MainThread.Defer(() =>
                 {
+                    if (!restore && generation != CloudReplay.UploadGeneration) return;
                     try
                     {
-                        if (restore)
+                        // 空目录或全部已回填时，首拍就会回调并返回 null；只有没回调才是启动失败。
+                        bool reported = false;
+                        var routine = restore
+                            ? CloudReplay.RestoreMissingRoutine(result => { reported = true; ReportRestore(result); })
+                            : CloudReplay.UploadAllLocalRoutine(result => { reported = true; ReportUpload(result); });
+                        if (MainThread.StartCoroutine(routine) == null && !reported)
                         {
-                            if (MainThread.StartCoroutine(CloudReplay.RestoreMissingRoutine(ReportRestore)) == null)
-                            {
-                                Debug.LogError("[SpectreReplay] cloud restore could not start: main-thread pump unavailable");
-                                Status.Warn("playback.cloud.failed", "not_available");
-                            }
-                            return;
-                        }
-                        else if (MainThread.StartCoroutine(CloudReplay.UploadAllLocalRoutine(ReportUpload)) == null)
-                        {
-                            Debug.LogError("[SpectreReplay] cloud upload could not start: main-thread pump unavailable");
-                            Status.Warn("playback.cloud.failed", "not_available");
+                            Debug.LogError("[SpectreReplay] cloud operation could not start: main-thread pump unavailable");
+                            Status.Warn("playback.cloud.failed", CloudErrorText("not_available"));
                         }
                     }
                     catch (Exception ex)

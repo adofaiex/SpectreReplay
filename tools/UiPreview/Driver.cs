@@ -189,6 +189,7 @@ namespace UiPreview
             total += RenderOutputCheck.Run();
             total += RenderPresetCheck.Run();
             total += RenderControlCheck.Run();
+            total += RenderJobBoundaryCheck.Run();
             total += RenderFrameTimingCheck.Run();
             total += RunSwarmRepairs();
             Console.WriteLine();
@@ -214,6 +215,7 @@ namespace UiPreview
             {
                 fail += CpuRetryCheck.Run().Failed;
                 fail += RenderControlCheck.Run();
+                fail += RenderJobBoundaryCheck.Run();
             }
             if (group == "all" || group == "bga") fail += RenderFeatureCheck.RunBgaOffline();
             if (group == "all" || group == "output") fail += RenderOutputCheck.Run();
@@ -257,6 +259,8 @@ namespace UiPreview
                 return ShippingUiCheck.Run();
             if (args.Length == 1 && args[0] == "--replay-input")
                 return ShippingReplayCheck.RunInput();
+            if (args.Length == 1 && args[0] == "--record-input")
+                return ReplayInputRepairCheck.Run() + AsyncRepairCheck.Run();
             if (args.Length == 1 && args[0] == "--key-sounds")
                 return ReplayFixCheck.Run() + ShippingCoreCheck.Run() + ShippingRenderCheck.Run() + ReadbackLifetimeCheck.Run();
             if (args.Length == 1 && args[0] == "--replay-fixes")

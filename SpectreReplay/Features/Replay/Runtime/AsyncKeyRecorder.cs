@@ -21,6 +21,11 @@ internal static class AsyncKeyRecorder
     private static bool _hasClock, _clockWarningShown;
     private static double _clockPitch, _clockSongTime, _clockCalibration, _clockOffset;
     private static long _inputGapTicks;
+    // r152 的全局钩子在窗口失焦后仍分发事件。按原始时间识别回焦后才交付的后台键，
+    // 钩子线程只留每键最后一次按下和松开，不在后台无限积压输入。
+    private static readonly List<(long Start, long End)> UnfocusedIntervals = new();
+    private static readonly (long Down, long Up)[] BackgroundKeys = new (long, long)[256];
+    private static volatile bool _hasBackgroundKeys;
     private sealed class PauseInterval
     {
         internal long StartTicks, EndTicks = long.MaxValue;
@@ -68,12 +73,18 @@ internal static class AsyncKeyRecorder
 
     internal static void BeginRecording()
     {
+        Application.focusChanged -= OnFocusChanged;
+        Application.focusChanged += OnFocusChanged;
         lock (EventGate)
         {
             DiscardPending();
             _accepting = true;
             _captureAsync = UseAsyncInput;
             PauseIntervals.Clear();
+            UnfocusedIntervals.Clear();
+            if (!Application.isFocused) UnfocusedIntervals.Add((DateTime.Now.Ticks, long.MaxValue));
+            Array.Clear(BackgroundKeys, 0, BackgroundKeys.Length);
+            _hasBackgroundKeys = false;
             Array.Clear(SuppressedPauseKeys, 0, SuppressedPauseKeys.Length);
             Array.Clear(LatestReleaseTicks, 0, LatestReleaseTicks.Length);
             Array.Clear(SyncReleaseTicks, 0, SyncReleaseTicks.Length);
@@ -88,9 +99,68 @@ internal static class AsyncKeyRecorder
 
     internal static void EndRecording()
     {
+        Application.focusChanged -= OnFocusChanged;
         // 最终排空已关闭事件接纳，不再需要交接历史；不要静态保留旧会话及录音。
-        lock (EventGate) _accepting = false;
+        lock (EventGate)
+        {
+            _accepting = false;
+            UnfocusedIntervals.Clear();
+            Array.Clear(BackgroundKeys, 0, BackgroundKeys.Length);
+            _hasBackgroundKeys = false;
+        }
         synchronousHandoff = null;
+    }
+
+    private static void OnFocusChanged(bool focused)
+    {
+        long boundary;
+        lock (EventGate)
+        {
+            int last = UnfocusedIntervals.Count - 1;
+            bool wasUnfocused = last >= 0 && UnfocusedIntervals[last].End == long.MaxValue;
+            if (!_accepting || focused != wasUnfocused) return;
+            boundary = DateTime.Now.Ticks;
+            if (focused) UnfocusedIntervals[last] = (UnfocusedIntervals[last].Start, boundary);
+            else UnfocusedIntervals.Add((boundary, long.MaxValue));
+        }
+        // 失焦和回焦可能都发生在两次 UpdateInput 之间。只有异步源需要在断档处
+        // 重置持键；同步快照相同且没有真实 UP 时，无法判定玩家曾经重按。
+        if (focused || !UseAsyncInput || !AsyncInputManager.isActive) return;
+        // focusChanged 触发时 isFocused 已为假，此刻还排在队列里的却是前台按键。
+        // 先用当前歌曲时钟保存，再设松键边界，避免丢掉切走前一帧的短按。
+        try { FlushFrame(force: true, leavingFocus: true); }
+        catch (Exception ex) { Debug.LogWarning("[SpectreReplay] 失焦前排空输入失败：" + ex.Message); }
+        finally { _inputGapTicks = boundary; }
+    }
+
+    private static bool WasUnfocused(long ticks)
+    {
+        for (int i = UnfocusedIntervals.Count - 1; i >= 0; i--)
+            if (ticks >= UnfocusedIntervals[i].Start) return ticks < UnfocusedIntervals[i].End;
+        return false;
+    }
+
+    private static void ApplyBackgroundKeys(double position)
+    {
+        lock (EventGate)
+        {
+            _hasBackgroundKeys = false;
+            for (ushort key = 1; key < BackgroundKeys.Length; key++)
+            {
+                var (down, up) = BackgroundKeys[key];
+                BackgroundKeys[key] = default;
+                if (up != 0) ObserveRelease(key, up);
+                if (down > up) ObservePausePress(key, down, gameplayHeld: false);
+                // 同步采样间有明确的后台 UP 才结束旧持键。迟到的 UP 不能截断新按下。
+                if (UseAsyncInput || up == 0 || up < SynchronousPressTicks[key] || (PrevKeyState[key] & 0x80) == 0)
+                    continue;
+                HeldAtLastEdge[key] = false;
+                PrevKeyState[key] = 0;
+                if (!ManagedInput.IsModHotkey(key))
+                    data.KeyEvents.Add(ObserveHandoffState(key, false, position)
+                        ?? new KeyEvent { KeyCode = key, IsPressed = false, SongPosition = position });
+            }
+        }
     }
 
     // 帧内复用缓冲 + 缓存的比较器：事件本身按到达序排队（SkyHook 单线程回调），
@@ -179,9 +249,9 @@ internal static class AsyncKeyRecorder
     internal static double FilterSynchronousPauseSample(double songPosition, long sampleStarted)
     {
         // 采样与原始事件的消费均在主线程。没有暂停历史时无需再扫描键盘。
-        if (PauseIntervals.Count == 0) return songPosition;
-        PauseInterval last = PauseIntervals[PauseIntervals.Count - 1];
-        bool paused = last.EndTicks == long.MaxValue;
+        if (PauseIntervals.Count == 0 && UnfocusedIntervals.Count == 0) return songPosition;
+        PauseInterval last = PauseIntervals.Count == 0 ? null : PauseIntervals[PauseIntervals.Count - 1];
+        bool paused = last?.EndTicks == long.MaxValue;
         lock (EventGate)
         {
             for (ushort key = 1; key < CurrKeyState.Length; key++)
@@ -252,6 +322,14 @@ internal static class AsyncKeyRecorder
         {
             if (!_accepting) return;
             long eventTicks = (long)keyEvent.GetTimeInTicks();
+            if (WasUnfocused(eventTicks) && keyEvent.Key < BackgroundKeys.Length)
+            {
+                ref var key = ref BackgroundKeys[keyEvent.Key];
+                if (keyEvent.Type == SkyHook.EventType.KeyReleased) key.Up = Math.Max(key.Up, eventTicks);
+                else key.Down = Math.Max(key.Down, eventTicks);
+                _hasBackgroundKeys = true;
+                return;
+            }
             // 同步模式只借用暂停区间的原始边沿补充持键身份，普通输入仍由轮询录制。
             if (!_captureAsync && (!TryGetPausePosition(eventTicks, out _, out bool duringPause) || !duringPause))
             {
@@ -336,7 +414,10 @@ internal static class AsyncKeyRecorder
                 {
                     if ((held[edge.Key] & 0x80) == 0) menuHeld.Add(edge.Key);
                     ObservePausePress(edge.Key, edge.Ticks, (held[edge.Key] & 0x80) != 0);
-                    duringSample.Add(edge.Key);
+                    // 快照已过滤仍按住的菜单键。采样前的旧菜单 DOWN 不能撤销
+                    // 已确认的新玩法按下；旧持键在菜单里松开重按则仍以原始边沿为准。
+                    if (edge.Ticks >= handoff.SampleStarted || (handoff.Before[edge.Key] & 0x80) != 0)
+                        duringSample.Add(edge.Key);
                     continue;
                 }
                 position = pausePosition;
@@ -447,7 +528,7 @@ internal static class AsyncKeyRecorder
 
     // UpdateInput 的 Prefix 每帧调用（主线程）。force 排空关闭监听后的旧模式队列；
     // final 只用于最终停止：不会再等到下一帧，缺时钟也必须显式降级保全边沿。
-    internal static void FlushFrame(bool force = false, bool final = false)
+    internal static void FlushFrame(bool force = false, bool final = false, bool leavingFocus = false)
     {
         if (final)
         {
@@ -458,8 +539,14 @@ internal static class AsyncKeyRecorder
             DiscardPending();
             return;
         }
-        bool focused = Application.isFocused;
-        if (!focused || (!force && !AsyncInputManager.isActive))
+        bool focused = leavingFocus || Application.isFocused;
+        if (!focused && !final && !UseAsyncInput) return;
+        // 已记录失焦时间段时，OnKeyUpdated 会单独处理后台输入。保留队列中
+        // 时间戳早于断档的迟到前台事件，直到回焦或最终排空。
+        bool trackedGap = !focused && _inputGapTicks != 0 && UnfocusedIntervals.Count != 0
+            && UnfocusedIntervals[UnfocusedIntervals.Count - 1].End == long.MaxValue;
+        if (trackedGap && !final) return;
+        if (!trackedGap && (!focused || (!force && !AsyncInputManager.isActive)))
         {
             if (_inputGapTicks == 0) _inputGapTicks = DateTime.Now.Ticks;
             // 局外点击不入账，但松开可以结束此前的菜单隔离。强排空也只补旧持键 UP。
@@ -508,6 +595,8 @@ internal static class AsyncKeyRecorder
             if (Pending.TryPeek(out _))
                 Debug.LogWarning("[SpectreReplay] 停止录制从未获得歌曲时钟：尾部按键按最后记录位置（无记录为0）及1x相对间隔保全，时间为近似值");
         }
+        if (_hasBackgroundKeys && focused && conductor != null)
+            ApplyBackgroundKeys(conductor.songposition_minusi);
         if (_inputGapTicks == 0 && !Pending.TryPeek(out _)) return;
 
         // SkyHook 时间戳是绝对 tick，与基准何时取样无关；一帧只取一对基准，
@@ -515,8 +604,11 @@ internal static class AsyncKeyRecorder
         long nowTicks = DateTime.Now.Ticks;
         long dspNowTicks = (long)(AudioSettings.dspTime * 10000000.0);
 
-        if (_inputGapTicks != 0)
+        // 前台事件可能比 focusChanged 回调更迟交付。按原始时间将断档插在
+        // 最后一条旧输入和第一条新输入之间，再释放仍按住的键。
+        void CloseInputGap()
         {
+            if (_inputGapTicks == 0) return;
             // 同步模式平时只推进轮询基线。直接失焦停录时也要释放已入账的持键。
             if (!UseAsyncInput) SeedHeldState(PrevKeyState);
             // 断档内仍丢弃局外输入；恢复时补齐旧持键的松开，再接收新按下。
@@ -544,7 +636,6 @@ internal static class AsyncKeyRecorder
             }
             _inputGapTicks = 0;
         }
-        if (!focused || !Pending.TryPeek(out _)) return;
         FrameBuffer.Clear();
         while (Pending.TryDequeue(out SkyHookEvent ev))
         {
@@ -556,7 +647,11 @@ internal static class AsyncKeyRecorder
                 continue;
             FrameBuffer.Add(ev);
         }
-        if (FrameBuffer.Count == 0) return;
+        if (FrameBuffer.Count == 0)
+        {
+            CloseInputGap();
+            return;
+        }
         FrameBuffer.Sort(ByEventTick);
         long firstTick = (long)FrameBuffer[0].GetTimeInTicks();
         double fallbackPosition = data.KeyEvents.Count == 0 ? 0
@@ -581,6 +676,7 @@ internal static class AsyncKeyRecorder
             if (ev.Key >= HeldAtLastEdge.Length) continue;
             if (synchronousHandoff != null && ReferenceEquals(synchronousHandoff.Owner, data)
                 && (long)ev.GetTimeInTicks() <= synchronousHandoff.SampleTicks) continue;
+            if (_inputGapTicks != 0 && (long)ev.GetTimeInTicks() >= _inputGapTicks) CloseInputGap();
             bool pressed = ev.Type == SkyHook.EventType.KeyPressed;
             if (!pressed) ObserveRelease(ev.Key, (long)ev.GetTimeInTicks());
             double dsp = ((long)ev.GetTimeInTicks() + dspNowTicks - nowTicks) / 10000000.0;
@@ -613,5 +709,6 @@ internal static class AsyncKeyRecorder
                 SongPosition = songPos
             });
         }
+        CloseInputGap();
     }
 }

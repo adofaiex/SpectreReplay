@@ -139,6 +139,9 @@ namespace SpectreReplay.Ui
                     ReleaseToastGlass();
                     return;
                 }
+                // 回放载入提示包含文件名。整屏抓帧时只推进过期清理，避免把通知
+                // 和模糊底图写入成片。准备和合成阶段仍可正常提示。
+                if (Features.VideoRender.VideoRender.CaptureInProgress && Features.VideoRender.VideoRender.CapturesWholeScreen) return;
                 var glass = LiveBackdrop.Capture();
 
                 EnsureStyles();

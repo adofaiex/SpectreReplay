@@ -160,7 +160,6 @@ internal sealed class VideoFrameSource
                 cam.Bgcamstatic.targetTexture = texture;
                 cam.BGcam.targetTexture = texture;
                 cam.camobj.targetTexture = texture;
-                Camera.onPreCull += BeforeCaptureCamera;
 
                 // 第三方画布 opt-in（SpectreAPI.RegisterRenderOverlay）：仅纯净相机
                 // 生效——「游戏画面」拍的就是后备缓冲，画布本来就在。
@@ -240,14 +239,8 @@ internal sealed class VideoFrameSource
         // 第三方画布重建就重新套用切模式（仅纯净相机生效，时钟换轨与会话
         // 同生命周期无需每帧管）；空查每帧一次，代价可忽略。
         RenderOverlayCapture.ReapplyIfNeeded();
-        // 绘制前由 BeforeCaptureCamera 夺回目标。帧末再检查一次，记录绘制结束后
-        // 游戏可能更新的恢复目标，确保退出时归还最新状态。
-        if (surface == VideoSurface.CleanCamera)
-        {
-            CaptureTarget(camStatic, ref oldStatic);
-            CaptureTarget(camBackground, ref oldBackground);
-            CaptureTarget(camMain, ref oldMain);
-        }
+        // LateUpdate 后游戏仍可能改绑。帧末也记下最新的恢复目标。
+        if (surface == VideoSurface.CleanCamera) ReclaimTargets();
         Flight flight = new Flight { Index = index };
         // 指针位置在**这一帧**采样：见 Flight 里 CursorDrawn 的注释。
         // 两条来源：
@@ -303,14 +296,11 @@ internal sealed class VideoFrameSource
             AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, completed);
     }
 
-    private void BeforeCaptureCamera(Camera camera)
+    private void ReclaimTargets()
     {
-        if (disposed || targetsRestored) return;
-        // scrCamera.Update 会在分辨率变化时重建并改绑 RT，必须在本台相机绘制前
-        // 更新快照并夺回目标，否则帧末 Grab 只能读到捕获纹理里的上一帧。
-        if (camera == camStatic) CaptureTarget(camera, ref oldStatic);
-        else if (camera == camBackground) CaptureTarget(camera, ref oldBackground);
-        else if (camera == camMain) CaptureTarget(camera, ref oldMain);
+        CaptureTarget(camStatic, ref oldStatic);
+        CaptureTarget(camBackground, ref oldBackground);
+        CaptureTarget(camMain, ref oldMain);
     }
 
     private void CaptureTarget(Camera camera, ref RenderTexture restoreTarget)
@@ -485,11 +475,21 @@ internal sealed class VideoFrameSource
     private sealed class PreviewBlitter : MonoBehaviour
     {
         internal VideoFrameSource Source;
+        private bool IsCapturing => Source != null && !Source.targetsRestored && !Source.disposed;
+
+        // scrCamera.Update 在改窗后重建 RT。内置管线在 onPreCull 前就选定了
+        // 当帧的绘制目标，所以在 Update 结束、相机开始绘制之前统一夺回三台相机。
+        private void LateUpdate()
+        {
+            if (IsCapturing) Source.ReclaimTargets();
+        }
+
         // 用 OnPostRender 而不是 OnRenderImage：后者要求相机带 image effect 语义
         // （需要 material 参数参与管线），而这里只是"画完把纹理盖上去"
         private void OnPostRender()
         {
-            RenderTexture src = Source != null ? Source.texture : null;
+            if (!IsCapturing) return;
+            RenderTexture src = Source.texture;
             if (src == null) return;
             // 直接用 Graphics.Blit 画到 backbuffer。此时 backbuffer 已被本相机清成黑色，
             // 贴上去就是刚渲染好的那一帧——屏幕上看到的与成片一致（镜像翻转由
@@ -511,7 +511,6 @@ internal sealed class VideoFrameSource
     {
         if (targetsRestored) return;
         targetsRestored = true;
-        Camera.onPreCull -= BeforeCaptureCamera;
         // 雨滴时钟换轨对两种来源都装了，恢复也必须无条件（在 early return 之前）
         RenderOverlayCapture.Restore();
         // 预览相机先拆：它每帧都在往 backbuffer 贴我们的纹理，留着会让相机还原后

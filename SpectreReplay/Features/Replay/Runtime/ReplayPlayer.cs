@@ -111,6 +111,7 @@ internal static class ReplayPlayer
         is_playing = false;
         for (int i = 0; i < stillHeld.Count; i++)
             ReleaseLeakedKey(stillHeld[i]);
+        Features.VideoRender.RenderOverlayCapture.ResetJrpKeys();
         // 回放结束：清掉托管输入状态，避免残留的按住键继续被 RDInput 报出来
         ManagedInput.Clear();
         if (releaseMirrorKeys)
@@ -337,6 +338,7 @@ internal static class ReplayPlayer
         CurrKeyState = new byte[256];
         ManagedInput.Clear();
         Features.VideoRender.RenderOverlayCapture.ResetQuartzKeys();
+        Features.VideoRender.RenderOverlayCapture.ResetJrpKeys();
         QuartzLiveBridge.ResetLive();
 
         if (data?.KeyEvents != null)
@@ -371,7 +373,10 @@ internal static class ReplayPlayer
         // ——与上面 Quartz「只喂净按住态」同一取舍。
         ReplayInputBridge.Reseed();
         foreach (ushort vk in ManagedInput.SnapshotHeld())
+        {
             Features.VideoRender.RenderOverlayCapture.QuartzKey(vk, true);
+            Features.VideoRender.RenderOverlayCapture.JrpKey(vk, true);
+        }
         // Public subscribers also need the rebuilt held set, but not the skipped edges.
         ManagedInput.BroadcastHeld();
 
@@ -392,7 +397,10 @@ internal static class ReplayPlayer
     {
         Features.VideoRender.RenderOverlayCapture.ResetQuartzKeys();
         foreach (ushort vk in ManagedInput.SnapshotHeld())
+        {
             Features.VideoRender.RenderOverlayCapture.QuartzKey(vk, true);
+            Features.VideoRender.RenderOverlayCapture.JrpKey(vk, true);
+        }
     }
 
     internal static bool TryGetSongPosition(out double songPosition)
@@ -638,12 +646,13 @@ internal static class ReplayPlayer
                 }
                 // The async game input path is event/count based. Keep every real
                 // source edge (including two distinct downs mapped to one target VK).
+                bool injected = false;
                 if (sourceChanged && (ev.IsPressed || aggregateChanged)
                     && asyncInject && AsyncInputInjector.Healthy)
                 {
                     try
                     {
-                        bool injected = AsyncInputInjector.Inject(aggregateVk, ev.IsPressed,
+                        injected = AsyncInputInjector.Inject(aggregateVk, ev.IsPressed,
                             ev.SongPosition, out long eventTicks, ev.RecordedSongPosition);
                         if (injected)
                         {
@@ -654,6 +663,9 @@ internal static class ReplayPlayer
                     }
                     catch (Exception ex) { Debug.LogException(ex); }
                 }
+                if (displayChanged && !injected)
+                    Features.VideoRender.RenderOverlayCapture.JrpKey(aggregateVk, ev.IsPressed,
+                        ev.SongPosition, ev.RecordedSongPosition);
             }
             // 松键认实际发过的 OS DOWN，不重读聚焦、镜像选项或新热键门槛。
             bool releaseMirrored = !ev.IsPressed && aggregateVk < CurrKeyState.Length

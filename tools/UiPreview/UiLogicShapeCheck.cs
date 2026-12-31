@@ -832,7 +832,7 @@ namespace UiPreview
                 s => s.Contains("KvExternalDriver", StringComparison.Ordinal)
                     && s.Contains("Quartz.Game.HookKeys", StringComparison.Ordinal)
                     && s.Contains("Stopwatch.GetTimestamp", StringComparison.Ordinal)
-                    && s.Contains("VideoRender.Active", StringComparison.Ordinal)
+                    && s.Contains("VideoRender.ControlsGame", StringComparison.Ordinal)
                     && s.Contains("internal static void Edge(ushort vk, bool down)", StringComparison.Ordinal)
                     && s.Contains("internal static void SeedHeld()", StringComparison.Ordinal)
                     && s.Contains("internal static void ResetLive()", StringComparison.Ordinal)

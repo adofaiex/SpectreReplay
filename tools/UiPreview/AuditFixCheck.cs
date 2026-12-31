@@ -120,6 +120,10 @@ public static class RenderRepairFixture_AuditCore
             (CheckPractice() ? "✓ " : "✗ ") + "AUDIT-OPEN-PRACTICE 练习起录时保存计划长度，失败砖不变过关门，兼容旧录像",
             (CheckStart() ? "✓ " : "✗ ") + "AUDIT-OPEN-START 直达起点校验实际砖数，检查点和特效起点一致且只应用一次",
             (CheckLoadFailure() ? "✓ " : "✗ ") + "AUDIT-OPEN-RETRY 加载失败或改开别的谱面时释放请求，普通重试不接管",
+            (CheckRecovery() ? "✓ " : "✗ ") + "AUDIT-OPEN-RECOVERY 直达读盘或播放异常回到选关，保留异常并避开原生拒绝、取消及普通加载",
+            (CheckPlayResult() ? "✓ " : "✗ ") + "AUDIT-OPEN-PLAY-RESULT 单砖谱 Play 拒绝时退出加载，成功启动保留倍率及检查点",
+            (CheckQuickPitch() ? "✓ " : "✗ ") + "AUDIT-OPEN-QUICK 试玩中跨场直达飙速关卡时特效与歌曲倍率一致",
+            (CheckHiddenPrompt() ? "✓ " : "✗ ") + "AUDIT-OPEN-HIDDEN 隐藏的编辑器不能接收未保存确认，回到编辑后仍可取消或明确放弃",
             (CheckInitialCount() ? "✓ " : "✗ ") + "AUDIT-OPEN-COUNT 游戏缓存起局检查点次数，失败录制不重复计入本次失败",
             (CheckPitch() ? "✓ " : "✗ ") + "AUDIT-OPEN-PITCH 重建后按实际砖数恢复速度，取消及越界回退保持谱面原调",
             (CheckProgress() ? "✓ " : "✗ ") + "AUDIT-OPEN-PROGRESS 官方直达只在本次同关开局忽略已存检查点",
@@ -136,15 +140,117 @@ public static class RenderRepairFixture_AuditCore
     {
         ADOBase.lm.listFloors = new List<int>(System.Linq.Enumerable.Range(0, count));
         int seqID = 0; // r152 LoadAndPlayLevel 调用 Play()，默认 seqID 与 checkpointNum 独立。
-        var game = new scnGame { levelPath = path ?? ADOBase.loader.OpenedPath };
+        var game = scnGame.instance = new scnGame { levelPath = path ?? ADOBase.loader.OpenedPath };
         Patch_ReplayGameLoad.Prefix(game, game.levelPath);
         ADOBase.conductor.SetupConductorWithLevelData(game.levelData);
         Patch_ReplayGameLoad.Postfix(game, false, true);
         // ApplyEventsToFloors 按此时的 pitch 初始化，后续在 Play 才改已经太晚。
         ADOBase.conductor.PitchForEvents = ADOBase.conductor.Pitch;
+        if (GCS.speedTrialMode && GCS.editorQuickPitchedPlaying)
+            ADOBase.conductor.PitchForEvents *= GCS.currentSpeedTrial;
         Patch_TimelineGameStart.Prefix(game, ref seqID);
-        Patch_ReplayGameLoad.Finalizer(game, null);
+        // LoadAndPlayLevel 返回读谱结果，即使 Play 拒绝也会返回 true。
+        Patch_ReplayGameLoad.PlayPostfix(game, game.Play());
+        Patch_ReplayGameLoad.Finalizer(game, true, null);
         return seqID;
+    }
+
+    static bool CheckRecovery()
+    {
+        bool valid = true;
+        foreach (string mode in new[] { "read", "after-start", "fallback-error", "native-refusal", "cancel", "other" })
+        {
+            ReplayEntry.data = new ReplayData { StartTile = 4, SpeedTrailMode = true, SpeedTrail = 0.8, PracticeLength = 3 };
+            OpenReplayLevel.Go("new.adofai", false);
+            var game = scnGame.instance = new scnGame { levelPath = mode == "other" ? "other.adofai" : "new.adofai" };
+            if (mode == "cancel") OpenReplayLevel.CancelPending();
+            Patch_ReplayGameLoad.Prefix(game, game.levelPath);
+            if (mode == "after-start")
+            {
+                ADOBase.lm.listFloors = new List<int>(System.Linq.Enumerable.Range(0, 10));
+                Patch_ReplayGameLoad.Postfix(game, false, true);
+                int start = 0;
+                Patch_TimelineGameStart.Prefix(game, ref start);
+            }
+            // r152 在 LoadLevel 返回 false 时自行切回选关；读盘抛错则绕开这一分支。
+            var error = mode == "native-refusal" ? null : new System.IO.IOException(mode);
+            int before = SceneManager.Returns;
+            ReplayEntry.LastWarning = null;
+            if (error == null) SceneManager.LoadScene("scnCLS");
+            SceneManager.Fail = mode == "fallback-error";
+            var original = Patch_ReplayGameLoad.Finalizer(game, false, error);
+            SceneManager.Fail = false;
+            bool recover = mode is "read" or "after-start" or "fallback-error";
+            valid &= ReferenceEquals(error, original) && SceneManager.Returns == before + (recover || error == null ? 1 : 0)
+                && ReplayEntry.LastWarning == (recover ? "playback.openlevel.failed" : null)
+                && (mode != "fallback-error" || !game.isLoading)
+                && !GCS.practiceMode && GCS.currentSpeedTrial == 1f && GCS.nextSpeedRun == 1f && GCS.checkpointNum == 0;
+        }
+        return valid;
+    }
+
+    static bool CheckPlayResult()
+    {
+        bool valid = true;
+        foreach (var (count, first) in new[] { (1, 0), (1, 12), (32, 0) })
+        {
+            ReplayEntry.data = new ReplayData { StartTile = first, SpeedTrailMode = true, SpeedTrail = 1.5, StartCheckpointsUsed = 3 };
+            OpenReplayLevel.Go("new.adofai", false);
+            int before = SceneManager.Returns;
+            ReplayEntry.LastWarning = null;
+            scrController.checkpointsUsed = 2;
+            StartGame(count);
+            bool accepted = count > 1;
+            valid &= scnGame.instance.WaitStarted == accepted && SceneManager.Returns == before + (accepted ? 0 : 1)
+                && ReplayEntry.LastWarning == (accepted ? null : "playback.openlevel.failed")
+                && GCS.currentSpeedTrial == (accepted ? 1.5f : 1f) && GCS.speedTrialMode == accepted
+                && scrController.checkpointsUsed == (accepted ? 3 : 2);
+        }
+        return valid;
+    }
+
+    static bool CheckQuickPitch()
+    {
+        var editor = ADOBase.editor = new scnEditor { playMode = true };
+        editor.levelEditorCanvas.isActiveAndEnabled = false;
+        GCS.editorQuickPitchedPlaying = true;
+        ReplayEntry.data = new ReplayData { StartTile = 0, SpeedTrailMode = true, SpeedTrail = 1.5, PracticeLength = 0 };
+        int loads = ADOBase.loader.Transitions;
+        OpenReplayLevel.GoOfficial();
+        ADOBase.editor = null;
+        StartGame();
+        bool valid = ADOBase.loader.Transitions == loads + 1 && ADOBase.conductor.Pitch == 1.25f * 1.5f
+            && ADOBase.conductor.PitchForEvents == ADOBase.conductor.Pitch && !GCS.editorQuickPitchedPlaying;
+        GCS.editorQuickPitchedPlaying = false;
+        return valid;
+    }
+
+    static bool CheckHiddenPrompt()
+    {
+        bool valid = true;
+        foreach (var (playing, visible) in new[] { (true, false), (true, true), (false, false) })
+        {
+            var editor = ADOBase.editor = new scnEditor { Dirty = true, playMode = playing };
+            editor.levelEditorCanvas.isActiveAndEnabled = visible; // 试玩、LateUpdate 前、暂停菜单遮挡
+            int loads = ADOBase.loader.Transitions, stops = PlayActions.Stops;
+            GCS.editorQuickPitchedPlaying = true;
+            ReplayEntry.LastWarning = null;
+            OpenReplayLevel.Go("new.adofai", false);
+            valid &= editor.Confirm == null && editor.Dirty && GCS.editorQuickPitchedPlaying && editor.playMode == playing
+                && ADOBase.loader.Transitions == loads && PlayActions.Stops == stops
+                && ReplayEntry.LastWarning == "playback.openlevel.unsaved";
+            editor.playMode = false;
+            editor.levelEditorCanvas.isActiveAndEnabled = true;
+            OpenReplayLevel.Go("new.adofai", false);
+            valid &= editor.Confirm != null && ADOBase.loader.Transitions == loads;
+            editor.Confirm = null;
+            OpenReplayLevel.Go("new.adofai", false);
+            editor.Confirm?.Invoke();
+            valid &= ADOBase.loader.Transitions == loads + 1;
+            ADOBase.editor = null;
+        }
+        GCS.editorQuickPitchedPlaying = false;
+        return valid;
     }
 
     static bool CheckLoadFailure()
@@ -155,14 +261,14 @@ public static class RenderRepairFixture_AuditCore
         {
             ReplayEntry.data = new ReplayData { StartTile = 12, SpeedTrailMode = true, SpeedTrail = 0.9f, PracticeLength = 20 };
             if (official) OpenReplayLevel.GoOfficial(); else OpenReplayLevel.Go("new.adofai", false);
-            var game = new scnGame { levelPath = ADOBase.loader.OpenedPath };
+            var game = scnGame.instance = new scnGame { levelPath = ADOBase.loader.OpenedPath };
             if (failure == "redirect") StartGame(path: "other");
             else
             {
                 Patch_ReplayGameLoad.Prefix(game, game.levelPath);
                 Exception error = failure == "decode" ? null : new System.IO.IOException("controlled");
                 if (failure == "assets") Patch_ReplayGameLoad.Postfix(game, false, true);
-                valid &= ReferenceEquals(error, Patch_ReplayGameLoad.Finalizer(game, error));
+                valid &= ReferenceEquals(error, Patch_ReplayGameLoad.Finalizer(game, false, error));
             }
             valid &= Patch_ReplayCheckpointProgress.Prefix() && !GCS.practiceMode && !GCS.speedTrialMode
                 && GCS.currentSpeedTrial == 1f && GCS.nextSpeedRun == 1f;
@@ -492,15 +598,27 @@ static class GCS
 {
     public static string sceneToLoad, previousScene, internalLevelName, customLevelId;
     public static int checkpointNum, customLevelIndex, practiceLength, checkpointBeforePractice;
-    public static bool speedTrialMode, practiceMode, loadCustomFromBundle, speedTrialModeBeforePractice;
+    public static bool speedTrialMode, practiceMode, loadCustomFromBundle, speedTrialModeBeforePractice, editorQuickPitchedPlaying;
     public static float currentSpeedTrial, nextSpeedRun, speedRunBeforePractice;
     public static string[] customLevelPaths;
 }
+static class SceneManager
+{
+    public static int Returns;
+    public static bool Fail;
+    public static void LoadScene(string name)
+    {
+        if (name == "scnCLS") Returns++;
+        if (Fail) throw new InvalidOperationException("controlled recovery error");
+    }
+}
 class scnGame
 {
+    public static scnGame instance;
     public string levelPath;
     public float levelData = 1.25f;
-    public void Play() { }
+    public bool isLoading = true, WaitStarted;
+    public bool Play() => WaitStarted = ADOBase.lm.listFloors.Count != 1;
     public void RemakePath() { }
     public void LoadAndPlayLevel() { }
 }
@@ -509,9 +627,12 @@ static class AccessTools
     public static System.Reflection.PropertyInfo Property(Type type, string name) =>
         type.GetProperty(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 }
+class Canvas { public bool isActiveAndEnabled = true; }
 class scnEditor
 {
     public static string levelToOpenOnLoad;
+    public bool playMode;
+    public Canvas levelEditorCanvas = new Canvas();
     public bool Dirty, isLoading, Jumped;
     private bool unsavedChanges => Dirty;
     public int Selected = -1;
@@ -564,7 +685,12 @@ class Loader
     }
 }
 enum WipeDirection { StartsFromRight }
-static class Debug { public static void Log(string message) { } public static void LogWarning(string message) { } }
+static class Debug
+{
+    public static void Log(string message) { }
+    public static void LogWarning(string message) { }
+    public static void LogException(Exception error) { }
+}
 class scrController
 {
     public static scrController instance;

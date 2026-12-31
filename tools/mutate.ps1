@@ -262,6 +262,51 @@ if ($__swIdx -ge 0 -and $__thrIdx -gt $__swIdx) {
 
 # Follow-up and decoration mutations require their targeted behavior assertions.
 $followupExpected = @{
+    'MUT-RJB-TOAST' = 'RJB-TOAST'
+    'MUT-RJB-TIMELINE' = 'RJB-TIMELINE'
+    'MUT-AUDIT-FOCUS-PENDING' = 'RIR29'
+    'MUT-AUDIT-FOCUS-DELAY' = 'RIR30'
+    'MUT-AUDIT-HIT-FRAME' = 'RIR31'
+    'MUT-UI-RF-INITIAL-WARM' = 'UI-WINDOW-WARM'
+    'MUT-UI-RF-INITIAL-SKIN' = 'UI-WINDOW-SKIN'
+    'MUT-RJB-RESET' = 'RJB-RESET'
+    'MUT-RJB-REASON' = 'RJB-REASON'
+    'MUT-RJB-STOP' = 'RJB-STOP'
+    'MUT-RJB-OWNER' = 'RJB-OWNER'
+    'MUT-RJB-END' = 'RJB-END'
+    'MUT-RJB-RANGE' = 'RJB-RANGE'
+    'MUT-RJB-PRESSURE' = 'RJB-PRESSURE'
+    'MUT-RJB-SCREEN' = 'RJB-SCREEN'
+    'MUT-RJB-QUARTZ' = 'RJB-QUARTZ'
+    'MUT-AUDIT-OPEN-RECOVERY' = 'AUDIT-OPEN-RECOVERY'
+    'MUT-AUDIT-OPEN-REJECT' = 'AUDIT-OPEN-PLAY-RESULT'
+    'MUT-AUDIT-OPEN-QUICK' = 'AUDIT-OPEN-QUICK'
+    'MUT-AUDIT-OPEN-HIDDEN' = 'AUDIT-OPEN-HIDDEN'
+    'MUT-AUDIT-RESTORE-HISTORY' = 'ER20'
+    'MUT-AUDIT-RESTORE-PARTICLE' = 'ER21'
+    'MUT-AUDIT-HANDOFF-MENU' = 'RIR23'
+    'MUT-AUDIT-PORTAL-SAMPLE' = 'RIR24'
+    'MUT-AUDIT-WON-SAMPLE' = 'RIR25'
+    'MUT-AUDIT-BACKGROUND-KEY' = 'RIR26'
+    'MUT-AUDIT-SYNC-FOCUS' = 'RIR27'
+    'MUT-AUDIT-HOOK-SUSPENDED' = 'RIR28'
+    'MUT-AUDIT-LOAD-LOCAL' = 'CLOUD-LOAD-LOCAL'
+    'MUT-AUDIT-LOAD-REMOTE' = 'CLOUD-LOAD-REMOTE'
+    'MUT-AUDIT-CLOUD-SINGLE' = 'CLOUD-SWITCH-SINGLE'
+    'MUT-AUDIT-CLOUD-BATCH' = 'CLOUD-SWITCH-BATCH'
+    'MUT-AUDIT-CLOUD-WAV' = 'CLOUD-LEGACY-WAV'
+    'MUT-AUDIT-CLOUD-EXISTS' = 'CLOUD-QUERY-FAILED'
+    'MUT-UI-RF-CLOUD-END' = 'UI-CLOUD-SYNC-END'
+    'MUT-JRP-CALL-PIXEL' = 'JRP-RAIN-PIXEL'
+    'MUT-JRP-CALL-ORIGIN' = 'JRP-QUARTZ-ORIGIN'
+    'MUT-JRP-CALL-COUNTDOWN' = 'JRP-DIRECT-COUNTDOWN'
+    'MUT-JRP-CALL-PITCH' = 'JRP-TIME-PITCH'
+    'MUT-JRP-CALL-RECORDED' = 'JRP-TIME-RECORDED'
+    'MUT-JRP-CALL-ORDER' = 'JRP-TIME-WRAP'
+    'MUT-JRP-CALL-FOCUS' = 'JRP-DIRECT-FOCUS'
+    'MUT-JRP-CALL-STOP' = 'JRP-DIRECT-STOP'
+    'MUT-JRP-CALL-ROLLBACK' = 'JRP-INSTALL-ROLLBACK'
+    'MUT-RB-CT-CLOCK' = 'RB-CT-CLOCK'
     'MUT-TOOLING-DEPLOY-REL-UMM' = 'TOOL-DEPLOY-REL-UMM'
     'MUT-TOOLING-DEPLOY-REL-MELON' = 'TOOL-DEPLOY-REL-MELON|TOOL-DEPLOY-REL-ENV'
     'MUT-TOOLING-API-ROUTE' = 'TOOL-API-ROUTE'
@@ -313,7 +358,9 @@ $followupExpected = @{
     'MUT-ASR15' = 'AS08'
     'MUT-ASR16' = 'AS08'
     'MUT-SRR8' = 'SR08'
+    'MUT-SHR11' = 'AS11'
     'MUT-SHR12' = 'AS11'
+    'MUT-SHR14' = 'AS11'
     'MUT-PRACTICE-SAVE' = 'PRAC01'
     'MUT-PRACTICE-LOAD' = 'PRAC01'
     'MUT-PRACTICE-RESET' = 'PRAC01'
@@ -659,11 +706,12 @@ $followupExpected = @{
 }
 if ($followupExpected.ContainsKey($Which)) {
     $expectedGroup = switch -Regex ($Which) {
+        '^MUT-RJB-' { 'lifecycle'; break }
         '^MUT-RWC' { 'all'; break }
         '^MUT-DPH' { 'all'; break }
         '^MUT-AP(I)?[0-9]+$' { 'all'; break }
         '^MUT-(AUDIT-|V6$)' { 'all'; break }
-        '^MUT-(SFIX16|U74|U117|ASR[0-9]+|SRR8|SHR12)$' { 'all'; break }
+        '^MUT-(SFIX16|U74|U117|ASR[0-9]+|SRR8|SHR1[124])$' { 'all'; break }
         '^MUT-PRACTICE-' { 'all'; break }
         '^MUT-CLOUD-CANCEL-' { 'all'; break }
         '^MUT-UI-RF-' { 'all'; break }
@@ -695,6 +743,196 @@ if ($followupExpected.ContainsKey($Which)) {
 
 try {
 switch ($Which) {
+    'MUT-RJB-TOAST' {
+        Backup 'Ui/Toast.cs'
+        ReplaceExact 'Ui/Toast.cs' 'if (Features.VideoRender.VideoRender.CaptureInProgress && Features.VideoRender.VideoRender.CapturesWholeScreen) return;' ''
+    }
+    'MUT-RJB-TIMELINE' {
+        Backup 'Ui/Timeline/TimelineOverlay.cs'
+        ReplaceExact 'Ui/Timeline/TimelineOverlay.cs' '!SpectreReplay.Features.VideoRender.VideoRender.ReplayInputInUse' '!SpectreReplay.Features.VideoRender.VideoRender.Active'
+    }
+    'MUT-AUDIT-HIT-FRAME' {
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceAfter 'Features/Replay/Patches/Patch_Playback.cs' 'int drainedThisFrame = 0;' 'drainedThisFrame++;' @'
+                drainedThisFrame++;
+                if (Features.VideoRender.VideoRender.Active && angle > hc.CurrAngle)
+                {
+                    var conductor = ADOBase.conductor;
+                    double speed = __instance.playerOne.planetarySystem.speed;
+                    Features.VideoRender.VideoRender.PinnedSongPosition = conductor.songposition_minusi
+                        - (angle - hc.CurrAngle) * conductor.crotchetAtStart / (Math.PI * Math.Abs(speed));
+                }
+'@
+    }
+    'MUT-AUDIT-FOCUS-DELAY' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '(long)ev.GetTimeInTicks() >= _inputGapTicks' '(long)ev.GetTimeInTicks() <= _inputGapTicks'
+    }
+    'MUT-AUDIT-FOCUS-PENDING' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'bool focused = leavingFocus || Application.isFocused;' 'bool focused = Application.isFocused;'
+    }
+    'MUT-UI-RF-INITIAL-WARM' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'if (!_prepared) PrepareFirstLayout();' ''
+    }
+    'MUT-UI-RF-INITIAL-SKIN' {
+        Backup 'Ui/ModernSettingsWindow.cs'
+        ReplaceExact 'Ui/ModernSettingsWindow.cs' 'finally { if (GUI.skin != host) GUI.skin = host; }' 'finally { }'
+    }
+    'MUT-RJB-RESET' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'Features.VideoRender.VideoRender.Job?.OnPlaybackStopped(naturalEnd);' ''
+    }
+    'MUT-RJB-REASON' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'AbortOnPlaybackInterruption(restarted: false);' 'AbortOnPlaybackInterruption(restarted: true);'
+    }
+    'MUT-RJB-STOP' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'if (VideoRender.ReplayInputInUse) VideoRender.CancelRender();' ''
+    }
+    'MUT-RJB-OWNER' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'private void ReleaseGameControl()' 'if (ReferenceEquals(SpectreState.data, sourceReplay))' 'if (true)'
+    }
+    'MUT-RJB-END' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'if (naturalEnd || (controller != null' 'if ((controller != null'
+    }
+    'MUT-RJB-RANGE' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'endFrame = frameIndex;' 'endFrame = frameIndex + tailFrames;'
+    }
+    'MUT-RJB-PRESSURE' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'backpressureTiming.Waiting && StopRequestedByHotkey()' '!backpressureTiming.Waiting && StopRequestedByHotkey()'
+    }
+    'MUT-RJB-SCREEN' {
+        Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' 'CapturesWholeScreen => ControlsGame &&' 'CapturesWholeScreen =>'
+    }
+    'MUT-RJB-QUARTZ' {
+        Backup 'Features/Replay/Runtime/QuartzLiveBridge.cs'
+        ReplaceExact 'Features/Replay/Runtime/QuartzLiveBridge.cs' 'if (Features.VideoRender.VideoRender.ControlsGame) return;' 'if (Features.VideoRender.VideoRender.Active) return;'
+    }
+    'MUT-AUDIT-OPEN-RECOVERY' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'try { SceneManager.LoadScene("scnCLS"); }' 'try { }'
+    }
+    'MUT-AUDIT-OPEN-REJECT' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'loaded && !pendingGame.PlayRejected' 'loaded'
+    }
+    'MUT-AUDIT-OPEN-QUICK' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'GCS.editorQuickPitchedPlaying = false;' ''
+    }
+    'MUT-AUDIT-OPEN-HIDDEN' {
+        Backup 'State/SpectreState.cs'
+        ReplaceExact 'State/SpectreState.cs' 'if ((editor.playMode || editor.levelEditorCanvas == null || !editor.levelEditorCanvas.isActiveAndEnabled)' 'if (editor == null'
+    }
+    'MUT-AUDIT-RESTORE-HISTORY' {
+        Backup 'Features/EffectRemover/EffectEditorRestoreState.cs'
+        ReplaceExact 'Features/EffectRemover/EffectEditorRestoreState.cs' 'if (selectionHistory.Count > 0) RebindSelectionHistory(byIdentity);' ''
+    }
+    'MUT-AUDIT-RESTORE-PARTICLE' {
+        Backup 'Features/EffectRemover/EffectRemover.cs'
+        ReplaceExact 'Features/EffectRemover/EffectRemover.cs' 'levelData.decorations?.RemoveAll(item => item?.eventType == LevelEventType.AddParticle);' ''
+    }
+    'MUT-AUDIT-HANDOFF-MENU' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'if (edge.Ticks >= handoff.SampleStarted || (handoff.Before[edge.Key] & 0x80) != 0)' 'if (true)'
+    }
+    'MUT-AUDIT-PORTAL-SAMPLE' {
+        Backup 'Features/Replay/Patches/Patch_Recording.cs'
+        ReplaceExact 'Features/Replay/Patches/Patch_Recording.cs' 'if (Application.isFocused) Record_kbdstate();' ''
+    }
+    'MUT-AUDIT-WON-SAMPLE' {
+        Backup 'Features/Replay/Patches/Patch_Playback.cs'
+        ReplaceAfter 'Features/Replay/Patches/Patch_Playback.cs' 'class Patch_Won_Update' 'Record_kbdstate();' 'Record_kbdstate(forceSync: true);'
+    }
+    'MUT-AUDIT-BACKGROUND-KEY' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'Application.focusChanged += OnFocusChanged;' ''
+    }
+    'MUT-AUDIT-SYNC-FOCUS' {
+        Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'if (_hasBackgroundKeys && focused && conductor != null)' 'if (_hasBackgroundKeys && focused && conductor != null && UseAsyncInput)'
+    }
+    'MUT-AUDIT-HOOK-SUSPENDED' {
+        Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayRecorder.cs' 'bool pollingFallback = UseAsyncInput && !AsyncInputManager.isActive;' 'bool pollingFallback = false;'
+    }
+    'MUT-AUDIT-LOAD-LOCAL' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' 'if (previous?.RecordingGeneration != generation) yield break;' ''
+    }
+    'MUT-AUDIT-LOAD-REMOTE' {
+        Backup 'Pages/PlaybackPage.cs'
+        ReplaceExact 'Pages/PlaybackPage.cs' '|| previous?.RecordingGeneration != generation' ''
+    }
+    'MUT-AUDIT-CLOUD-SINGLE' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (operation.IsCanceled) { error = "cloud_off"; return false; }' ''
+    }
+    'MUT-AUDIT-CLOUD-BATCH' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'else if (error == "cloud_off")' 'else if (false)'
+    }
+    'MUT-AUDIT-CLOUD-WAV' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (wavBytes == null || !BytesEqual(existingWav, wavBytes))' 'if (wavBytes == null)'
+    }
+    'MUT-AUDIT-CLOUD-EXISTS' {
+        Backup 'Features/Cloud/CloudReplay.cs'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (!SteamCloud.Exists(remoteReplay, throwOnError: true)) return true;' 'if (!SteamCloud.Exists(remoteReplay)) return true;'
+        ReplaceExact 'Features/Cloud/CloudReplay.cs' 'if (!SteamCloud.Exists(remoteReplay, throwOnError: true))' 'if (!SteamCloud.Exists(remoteReplay))'
+    }
+    'MUT-UI-RF-CLOUD-END' {
+        Backup 'Pages/CloudPanel.cs'
+        ReplaceExact 'Pages/CloudPanel.cs' 'MainThread.StartCoroutine(routine) == null && !reported' 'MainThread.StartCoroutine(routine) == null'
+    }
+    'MUT-JRP-CALL-PIXEL' {
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' 'height.Name == "FinalSizeY"' 'height.Name == "SkipFinishedRain"'
+    }
+    'MUT-JRP-CALL-ORIGIN' {
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' 'UnscaledDeltaPin.Installed ? UnscaledDeltaPin.Elapsed : 0d' 'UnscaledDeltaPin.CurrentUnscaledD'
+    }
+    'MUT-JRP-CALL-COUNTDOWN' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'if (displayChanged && !injected)' 'if (sourceChanged && displayChanged && !injected)'
+    }
+    'MUT-JRP-CALL-PITCH' {
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' 'double age = (position - edge.Position) / pitch;' 'double age = position - edge.Position;'
+    }
+    'MUT-JRP-CALL-RECORDED' {
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' 'if (originalAge >= 0 && originalAge <= 2) age = originalAge;' ''
+    }
+    'MUT-JRP-CALL-ORDER' {
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' 'if (jrpKeys.TryGetValue(edge.Key, out var previous)) stamp = Math.Max(previous.Ticks, stamp);' ''
+    }
+    'MUT-JRP-CALL-FOCUS' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceExact 'Features/Replay/Runtime/ReplayPlayer.cs' 'if (displayChanged && !injected)' 'if (displayChanged && !injected && !sourceChanged)'
+    }
+    'MUT-JRP-CALL-STOP' {
+        Backup 'Features/Replay/Runtime/ReplayPlayer.cs'
+        ReplaceAfter 'Features/Replay/Runtime/ReplayPlayer.cs' 'internal static void Stop(bool naturalEnd' 'Features.VideoRender.RenderOverlayCapture.ResetJrpKeys();' ''
+    }
+    'MUT-JRP-CALL-ROLLBACK' {
+        Backup 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/RenderOverlayCapture.cs' 'private static void InstallClockPatch()' 'UninstallClockPatch();' 'clockTarget = null;'
+    }
+    'MUT-RB-CT-CLOCK' {
+        Backup 'Features/Replay/Runtime/CheryToolsKvBridge.cs'
+        ReplaceExact 'Features/Replay/Runtime/CheryToolsKvBridge.cs' '____frame = Time.frameCount;' ''
+    }
     'MUT-AUDIT-PAUSE-FOCUS-UP' {
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
         ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            while (Pending.TryDequeue(out SkyHookEvent edge))
@@ -720,7 +958,7 @@ switch ($Which) {
     }
     'MUT-AUDIT-PAUSE-FOCUS-DRAIN' {
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'bool focused = Application.isFocused;' 'bool focused = force || Application.isFocused;'
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'bool focused = leavingFocus || Application.isFocused;' 'bool focused = force || Application.isFocused;'
     }
     'MUT-AUDIT-PAUSE-STOP-POLL' {
         Backup 'Features/Replay/Runtime/ReplayRecorder.cs'
@@ -926,7 +1164,7 @@ switch ($Which) {
     }
     'MUT-AUDIT-OPEN-RETRY' {
         Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
-        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' '        OpenReplayLevel.FinishGameLoad(__instance);' ''
+        ReplaceExact 'Features/Replay/Patches/Patch_Lifecycle.cs' 'OpenReplayLevel.FinishGameLoad(__instance, __result, __exception);' ''
     }
     'MUT-AUDIT-OPEN-DISABLED' {
         Backup 'Features/Replay/Patches/Patch_Lifecycle.cs'
@@ -1079,17 +1317,7 @@ switch ($Which) {
     }
     'MUT-AUDIT-PAUSE-HANDOFF' {
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '            if (TryGetPausePosition(edge.Ticks, out double pausePosition, out bool duringPause))
-            {
-                if (duringPause && edge.Pressed)
-                {
-                    if ((held[edge.Key] & 0x80) == 0) menuHeld.Add(edge.Key);
-                    ObservePausePress(edge.Key, edge.Ticks, (held[edge.Key] & 0x80) != 0);
-                    duringSample.Add(edge.Key);
-                    continue;
-                }
-                position = pausePosition;
-            }' ''
+        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'if (TryGetPausePosition(edge.Ticks, out double pausePosition, out bool duringPause))' 'if (TryGetPausePosition(edge.Ticks, out double pausePosition, out bool duringPause) && !duringPause)'
     }
     'MUT-AUDIT-PAUSE-OLD-UP' {
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
@@ -1192,7 +1420,7 @@ switch ($Which) {
     }
     'MUT-AUDIT-CAPTURE-CANCEL-EOF' {
         Backup 'Features/VideoRender/Pipeline/VideoRenderJob.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            if (cancelRequested || sceneExited || controlReleased) break;' ''
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoRenderJob.cs' '            if (cancelRequested || stopCapture || controlReleased) break;' ''
     }
     'MUT-AUDIT-CAPTURE-CLOSED' {
         Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
@@ -1238,7 +1466,7 @@ switch ($Which) {
     }
     'MUT-CLOUD-CANCEL-BATCH' {
         Backup 'Pages/PlaybackPage.cs'
-        ReplaceExact 'Pages/PlaybackPage.cs' '            CloudReplay.CancelBatchUploads();' ''
+        ReplaceExact 'Pages/PlaybackPage.cs' '            CloudReplay.CancelUploads();' ''
     }
     'MUT-CLOUD-CANCEL-RESTART' {
         Backup 'Pages/PlaybackPage.cs'
@@ -1435,25 +1663,23 @@ switch ($Which) {
             ReplaceExact $frameSource "if ($camera != null && $camera.targetTexture == texture)" "if ($camera != null)"
         }
     }
+    # Keep the original selector names for existing regression jobs. Unity binds the
+    # target before onPreCull, so these now exercise the preview's LateUpdate.
     'MUT-AUDIT-RT-PRECULL' {
-        # RFIX07-RT-PIXELS must detect a background camera that renders into the rebuilt game target.
         Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'else if (camera == camBackground) CaptureTarget(camera, ref oldBackground);' ''
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'if (IsCapturing) Source.ReclaimTargets();' ''
     }
     'MUT-AUDIT-RT-PRECULL-RELEASE' {
-        # RFIX07-RT-CALLBACKS must detect capture sessions retained by the global camera event.
         Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'Camera.onPreCull -= BeforeCaptureCamera;' ''
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'Object.Destroy(previewHost);' ''
     }
     'MUT-AUDIT-RT-PRECULL-GUARD' {
-        # RFIX07-RT-CALLBACKS must reject an already-copied callback after target ownership is released.
         Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
-        ReplaceAfter 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'private void BeforeCaptureCamera(Camera camera)' 'if (disposed || targetsRestored) return;' ''
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'Source != null && !Source.targetsRestored && !Source.disposed' 'Source != null'
     }
     'MUT-AUDIT-RT-PRECULL-ISOLATION' {
-        # RFIX07-RT-CALLBACKS must detect a new scene camera being redirected into the old capture.
         Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
-        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'else if (camera == camMain) CaptureTarget(camera, ref oldMain);' 'else CaptureTarget(camera, ref oldMain);'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'CaptureTarget(camMain, ref oldMain);' 'CaptureTarget(scrCamera.instance.camobj, ref oldMain);'
     }
     # SWR01 / SRR01-SRR04: restore each recorded render/replay defect.
     'MUT-SW01' {
@@ -6847,7 +7073,7 @@ switch ($Which) {
     'MUT-SHR11' {
         # AS11 只补回放松开却不清来源缓存，恢复首键仍被吞掉。
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                HeldAtLastEdge[key] = false;' ''
+        ReplaceAfter 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'SynchronousHandoff gapHandoff = ObserveGapRelease(gapPosition);' 'HeldAtLastEdge[key] = false;' ''
     }
     'MUT-SHR12' {
         # AS11 断档时只清基线，漏记跨断档持键的松开。
@@ -6862,7 +7088,7 @@ switch ($Which) {
     'MUT-SHR14' {
         # AS11 断档补松未同步轮询基线，异步转同步会沿用旧持键。
         Backup 'Features/Replay/Runtime/AsyncKeyRecorder.cs'
-        ReplaceExact 'Features/Replay/Runtime/AsyncKeyRecorder.cs' '                PrevKeyState[key] = 0;' ''
+        ReplaceAfter 'Features/Replay/Runtime/AsyncKeyRecorder.cs' 'SynchronousHandoff gapHandoff = ObserveGapRelease(gapPosition);' 'PrevKeyState[key] = 0;' ''
     }
     'MUT-SHV1' {
         # F20 原生视频仍走 DSP 实时时钟，captureFramerate 不接管它。
@@ -8912,6 +9138,9 @@ if ($Which -match '^MUT-TOOLING-') {
     }
     $runArgs = @('--no-build', '-c', 'Release')
     if ($Which -eq 'MUT-RK-VOLUME-PREFS') { $runArgs += @() }
+    elseif ($Which -match '^MUT-(SHR1[124]$|AUDIT-(FOCUS-|HIT-FRAME|WON-SAMPLE|HANDOFF-MENU|PORTAL-SAMPLE|BACKGROUND-KEY|SYNC-FOCUS|HOOK-SUSPENDED|PAUSE-))') {
+        $runArgs += @('--', '--record-input')
+    }
     elseif ($Which -match '^MUT-(AUDIT-|V6$)') { $runArgs += @('--', '--audit-fixes') }
     elseif ($Which -match '^MUT-PRACTICE-') { $runArgs += @('--', '--practice-length') }
     elseif ($Which -match '^MUT-CLOUD-CANCEL-') { $runArgs += @('--', '--cloud-download-cancellation') }

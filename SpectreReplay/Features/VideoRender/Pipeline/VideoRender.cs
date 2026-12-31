@@ -330,7 +330,7 @@ internal static class VideoRender
     internal static void NotifyPlaybackRestarted()
     {
         if (CaptureInProgress)
-            Job?.AbortOnPlaybackRestart();
+            Job?.AbortOnPlaybackInterruption(restarted: true);
     }
 
     internal static void ResetLeakedPins()

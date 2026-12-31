@@ -75,6 +75,7 @@ internal sealed class RenderBackpressureTiming
     internal readonly RenderStageTiming Readback = new RenderStageTiming();
     internal readonly RenderStageTiming Encoder = new RenderStageTiming();
     private bool waiting;
+    internal bool Waiting => waiting;
     private bool encoderQueue;
     private long started;
 

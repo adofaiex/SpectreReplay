@@ -207,6 +207,8 @@ internal class Patch_OnLandOnPortal
 
         if (Settings.LateSave) { LateSaveMode = true; return; }
 
+        // 同步末击在 PlayerControl_Update 内就抵达终点，停录后该帧的 Postfix 会跳过采样。
+        if (Application.isFocused) Record_kbdstate();
         PlayActions.StopRecording();
         if (Settings.DontSaveWhenMiss)
         {

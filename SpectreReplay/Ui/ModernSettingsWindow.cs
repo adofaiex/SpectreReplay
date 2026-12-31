@@ -137,6 +137,7 @@ namespace SpectreReplay.Ui
             _textSkin = _hostSkin = null;
             _textFont = null;
             _textLanguage = null;
+            _prepared = false;
         }
 
         private static void ResetWindowState()
@@ -438,10 +439,72 @@ namespace SpectreReplay.Ui
             return _textSkin;
         }
 
+        private bool _prepared;
+
+        // 首次测量文字会创建 TextCore 动态图集。在进入选关界面时准备初始页面，
+        // 不执行任何设置控件或按键处理。直接进关、提前打开仍由正常开窗路径加载。
+        private void PrepareFirstLayout()
+        {
+            if (Event.current.type != EventType.Layout || !RDString.initialized || scnLevelSelect.instance == null
+                || SpectreState.is_playing || SpectreState.is_recording || VideoRender.Active) return;
+            _prepared = true;
+            var host = GUI.skin;
+            try
+            {
+                Loc.RefreshLanguage();
+                var skin = WindowSkin(host);
+                if (_textFont == null)
+                {
+                    _textLanguage = null;
+                    return;
+                }
+                if (skin != host) GUI.skin = skin;
+                Gui.ModernTitleStyle.CalcSize(new GUIContent(Loc.T("ui.settings.title")));
+                WarmVisibleGlyphs(InitialGlyphs());
+            }
+            catch (Exception ex)
+            {
+                _textLanguage = null;
+                Debug.LogWarning("[SpectreReplay] Settings resources: " + ex.Message);
+            }
+            finally { if (GUI.skin != host) GUI.skin = host; }
+        }
+
+        private static HashSet<uint> InitialGlyphs()
+        {
+            var glyphs = new HashSet<uint>();
+            void Collect(string text)
+            {
+                foreach (char c in text)
+                    if (!char.IsControl(c) && !char.IsSurrogate(c)) glyphs.Add(c);
+            }
+            foreach (var page in OnGui.Menu) Collect(Loc.T(page.Key));
+            foreach (var section in OnGui.Menu[0].LeafKeys()) Collect(Loc.T(section));
+            Collect(Loc.T("ui.modern.hint"));
+            Collect(Loc.T("record.asyncinput.off"));
+            Collect(Loc.T("replay.mirror"));
+            Collect(Loc.T("replay.mirror.tip"));
+            Collect(Loc.Brand + " v0123456789./:×");
+            if (LocData.Languages.TryGetValue(Loc.CurrentLanguage, out var language))
+                foreach (var pair in language)
+                {
+                    if (!pair.Key.StartsWith("record.", StringComparison.Ordinal)) continue;
+                    int dot = pair.Key.IndexOf('.', "record.".Length);
+                    if (dot < 0 || pair.Key.Substring(dot) == ".tip")
+                        Collect(pair.Value);
+                }
+            return glyphs;
+        }
+
         private void OnGUI()
         {
             if (_closeForRender || VideoRender.CapturesWholeScreen) return;
-            if (!_open && !_closing) return;
+            if (!_open && !_closing)
+            {
+                if (!_prepared) PrepareFirstLayout();
+                return;
+            }
+            _prepared = true;
             LogRootPointerEvent();
             bool startupRepaint = Event.current.type == EventType.Repaint;
             var startupPhase = startupRepaint ? UiStartupTiming.Phase.Repaint : UiStartupTiming.Phase.Layout;

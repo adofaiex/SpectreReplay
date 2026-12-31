@@ -205,9 +205,27 @@ public sealed class ParticleEditor
 }
 public sealed class scnGame { public const string NoTag = "NO TAG"; public static scnGame instance; public LevelData levelData; public string levelPath; }
 public static class ADOBase { public static scnGame customLevel => scnGame.instance; }
+public sealed class scrDecoration { public LevelEvent sourceLevelEvent; }
 public class scnEditor
 {
-    public sealed class LevelState { public LevelData data; }
+    public sealed class LevelState
+    {
+        public LevelData data;
+        public int[] selectedDecorationIndices = Array.Empty<int>();
+    }
+    public List<scrDecoration> allDecorations = new();
+    public void UndoOrRedo(bool redo)
+    {
+        // r152 SaveState 用场景对象序号，UndoOrRedo 则直接索引 LevelData.decorations。
+        var stack = redo ? redoStates : undoStates;
+        var state = stack.Last();
+        stack.RemoveAt(stack.Count - 1);
+        if (state.data != null) customLevel.levelData = state.data;
+        DeselectAllDecorations();
+        foreach (int i in state.selectedDecorationIndices)
+            if (i < levelData.decorations.Count) SelectDecoration(levelData.decorations[i], false, false, true);
+        if (selectedDecorations.Count > 0) levelEventsPanel.ShowPanel(selectedDecorations.Last().eventType);
+    }
     public static scnEditor instance;
     public scnGame customLevel;
     public LevelData levelData => customLevel.levelData;
@@ -929,6 +947,61 @@ public static class RenderRepairFixture_EffectRestore
             EffectRemover.Remove(data);
             Expect(data.decorations.SequenceEqual(kept) && data.levelEvents.SequenceEqual(new[] { condition, move, linked, caption }),
                 "target tag matching changed the order, expanded a secondary alias, or lost a retained duplicate/group");
+        });
+        foreach (bool redo in new[] { false, true })
+        {
+            Check("ER20 还原仅重映射当前数据的纯选择历史，保留重复装饰、选择顺序及快照边界 redo=" + redo, () =>
+            {
+                var data = NewLevel();
+                Settings.EffectRemoverDecorations = true;
+                data.levelEvents.Add(Event(LevelEventType.SetConditionalEvents, "perfectTag", "keep"));
+                data.levelEvents.Add(Event(LevelEventType.MoveDecorations, "eventTag", "keep", "tag", "A B hidden"));
+                foreach (string tag in new[] { "removed", "hidden", "A", "A", "B" })
+                    data.decorations.Add(Event(LevelEventType.AddDecoration, "tag", tag));
+                data.decorations[1].active = false; // UpdateDecorationObjects 跳过未启用装饰。
+                var editor = OpenStripped(data);
+                foreach (var item in data.decorations.Where(item => item.active))
+                    editor.allDecorations.Add(new scrDecoration { sourceLevelEvent = item });
+                var stack = redo ? editor.redoStates : editor.undoStates;
+                var older = new scnEditor.LevelState { selectedDecorationIndices = new[] { 1 } };
+                var boundary = new scnEditor.LevelState { data = new LevelData(), selectedDecorationIndices = new[] { 0 } };
+                stack.Add(older);
+                stack.Add(boundary);
+                stack.Add(new scnEditor.LevelState { selectedDecorationIndices = new[] { 2, 0 } });
+                stack.Add(new scnEditor.LevelState { selectedDecorationIndices = new[] { 1 } });
+                if (!redo) editor.SelectDecoration(data.decorations[3]);
+                DisableEffects();
+                Expect(stack.Count == 4 && older.selectedDecorationIndices.Single() == 1
+                    && boundary.selectedDecorationIndices.Single() == 0 && ReferenceEquals(stack[1], boundary)
+                    && !EffectRemover.Safety.IsStripped(data), "history cleared or migrated past a level snapshot");
+                editor.UndoOrRedo(redo);
+                editor.levelEventsPanel.PropertyEvent["tag"] = "edited";
+                Expect(data.decorations[3].GetString("tag") == "edited" && data.decorations[2].GetString("tag") == "A"
+                    && data.decorations[0].GetString("tag") == "removed" && EffectRemover.OnSaveLevelPrefix(editor),
+                    "undo/redo directed a property edit at the wrong duplicate after restoring a preceding decoration");
+                editor.UndoOrRedo(redo);
+                Expect(editor.selectedDecorations.SequenceEqual(new[] { data.decorations[4], data.decorations[2] }),
+                    "undo/redo lost a multi-selection or reversed its order");
+            });
+        }
+        Check("ER21 去粒子独立移除自动播放装饰及发射/设置事件，还原时保留普通装饰", () =>
+        {
+            foreach (bool remove in new[] { false, true })
+            {
+                var data = NewLevel();
+                Settings.EffectRemoverParticles = remove;
+                data.decorations.Add(Event(LevelEventType.AddParticle, "autoPlay", true));
+                data.decorations.Add(Event(LevelEventType.AddDecoration, "tag", "ordinary"));
+                data.levelEvents.Add(Event(LevelEventType.SetParticle));
+                data.levelEvents.Add(Event(LevelEventType.EmitParticle));
+                var editor = OpenStripped(data);
+                Expect(data.decorations.Count == (remove ? 1 : 2) && data.decorations.Last().GetString("tag") == "ordinary"
+                    && data.levelEvents.Count == (remove ? 0 : 2) && !EffectRemover.OnSaveLevelPrefix(editor),
+                    "particle removal ignored decorations, stripped ordinary art or changed the disabled case");
+                DisableEffects();
+                Expect(data.decorations.Count == 2 && data.decorations[0].eventType == LevelEventType.AddParticle
+                    && data.levelEvents.Count == 3 && EffectRemover.OnSaveLevelPrefix(editor), "particle snapshot was not restored");
+            }
         });
         return results.ToArray();
         void Check(string label, Action scenario)

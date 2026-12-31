@@ -633,7 +633,7 @@ namespace SpectreReplay
 namespace SpectreReplay.Features.Compat { static class HitMarginCompat { public static int FailCount(int[] values) => 0; } }
 namespace UnityEngine
 {
-    static class Application { public static bool isFocused = true; }
+    static class Application { public static bool isFocused = true; public static event Action<bool> focusChanged; }
     static class AudioSettings { public static double dspTime = 10; }
     static class Debug { public static int Warnings; public static void LogWarning(string value) { Warnings++; } public static void Log(string value) { } }
 }

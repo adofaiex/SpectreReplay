@@ -309,7 +309,7 @@ public class Fixture
             TimelineController.State = new ReplayTimelineState { Source = reason == 3 ? null : new object(), Duration = reason == 4 ? 0 : 10 };
             SpectreState.PlayMode = reason != 5;
             InLevelScene = reason != 6;
-            SpectreReplay.Features.VideoRender.VideoRender.Active = reason == 7;
+            SpectreReplay.Features.VideoRender.VideoRender.ReplayInputInUse = reason == 7;
             f.Update();
             result &= !f.polled && !f.drawn && !f._canvas.enabled && !f._inputCaptured
                 && !f._dragResize && !f._dragPanel && f._dragMode == 0
@@ -318,7 +318,7 @@ public class Fixture
             Settings.TimelineOn = SpectreState.PlayMode = InLevelScene = true;
             TimelineController.State.Source = new object();
             TimelineController.State.Duration = 10;
-            SpectreReplay.Features.VideoRender.VideoRender.Active = false;
+            SpectreReplay.Features.VideoRender.VideoRender.ReplayInputInUse = false;
             f.Update();
             result &= f.polled && f.drawn && f._canvas.enabled && !f._dragResize && !f._dragPanel && f._dragMode == 0;
         }
@@ -427,7 +427,7 @@ static class ManagedInput
     public static bool Matches(InputAction action, ButtonState state) => true;
     public static void Append(System.Collections.Generic.List<AnyKeyCode> keys, ButtonState state) => keys.Add(new AnyKeyCode());
 }
-namespace SpectreReplay.Features.VideoRender { static class VideoRender { public static bool Active; } }
+namespace SpectreReplay.Features.VideoRender { static class VideoRender { public static bool ReplayInputInUse; } }
 """;
     private const string TimelineFixture = """
 using System;

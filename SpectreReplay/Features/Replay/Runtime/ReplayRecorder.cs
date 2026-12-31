@@ -150,12 +150,14 @@ internal static class ReplayRecorder
         bool paused = AsyncKeyRecorder.IsGameplayPaused;
         if (!paused) RecordCursor();
         // 关闭监听时若导体暂不可用，保留的尾部队列在同步入口恢复后排空。
+        bool pollingFallback = UseAsyncInput && !AsyncInputManager.isActive;
         if (!UseAsyncInput) AsyncKeyRecorder.FlushFrame(force: true);
-        else if (forceSync && paused) AsyncKeyRecorder.FlushFrame(force: true);
+        else if (pollingFallback || (forceSync && paused)) AsyncKeyRecorder.FlushFrame(force: true);
         if (!Application.isFocused) return false;
 
-        // 异步输入开启时按键由 AsyncKeyRecorder 记录，轮询路径只兜 forceSync（结算画面）
-        if (!forceSync && UseAsyncInput)
+        // 游戏可在暂停菜单关闭钩子，此后导体不再调用 UpdateInput。恢复钩子后
+        // 去重基线要包含回退期间的最后一个同步快照，才能识别后续真实松键。
+        if (!forceSync && UseAsyncInput && !pollingFallback)
             return false;
         long sampleStarted = DateTime.Now.Ticks;
         KeyboardSimulation.SampleKeyState(CurrKeyState);
@@ -212,6 +214,7 @@ internal static class ReplayRecorder
             }
             PrevKeyState[i] = CurrKeyState[i];
         }
+        if (pollingFallback) AsyncKeyRecorder.SeedHeldState(PrevKeyState);
         return true;
     }
 

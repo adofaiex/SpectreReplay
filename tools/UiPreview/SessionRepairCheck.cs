@@ -187,6 +187,7 @@ static class SessionRepairFixture
 
     __ASYNC_TOGGLE__
 
+    private static void CancelUploads() => Events.Add("uploads-canceled");
     __CLOUD_APPLY__
     __RECORD_TOGGLE__
     static void Commit() { }
@@ -401,7 +402,7 @@ namespace SpectreReplay.Features.EffectRemover
 }
 namespace Ui { static class OnGui { public static void RefreshAfterConfigRestore() { } } }
 static class ConfigManager { public static bool Loaded; public static bool TryLoadConfigs(string path, out string error) { error = null; Loaded = true; SessionRepairFixture.Events.Add("config-load"); return true; } }
-static class Settings { public static bool Checked, EffectRemoverOn; public static bool ReplayOn = true, GetDataFromAsyncInput = true; public static void check(string path) { Checked = true; } }
+static class Settings { public static bool Checked, EffectRemoverOn, CloudSyncOn; public static bool ReplayOn = true, GetDataFromAsyncInput = true; public static void check(string path) { Checked = true; } }
 class LoaderStub { public string Path = "fixture"; }
 static class Main { public static LoaderStub Loader = new(); }
 static class PatchShared

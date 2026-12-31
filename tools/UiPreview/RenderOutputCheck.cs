@@ -433,7 +433,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 public partial class RenderRepairFixture_OutputFinalization
 {
-    private bool cancelRequested, consumeReplay, playbackRestarted, endDetermined;
+    private bool cancelRequested, consumeReplay, endDetermined;
+    private string playbackFailure;
     private string finalizedOutputPath, outputPath = "requested.mp4", endOutput, endError;
     private Exception finalizeError;
     private bool finalizeErrorFromMux;
@@ -447,6 +448,7 @@ public partial class RenderRepairFixture_OutputFinalization
         public class Snapshot { public double CaptureSeconds; public Outcome Result; public string Error, Output; }
     }
     private static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
+    private void NotifyFailed(string reason) => ReportEnd(SpectreAPI.RenderEndStatus.Failed, null, reason);
     private enum NotifType { Warning }
     private void TriggerMessage(string message, float extra = 0, NotifType type = default) { }
     private void RescueMuxFailure(Exception error) { }

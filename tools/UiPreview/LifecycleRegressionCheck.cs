@@ -648,7 +648,12 @@ static class AsyncInputInjector { public static bool Injectable, Healthy = true;
 class Patch_MirrorEchoSuppressor { }
 namespace PatchShared { static class SpectrePatchHub { public static bool IsApplied(Type type) => true; } }
 static class KeyboardSimulation { public struct INPUT { public ushort Key; } public static List<ushort> Sent = new List<ushort>(); public static INPUT MakeInput(byte key, bool pressed, bool extended) => new INPUT { Key = key }; public static void SendInputs(List<INPUT> inputs) { foreach (var input in inputs) Sent.Add(input.Key); } }
-namespace Features.VideoRender { static class RenderOverlayCapture { public static void QuartzKey(ushort key, bool pressed) { } } }
+namespace Features.VideoRender {
+    static class RenderOverlayCapture {
+        public static void QuartzKey(ushort key, bool pressed) { }
+        public static void JrpKey(ushort key, bool down, double position, double? recorded) { }
+    }
+}
 static class QuartzLiveBridge { public static void Edge(ushort key, bool pressed) { } }
 static class ReplayInputBridge { public static void Edge(ushort key, bool pressed) { } }
 namespace SpectreReplay.Features.Compat { static class HitMarginCompat { public static bool HasXPerfect = true; public static double XAcc(int[] counts) => LifecycleFixture.BaseAccuracy; public static double LegacyXAcc(int[] counts) => LifecycleFixture.CrossAccuracy; public static double LegacyAccuracy(int[] counts) => 1.0; } }

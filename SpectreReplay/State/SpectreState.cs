@@ -61,6 +61,8 @@ public static class SpectreState
             internal bool ProgressChecked;
             internal scnGame Target;
             internal int? StartTile;
+            internal int? PreviousCheckpointsUsed;
+            internal bool PlayRejected;
         }
 
         private static GameRequest pendingGame;
@@ -74,19 +76,24 @@ public static class SpectreState
             CancelPending();
             int request = requestId;
             var editor = ADOBase.editor;
+            bool HasUnsavedChanges() => AccessTools.Property(typeof(scnEditor), "unsavedChanges")?.GetValue(editor) is not false;
+            void CancelUnsaved()
+            {
+                CancelPending();
+                Debug.LogWarning("[SpectreReplay] 编辑器仍有未保存修改，取消打开回放关卡");
+                TriggerMessage(Ui.Loc.T("playback.openlevel.unsaved"), type: NotifType.Warning);
+            }
             void Continue()
             {
                 if (!Main.IsEnabled || !PlayMode || request != requestId || !ReferenceEquals(replay, data)
                     || generation != replay.RecordingGeneration || !ReferenceEquals(editor, ADOBase.editor)) return;
                 // r152 保存失败后仍会调用 quitLevelAction。主动放弃也会抵达这里，
                 // 所以只在 SaveAndQuit 调用栈内检查未保存标志。
-                if (editor != null && AccessTools.Property(typeof(scnEditor), "unsavedChanges")?.GetValue(editor) is not false
+                if (editor != null && HasUnsavedChanges()
                     && (ReferenceEquals(editor, Patch_ReplayEditorSave.Saving)
                         || !SpectrePatchHub.IsApplied(typeof(Patch_ReplayEditorSave))))
                 {
-                    CancelPending();
-                    Debug.LogWarning("[SpectreReplay] 编辑器保存未完成，取消打开回放关卡");
-                    TriggerMessage(Ui.Loc.T("playback.openlevel.unsaved"), type: NotifType.Warning);
+                    CancelUnsaved();
                     return;
                 }
                 PlayActions.StopPlaying();
@@ -97,17 +104,28 @@ public static class SpectreState
                 catch (Exception ex)
                 {
                     CancelPending();
-                    Debug.LogWarning("[SpectreReplay] 打开回放关卡失败：" + ex.Message);
-                    TriggerMessage(Ui.Loc.T("playback.openlevel.failed"), type: NotifType.Warning);
+                    Debug.LogException(ex);
+                    NotifyOpenFailure();
                 }
             }
             if (editor == null) Continue();
             else
             {
                 Ui.ModernSettingsWindow.Close();
+                // LateUpdate 在试玩和暂停菜单中隐藏整个编辑器画布。强退试玩会先触发 StopAll，
+                // 因此只拒绝需要弹框的跳转，干净谱面仍交由原生检查直接放行。
+                if ((editor.playMode || editor.levelEditorCanvas == null || !editor.levelEditorCanvas.isActiveAndEnabled)
+                    && HasUnsavedChanges())
+                {
+                    CancelUnsaved();
+                    return;
+                }
                 editor.CheckUnsavedChanges(Continue);
             }
         }
+
+        private static void NotifyOpenFailure()
+            => TriggerMessage(Ui.Loc.T("playback.openlevel.failed"), type: NotifType.Warning);
 
         private static void PrepareGame(string customPath)
         {
@@ -154,8 +172,15 @@ public static class SpectreState
             bool matches = customPath == null
                 ? pendingGame.Replay.InternalLevelName == GCS.internalLevelName && levelPath == GCS.internalLevelName
                 : GCS.internalLevelName == null && ReplayAnalyzer.PathsEqual(customPath, levelPath);
-            if (IsCurrentGameRequest && matches && ADOBase.editor == null) pendingGame.Target = game;
-            else CancelPending();
+            if (!IsCurrentGameRequest || !matches || ADOBase.editor != null)
+            {
+                CancelPending();
+                return;
+            }
+            pendingGame.Target = game;
+            // 直接离开 Ctrl 试玩不会经过 SwitchToEditMode。r152 在 ApplyEventsToFloors
+            // 看到此标志时会把飙速倍率再乘一次，等目标确认后再清除旧场景的标志。
+            GCS.editorQuickPitchedPlaying = false;
         }
 
         // RemakePath(false) 已建好实际砖表，随后的 ApplyEventsToFloors 即将使用歌曲音高。
@@ -168,7 +193,7 @@ public static class SpectreState
             if (startTile >= count)
             {
                 Debug.LogWarning($"[SpectreReplay] 回放起点 {startTile} 超出当前谱面 {count} 砖");
-                CancelPending();
+                // 仍跟踪本次加载的结果，单砖谱在随后的 Play 会拒绝开局。
                 return;
             }
 
@@ -188,23 +213,48 @@ public static class SpectreState
         internal static void ApplyGameStart(scnGame game, ref int seqID)
         {
             if (!IsCurrentGameRequest || !ReferenceEquals(game, pendingGame.Target)
-                || pendingGame.StartTile is not int startTile) return;
-            pendingGame = null;
+                || pendingGame.StartTile is not int startTile || pendingGame.PreviousCheckpointsUsed.HasValue) return;
+            pendingGame.PreviousCheckpointsUsed = scrController.checkpointsUsed;
             seqID = GCS.checkpointNum = startTile;
             // Start() 会清零，Play() 则立即缓存。失败动作还会再加一次，优先还原录制起始次数。
             scrController.checkpointsUsed = Math.Max(0, data.StartCheckpointsUsed ?? data.CheckpointsUsed
                 ?? (GCS.practiceMode ? 1 : 0));
         }
 
-        internal static void FinishGameLoad(scnGame game)
+        internal static void RejectGameStart(scnGame game)
         {
-            // 正常加载已在 Play 消费请求，解析失败或读文件抛错时则不会经过 Play。
-            if (pendingGame != null && ReferenceEquals(pendingGame.Target, game)) CancelPending();
+            if (pendingGame != null && ReferenceEquals(pendingGame.Target, game)) pendingGame.PlayRejected = true;
+        }
+
+        internal static void FinishGameLoad(scnGame game, bool loaded, Exception error)
+        {
+            if (pendingGame == null || !ReferenceEquals(pendingGame.Target, game)) return;
+            // r152 忽略 Play 的返回值。正常启动的 WaitForStartCo 要再等几帧才清 isLoading，
+            // 不能用该字段推断失败。LoadLevel 返回 false 时游戏已自行返回选关并显示原因。
+            if (error == null && loaded && !pendingGame.PlayRejected)
+            {
+                pendingGame = null;
+                return;
+            }
+            bool recover = (error != null || loaded) && IsCurrentGameRequest && ADOBase.editor == null
+                && game != null && ReferenceEquals(game, scnGame.instance);
+            CancelPending();
+            if (!recover) return;
+
+            // 第三帧只尝试加载一次。抛错或 Play 拒绝都没有协程解除黑幕。
+            try { SceneManager.LoadScene("scnCLS"); }
+            catch (Exception fallbackError)
+            {
+                game.isLoading = false;
+                Debug.LogException(fallbackError);
+            }
+            NotifyOpenFailure();
         }
 
         internal static void CancelPending()
         {
             requestId++;
+            if (pendingGame?.PreviousCheckpointsUsed is int previous) scrController.checkpointsUsed = previous;
             if (pendingGame?.StartTile != null) ResetGameStart();
             pendingGame = null;
         }
@@ -422,7 +472,11 @@ public static class SpectreState
             // 即使再有意外异常，is_playing 标志已翻转，事件照常触发
             try { ReplayPlayer.Stop(naturalEnd); }
             catch (Exception ex) { Debug.LogException(ex); }
-            if (was && !is_playing) SpectreAPI.RaisePlaybackStopped();
+            if (was && !is_playing)
+            {
+                Features.VideoRender.VideoRender.Job?.OnPlaybackStopped(naturalEnd);
+                SpectreAPI.RaisePlaybackStopped();
+            }
         }
 
         internal static void StartPlaying()

@@ -136,7 +136,7 @@ internal static class ShippingUiCheck
         }, new[] { "UI-RF-DISCLOSURE 展开箭头整枚绘制并沿用侧栏的缩放与滚动裁剪变换" });
         Execute(() =>
         {
-            string[] names = { "FloatingRect", "BlockScreen", "PrepareWindowLayout", "ResizeGrip", "DrawFloatingChrome", "BuildCaption", "FormatCaption", "HandleWindowGesture",
+            string[] names = { "PrepareFirstLayout", "FloatingRect", "BlockScreen", "PrepareWindowLayout", "ResizeGrip", "DrawFloatingChrome", "BuildCaption", "FormatCaption", "HandleWindowGesture",
                 "MoveWindowGesture", "EndWindowGesture", "LogWindowGestureDiagnostic", "LogWindowOpened", "LogRootPointerEvent", "OnApplicationFocus", "OnGUI", "DrawFadingWindow", "DrawWindow", "DrawWindowShadow", "WindowShadowStyle" };
             string[] fields = { "Gap", "DefaultWindowWidth", "MinimumWindowWidth", "WindowMargin", "WindowGestureDiagnosticLimit", "_windowed", "_windowShadowStyle",
                 "_windowGestureControl", "_windowGestureDiagnosticCount", "_scale", "_layoutScreenWidth", "_layoutScreenHeight", "_gestureMouse", "_resizeStart", "_windowRect", "_panelRect", "_heading" };
@@ -155,7 +155,9 @@ internal static class ShippingUiCheck
             "UI-WINDOW-LAYOUT 切换窗口模式仍完成本次Layout，下一次Repaint有对应布局且拖动不误触正文",
             "UI-WINDOW-INPUT-CAPTURE 旧窗手势先于正文处理，拖动和缩放按下捕获鼠标、松手及失焦归还",
             "UI-WINDOW-GRIP 缩放标记完整落在右下圆角内，点击标记可以开始缩放",
-            "UI-WINDOW-CLOSE 右上角关闭按钮在普通和悬停时使用居中透明文字，点击原热区可关窗"
+            "UI-WINDOW-CLOSE 右上角关闭按钮在普通和悬停时使用居中透明文字，点击原热区可关窗",
+            "UI-WINDOW-WARM 只在空闲选关布局准备一次字体，提前开窗和渲染期间不预绘控件",
+            "UI-WINDOW-SKIN 字体准备异常恢复宿主皮肤，不干扰正常开窗"
         });
         Execute(() =>
         {
@@ -378,7 +380,8 @@ internal static class ShippingUiCheck
             "SU31 云端下载启动异常与删除协程结束都会解除操作忙碌锁"
         });
         Execute(() => RunFixture(CloudFixture.Replace("__METHOD__", Method("Pages/CloudPanel.cs", "QueueCloudAction").ToString() + "\n" + Method("Pages/CloudPanel.cs", "ReportUpload") + "\n" + Method("Pages/CloudPanel.cs", "ReportRestore"), StringComparison.Ordinal)),
-            new[] { "SU29 上传/恢复部分成功同时汇报成功数、失败数、错误，采用警告级别" });
+            new[] { "SU29 上传/恢复部分成功同时汇报成功数、失败数、错误，采用警告级别",
+                "UI-CLOUD-SYNC-END 上传与回填首拍即完成只提示一次，泵缺失仍报错" });
         Execute(() =>
         {
             var menu = Class("Ui/OnGui.cs", "OnGui").Members.OfType<FieldDeclarationSyntax>()
@@ -657,15 +660,27 @@ using System.Reflection;
 public class Fixture
 {
     __MEMBERS__
-    bool _open=true, _closing, _closeForRender, _presented, _warmGlyphs;
+    bool _open=true, _closing, _closeForRender, _presented, _warmGlyphs, _prepared;
+    object _textLanguage;
+    int warmed;
+    bool failWarm;
+    static HashSet<uint> InitialGlyphs() => new() { 0x4e2d };
     float _show=1;
     int Layouts, Repaints, BodyMouseEvents;
     object _glass, _textFont;
     static readonly Color Scrim=new(), Ink=new(), Quiet=new();
     static class LiveBackdrop { public static object Capture() => null; }
     void FinishEscape(bool consumed) { }
-    GUISkin WindowSkin(GUISkin skin) => skin;
-    void WarmVisibleGlyphs(HashSet<uint> glyphs) { }
+    GUISkin WindowSkin(GUISkin skin)
+    {
+        _textLanguage = "zh";
+        return _textFont == null ? skin : new GUISkin { font = _textFont };
+    }
+    void WarmVisibleGlyphs(HashSet<uint> glyphs)
+    {
+        if (failWarm) throw new InvalidOperationException("font unavailable");
+        if (GUI.skin.font == _textFont && glyphs.Contains(0x4e2d)) warmed++;
+    }
     static GUIStyle TextStyle(int size,object color,FontStyle weight=FontStyle.Normal) => new();
     static void SetSubTabTextColor(GUIStyle style,object color) { }
     void DrawWindowGlass(Rect area) { }
@@ -732,6 +747,45 @@ public class Fixture
             Pointer(f,EventType.MouseDown,180,120); ok &= f._windowGestureControl==0;
         }
         return ok;
+    }
+    static bool Warmup(bool fail)
+    {
+        var host=GUI.skin;
+        var f=Create(1920,1080);
+        f._open=false;
+        f._textFont=new object();
+        f.failWarm=fail;
+        RDString.initialized=false;
+        Pointer(f,EventType.Layout,0,0);
+        RDString.initialized=true;
+        Pointer(f,EventType.Layout,0,0);
+        scnLevelSelect.instance=new object();
+        Pointer(f,EventType.Repaint,0,0);
+        SpectreState.is_recording=true;
+        Pointer(f,EventType.Layout,0,0);
+        SpectreState.is_recording=false;
+        SpectreState.is_playing=true;
+        Pointer(f,EventType.Layout,0,0);
+        SpectreState.is_playing=false;
+        VideoRender.Active=true;
+        Pointer(f,EventType.Layout,0,0);
+        VideoRender.Active=false;
+        bool idle=!f._prepared && f.warmed==0;
+        Pointer(f,EventType.Layout,0,0);
+        Pointer(f,EventType.Layout,0,0);
+        bool prepared=f._prepared && f.warmed==(fail ? 0 : 1) && GUI.skin==host
+            && (!fail || f._textLanguage==null) && f.Layouts==0 && f.Repaints==0;
+        f.failWarm=false;
+        f._open=true;
+        Pointer(f,EventType.Layout,0,0);
+        Pointer(f,EventType.Repaint,0,0);
+        var early=Create(1920,1080);
+        early._textFont=new object();
+        Pointer(early,EventType.Layout,0,0);
+        early._open=false;
+        Pointer(early,EventType.Layout,0,0);
+        scnLevelSelect.instance=null;
+        return idle && prepared && f.Layouts==1 && f.Repaints==1 && GUI.skin==host && early.warmed==0;
     }
     static bool LayoutPasses()
     {
@@ -852,7 +906,8 @@ public class Fixture
         bool blocker = UiInputBlock.Last == new Rect(80,80,624,400);
         f._windowed = false; f.BlockScreen();
         blocker &= UiInputBlock.Last == new Rect(0,0,Screen.width,Screen.height);
-        return new[] {bounds,gestures,blocker,PointerGestures(),LayoutPasses(),EventCapture(),GripInsideWindow(),TransparentClose()};
+        return new[] {bounds,gestures,blocker,PointerGestures(),LayoutPasses(),EventCapture(),GripInsideWindow(),
+            TransparentClose(),Warmup(false),Warmup(true)};
     }
 }
 record struct Rect(float x,float y,float width,float height) {
@@ -880,7 +935,7 @@ static class Screen { public static int width=1280,height=720; }
 enum EventType { MouseDown, MouseUp, MouseDrag, Repaint,Layout,Used,KeyDown,Ignore }
 enum KeyCode { Escape }
 class Event { public static Event current; public static EventType? NextRawType; private readonly EventType? originalType=NextRawType; public Event() { NextRawType=null; } public EventType type; public EventType rawType=>originalType??type; public int button; public KeyCode keyCode; public Vector2 mousePosition; public void Use()=>type=EventType.Used; }
-static class Debug { public static void Log(string text) { } }
+static class Debug { public static void Log(string text) { } public static void LogWarning(string text) { } }
 enum FocusType {Passive}
 static class GUIUtility {public static int hotControl; public static int GetControlID(FocusType type)=>GUI.InWindow?37:73;}
 class GUISkin {public object font;}
@@ -896,9 +951,18 @@ class GUIStyle {
     public RectOffset border, margin;
     public TextAnchor alignment;
     public void Draw(Rect rect,bool hover,bool active,bool on,bool focus) { }
+    public void CalcSize(GUIContent content) { }
 }
-static class GUIContent {public static object none;}
-static class Loc {public static HashSet<uint> LayoutGlyphs; public const string Brand="Spectre Replay";}
+class GUIContent { public static object none; public GUIContent(string text) { } }
+static class RDString { public static bool initialized; }
+static class scnLevelSelect { public static object instance; }
+static class SpectreState { public static bool is_recording, is_playing; }
+static class Loc {
+    public static HashSet<uint> LayoutGlyphs;
+    public const string Brand="Spectre Replay";
+    public static void RefreshLanguage() { }
+    public static string T(string key) => key;
+}
 static class GUI {
     public static bool enabled=true, InWindow;
     public static GUISkin skin=new();
@@ -927,6 +991,7 @@ static class GUI {
 }
 static class Gui {
     __RADII__
+    public static GUIStyle ModernTitleStyle=new();
     public static void ShadowLabel(Rect rect,string text,GUIStyle style) => GUI.Label(rect,text,style);
     public static void ShadowLayoutLabel(string text,object style,params object[] options) { }
     public static GUIStyle QuietButtonStyle = new();
@@ -945,7 +1010,7 @@ static class Gui {
     }
 }
 static class RoundedTex { public static object Shadow() => new(); }
-static class VideoRender {public static bool CapturesWholeScreen;}
+static class VideoRender {public static bool CapturesWholeScreen,Active;}
 static class AppearanceSettings {public static bool Windowed=true; public static float WidthPercent=100,HeightPercent=100;}
 static class OnGui { public static void CommitText() { } public static void CancelPendingInteraction(bool keepRecording = false) { } }
 static class Settings {
@@ -1179,7 +1244,8 @@ public class Fixture
 {
     static Fixture _instance = new();
     static bool _open, _closing;
-    bool _closeForRender, _returnToHost, _escapeHeld, _presented, _followDetailRow;
+    bool _closeForRender, _returnToHost, _escapeHeld, _presented, _followDetailRow, _prepared;
+    void PrepareFirstLayout() { _prepared=true; }
     float _show = 1f, _pageT;
     double _lastFadeTime;
     float _scale;
@@ -2219,7 +2285,7 @@ public static class Fixture
     }
 }
 static class Settings { public static bool ReplayOn; }
-class ReplayData { }
+class ReplayData { public int RecordingGeneration; }
 namespace Features.Replay {
     class ReplayReadOperation { public ReplayData Data=new ReplayData(); public string Error; public static System.Threading.Tasks.Task<ReplayReadOperation> Start(string path)=>System.Threading.Tasks.Task.FromResult(new ReplayReadOperation()); }
     static class ReplayManager { public static bool LoadReplayAuto(out ReplayData data,string path, ReplayData decoded=null) { data=decoded??new(); return true; } }
@@ -2270,27 +2336,53 @@ public static class Fixture
             Status.Detail=""; Status.Warning=false; QueueCloudAction(restore);
             ok &= Status.Warning && Status.Detail.Contains("2") && Status.Detail.Contains("3") && Status.Detail.Contains("error:offline");
         }
-        return new[]{ok};
+        bool once=true;
+        CloudReplay.Empty = true;
+        foreach (bool restore in new[] { false, true })
+        foreach (bool available in new[] { true, false })
+        {
+            MainThread.Available = available;
+            Status.Calls = 0;
+            QueueCloudAction(restore);
+            string expected = available ? (restore ? "playback.cloud.none" : "playback.cloud.uptodate") : "playback.cloud.failed";
+            once &= Status.Calls == 1 && Status.Key == expected && Status.Warning == !available;
+        }
+        return new[]{ok, once};
     }
 }
 static class CloudReplay {
+    public static bool Empty;
+    public static int UploadGeneration;
     public struct RestoreResult { public int Restored,Failed; public string LastError; }
     public struct UploadResult { public int Uploaded,Skipped,Failed; public string LastError; }
     public static System.Collections.IEnumerator UploadAllLocalRoutine(Action<UploadResult> completed) {
+        if (Empty) { completed(default); yield break; }
         yield return null;
         completed(new UploadResult{Uploaded=2,Failed=3,LastError="offline"});
     }
     public static System.Collections.IEnumerator RestoreMissingRoutine(Action<RestoreResult> completed) {
+        if (Empty) { completed(default); yield break; }
         yield return null;
         completed(new RestoreResult{Restored=2,Failed=3,LastError="offline"});
     }
 }
 static class MainThread {
+    public static bool Available = true;
     public static void Defer(Action action)=>action();
-    public static object StartCoroutine(System.Collections.IEnumerator routine) { while(routine.MoveNext()) {} return new object(); }
+    public static object StartCoroutine(System.Collections.IEnumerator routine) {
+        if (!Available || !routine.MoveNext()) return null;
+        while(routine.MoveNext()) { }
+        return new object();
+    }
 }
 static class Loc { public static string F(string key,params object[] args) => string.Join("/",args); }
-static class Status { public static string Detail; public static bool Warning; public static void Say(string key,string detail=null) { Detail=detail??"";Warning=false; } public static void Warn(string key,string detail=null) { Detail=detail??"";Warning=true; } }
+static class Status {
+    public static string Key, Detail;
+    public static int Calls;
+    public static bool Warning;
+    public static void Say(string key,string detail=null) { Calls++; Key=key; Detail=detail??""; Warning=false; }
+    public static void Warn(string key,string detail=null) { Say(key, detail); Warning=true; }
+}
 static class Debug { public static void LogWarning(string text) { } public static void LogError(string text) { } }
 """;
 }

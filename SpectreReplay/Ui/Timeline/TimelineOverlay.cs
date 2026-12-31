@@ -369,7 +369,7 @@ internal sealed class TimelineOverlay : MonoBehaviour
         var state = TimelineController.State;
         bool shouldShow = Settings.TimelineOn
             && !ModernSettingsWindow.IsOpen && !ModernSettingsWindow.IsClosing
-            && !SpectreReplay.Features.VideoRender.VideoRender.Active
+            && !SpectreReplay.Features.VideoRender.VideoRender.ReplayInputInUse
             && state.Source != null
             && state.Duration > 0.0
             && SpectreState.PlayMode

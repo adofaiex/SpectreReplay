@@ -152,6 +152,38 @@ internal static class AsyncInputInjector
         catch { return SkyHook.KeyLabel.Unknown; }
     }
 
+    // JRP 在同一线程的回调里读取这个事件。只在分发期间公开，实体键、嵌套事件和
+    // 后续帧不能借用上一次回放的歌曲时间。
+    [field: ThreadStatic]
+    internal static (long Ticks, ushort Key, bool Pressed, double Position, double? Recorded)? Delivering { get; private set; }
+
+    internal static void DeliverKeyEvent(ushort vk, bool pressed, long eventTicks, double position,
+        double? recorded, Action<SkyHook.SkyHookEvent> receiver)
+    {
+        Resolve();
+        long rel = eventTicks - EpochTicks;
+        if (rel < 0) rel = 0;
+
+        object box = Activator.CreateInstance(typeof(SkyHook.SkyHookEvent));
+        _fTimeSec.SetValue(box, rel / 10000000L);
+        _fTimeSubsecNano.SetValue(box, (uint)((rel % 10000000L) * 100L));
+        _fType.SetValue(box, pressed
+            ? SkyHook.EventType.KeyPressed
+            : SkyHook.EventType.KeyReleased);
+        _fKey.SetValue(box, vk);
+
+        // label 只参与 "这个键算不算主键" 的筛选（RDInputType_AsyncKeyboard.Main
+        // 里 Array.IndexOf(mainKeys, item.label)），KeyboardFull 收全部 label；
+        // 映射失败时用 Unknown 也不影响 keyMask 本身。
+        SkyHook.KeyLabel label = KeyLabelFor(vk);
+        _fLabel.SetValue(box, label);
+        var edge = (SkyHook.SkyHookEvent)box;
+        var previous = Delivering;
+        Delivering = ((long)edge.GetTimeInTicks(), vk, pressed, position, recorded);
+        try { receiver(edge); }
+        finally { Delivering = previous; }
+    }
+
     /// <summary>
     /// 把一个回放按键作为合成事件入队。
     /// </summary>
@@ -212,23 +244,6 @@ internal static class AsyncInputInjector
             eventTicks = ManagedInput.OrderInjectionTick(vk, pressed, evTicks);
             if (Math.Abs(eventTicks - nowTicks) > maxAgeSeconds * TimeSpan.TicksPerSecond) return Fail();
 
-            long rel = eventTicks - EpochTicks;
-            if (rel < 0) rel = 0;
-
-            object box = Activator.CreateInstance(typeof(SkyHook.SkyHookEvent));
-            _fTimeSec.SetValue(box, rel / 10000000L);
-            _fTimeSubsecNano.SetValue(box, (uint)((rel % 10000000L) * 100L));
-            _fType.SetValue(box, pressed
-                ? SkyHook.EventType.KeyPressed
-                : SkyHook.EventType.KeyReleased);
-            _fKey.SetValue(box, vk);
-
-            // label 只参与 "这个键算不算主键" 的筛选（RDInputType_AsyncKeyboard.Main
-            // 里 Array.IndexOf(mainKeys, item.label)），KeyboardFull 收全部 label；
-            // 映射失败时用 Unknown 也不影响 keyMask 本身。
-            SkyHook.KeyLabel label = KeyLabelFor(vk);
-            _fLabel.SetValue(box, label);
-
             // **走真实钩子的同一入口 KeyUpdated.Invoke，不能直接 keyQueue.Enqueue。**
             //
             // 那个队列是 AsyncInputManager.Setup() 在 KeyUpdated 的监听器里写入的
@@ -238,7 +253,8 @@ internal static class AsyncInputInjector
             //
             // ADOFAIMacro 的 VirtualAsyncInput 用的就是这一行（:137），注释写得
             // 很清楚：「走真实钩子的同一入口……订阅 KeyUpdated 的其他模组也能看到虚拟按键」。
-            SkyHook.SkyHookManager.KeyUpdated.Invoke((SkyHook.SkyHookEvent)box);
+            DeliverKeyEvent(vk, pressed, eventTicks, songPosition, recordedSongPosition,
+                SkyHook.SkyHookManager.KeyUpdated.Invoke);
             return true;
         }
         catch (Exception ex)

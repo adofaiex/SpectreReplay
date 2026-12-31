@@ -76,6 +76,8 @@ using SpectreReplay.Features.Replay;
 using UnityEngine;
 using Object = UnityEngine.Object;
 using static SpectreReplay.SpectreState;
+using Features = SpectreReplay.Features;
+using VideoRender = SpectreReplay.Features.VideoRender.VideoRender;
 
 public static class RenderRepairFixture_ReplayFix
 {
@@ -1273,8 +1275,19 @@ namespace SpectreReplay.Features.Replay
 }
 namespace SpectreReplay.Features.VideoRender
 {
-    class VideoRenderJob { public bool? UseKeySounds; public KeySoundPlayer.ExportSettings KeySounds; }
-    static class VideoRender { public static VideoRenderJob Job; public static bool ReplayInputInUse => Job != null; }
+    static class RenderOverlayCapture { public static void ResetJrpKeys() { } }
+    class VideoRenderJob
+    {
+        public bool? UseKeySounds;
+        public KeySoundPlayer.ExportSettings KeySounds;
+        public void OnPlaybackStopped(bool natural) { }
+    }
+    static class VideoRender
+    {
+        public static VideoRenderJob Job;
+        public static bool ReplayInputInUse => Job != null;
+        public static void CancelRender() => Job = null;
+    }
 }
 namespace SpectreReplay.Features.Compat
 {

@@ -357,7 +357,7 @@ public sealed partial class JobSubject
     private int pendingRepeats, deliveredOutputFrames;
     public JobSubject() { frames.OnCapture = n => captureRepeats.Enqueue(n); }
     private readonly byte[] blackout = new byte[1];
-    public bool cancelRequested, sceneExited;
+    public bool cancelRequested, stopCapture;
     private int failedReadbacks, delivered;
     private FixtureStopwatch captureClock;
     public int Delivered => delivered;

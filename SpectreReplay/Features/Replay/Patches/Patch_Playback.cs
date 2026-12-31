@@ -18,7 +18,8 @@ internal class Patch_Won_Update
     internal static void Postfix(scrController __instance)
     {
         if (__instance == null) return;
-        if (is_recording && Application.isFocused) Record_kbdstate(forceSync: true);
+        // Won 期间导体仍泵送 SkyHook，沿用玩法的单一输入源，避免快照抢先重复记账。
+        if (is_recording && Application.isFocused) Record_kbdstate();
         if (is_playing) Play_keybd_event(flag: true);
     }
 }
@@ -35,7 +36,7 @@ internal static class ReplayAngleGuard
 // 那次 Hit() 提前返回 false（无响应窗口、忽略输入特效等），既不推进地板也不补
 // 条目，第二次 RemoveAt 就在空表上抛越界。正常游玩几乎凑不齐触发条件；回放引擎
 // 按量化时间注入按键，偶尔恰好凑齐（midspin 链上 keyTimes 恰剩 1 项 + hold 守卫
-// 放行 + Hit 空转），渲染期子帧回拨挪动守卫边界，概率进一步上升。
+// 放行 + Hit 空转）。
 // 抛出只中断当帧的输入模拟——回放状态每帧由录制数据覆盖，吞掉不影响回放/成片。
 internal class Patch_HoldKeysCrashGuard
 {
@@ -81,7 +82,7 @@ internal class Patch_PlayerControlUpdate
     // scrPlanet.cs:379，与游戏逐字同式）：
     //   angle = snappedLastAngle + (songposition − player.lastHit) / crotchetAtStart
     //           × π × speed × (isCW ? 1 : −1)
-    // 这次刷新跑在 scrController.Update 之后（渲染期子帧回拨正是靠它生效），所以在
+    // 这次刷新跑在 scrController.Update 之后，所以在
     // Update 的 Postfix 里读 chosenPlanet.angle 拿到的是**上一帧**写入的旧值：命中
     // 固定晚一帧触发——越界帧先把旧轨道「冲过砖块」渲染出去，下一帧才命中弹回录制
     // 角度，快歌成片里就是肉眼可见的「新球飘移」。
@@ -264,30 +265,11 @@ internal class Patch_PlayerControlUpdate
                     data.EndTile);
                 ReplayHit(__instance.playerOne, hc,
                     ReplayPlayer.AdvanceClampAngle(__instance.playerOne, hc, nextAdvances));
-                // 渲染期子帧回拨：放在 ReplayHit 之后——命中内部状态全部来自录制数据、
-                // 与 pin 无关；回拨只影响本帧后续的行星刷新/相机/渲染，让画面呈现恰好
-                // 命中而非越过后（越过量 0~1/输出帧率，密集段每帧多命中会叠加）。
-                // pin 每帧由渲染循环重算，回拨只在当帧生效，不累积
-                if (Features.VideoRender.VideoRender.Active && angle > hc.CurrAngle)
-                {
-                    // 渲染期回拨同样要防 conductor 为空：缺失时只是这次不做回拨，
-                    // 而抛异常会打断整帧的命中推进
-                    scrConductor cond = ADOBase.conductor;
-                    if (cond == null) break;
-                    double overRad = angle - hc.CurrAngle;
-                    double speed = __instance.playerOne.planetarySystem.speed;
-                    if (Math.Abs(speed) > 1e-6)
-                    {
-                        double dt = overRad * cond.crotchetAtStart / (Math.PI * Math.Abs(speed));
-                        Features.VideoRender.VideoRender.PinnedSongPosition =
-                            cond.songposition_minusi - dt;
-                    }
-                }
                 PlayIndex++;
                 drainedThisFrame++;
                 if (PlayIndex >= hitSnapshots.Count) break;
-                // 重读同样取本帧现算值：命中后段锚点已切到新砖、回拨已把钉扎位置
-                // 移到录制命中时刻，字段值既旧也不是本帧渲染值
+                // 命中会切换地板、朝向和速度。保持本帧歌曲位置，用新轨道重算角度，
+                // 同一帧内已经到时的后续命中也要处理。
                 angle = GetAngleThisFrame(__instance);
                 hc = hitSnapshots[PlayIndex];
                 if (__instance.currFloor.seqID != hc.CurrentFloorID

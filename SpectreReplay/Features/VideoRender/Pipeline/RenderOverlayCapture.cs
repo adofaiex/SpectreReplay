@@ -244,6 +244,10 @@ internal static class RenderOverlayCapture
             // SkyHook 事件入口：ToStopwatchTicks 自身也带 aggressiveinlining，
             // 可能被内联进这里——入口里的调用同样要换。
             patched += InstallCallSitePatch(kv, "OnKeyEvent");
+            jrpInstance = kv.GetField("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            jrpListener = clockCallSites.Find(site => site.Name == "OnKeyEvent");
+            if (jrpInstance == null || jrpListener == null)
+                Debug.LogWarning("[SpectreReplay] JRP 按键接口不可用，倒计时和失焦期间无法补发显示事件");
             // 雨滴位置：elapsed = (CurrentTicks - StartTime) / 3e6 * rainSpeed。
             Type rain = AccessTools.TypeByName("JipperResourcePack.KeyViewerContents.RainManager");
             if (rain != null) patched += InstallCallSitePatch(rain, "Update");
@@ -269,7 +273,7 @@ internal static class RenderOverlayCapture
         catch (Exception ex)
         {
             Debug.LogException(ex);
-            clockTarget = null;
+            UninstallClockPatch();
         }
     }
 
@@ -288,20 +292,59 @@ internal static class RenderOverlayCapture
 
     private static void UninstallClockPatch()
     {
+        ResetJrpKeys();
+        jrpInstance = null;
+        jrpListener = null;
+        jrpReceiver = null;
+        anchorTaken = false;
+        foreach (MethodInfo site in clockCallSites)
+        {
+            try { PatchManager.UnpatchManualTranspiler(site); }
+            catch (Exception ex) { Debug.LogException(ex); }
+        }
+        clockCallSites.Clear();
+        if (clockTarget != null)
+        {
+            try { PatchManager.UnpatchManualPrefix(clockTarget); }
+            catch (Exception ex) { Debug.LogException(ex); }
+        }
+        clockTarget = null;
+        clockStopwatchField = null;
+    }
+
+    // 倒计时只进显示器，失焦时也不会向游戏广播。复用 JRP 的事件入口，让它
+    // 自己处理队列、雨滴和 KPS。只有未被正常广播交付的边沿会走这个入口。
+    private static FieldInfo jrpInstance;
+    private static MethodInfo jrpListener;
+    private static Action<SkyHook.SkyHookEvent> jrpReceiver;
+    private static readonly Dictionary<ushort, (bool Down, long Ticks)> jrpKeys = new();
+
+    internal static void JrpKey(ushort vk, bool down, double position = double.NaN, double? recorded = null)
+    {
+        if (!anchorTaken || jrpListener == null || jrpInstance == null) return;
+        // 一个后续监听器抛错时，UnityEvent 可能已经将本次边沿交给 JRP。
+        if (jrpKeys.TryGetValue(vk, out var last) ? last.Down == down : !down) return;
         try
         {
-            for (int i = 0; i < clockCallSites.Count; i++)
-                PatchManager.UnpatchManualTranspiler(clockCallSites[i]);
-            clockCallSites.Clear();
-            if (clockTarget != null)
-                PatchManager.UnpatchManualPrefix(clockTarget);
+            object viewer = jrpInstance.GetValue(null);
+            if (viewer == null) return;
+            if (!ReferenceEquals(jrpReceiver?.Target, viewer))
+                jrpReceiver = (Action<SkyHook.SkyHookEvent>)jrpListener.CreateDelegate(
+                    typeof(Action<SkyHook.SkyHookEvent>), viewer);
+            Replay.AsyncInputInjector.DeliverKeyEvent(vk, down, DateTime.Now.Ticks, position, recorded, jrpReceiver);
         }
         catch (Exception ex)
         {
-            Debug.LogException(ex);
+            jrpListener = null;
+            Debug.LogWarning("[SpectreReplay] JRP 按键显示补发失败: " + ex.Message);
         }
-        clockTarget = null;
-        anchorTaken = false;
+    }
+
+    internal static void ResetJrpKeys()
+    {
+        if (jrpKeys.Count == 0) return;
+        foreach (ushort key in jrpKeys.Keys.ToArray()) JrpKey(key, false);
+        jrpKeys.Clear();
     }
 
     // Quartz KeyViewer exposes a public interop driver specifically for offline
@@ -335,7 +378,9 @@ internal static class RenderOverlayCapture
                     + "KvExternalDriver 接口形状变了（视频里的雨滴仍跟随墙钟）");
                 return;
             }
-            quartzClock = () => UnscaledDeltaPin.CurrentUnscaledD;
+            // 普通关卡在安装钉钟之前就会 Begin。只暴露本次渲染已经过的时间，
+            // 避免钉钟时突然跳过游戏已运行的秒数，或把旧会话的基值带进来。
+            quartzClock = () => UnscaledDeltaPin.Installed ? UnscaledDeltaPin.Elapsed : 0d;
             quartzBegin.Invoke(null, new object[] { quartzClock });
             quartzDriver = driver;
             Debug.Log("[SpectreReplay] Quartz KeyViewer 已接入渲染虚拟时钟（雨滴跟随成片时间轴）");
@@ -498,17 +543,37 @@ internal static class RenderOverlayCapture
     internal static long RainClockTicks()
         => TryVirtualTicks(out long ticks) ? ticks : ReadJrpClockTicks();
 
-    /// <summary>
-    /// ToStopwatchTicks(long) 调用点的替换桥：必须保持 `(long)→long` 签名。
-    /// 当前先忽略事件时间戳、直接返回虚拟时钟；参数本身是 JRP 事件域，
-    /// 2A-2 之后若发现事件时刻也需换算，再在这里补映射。
-    /// </summary>
+    // 只有当前回放分发的事件才携带歌曲位置。实体按键和显示线程仍读取渲染帧时钟。
     private static long RainClockToStopwatchTicks(long eventTicks)
-        => RainClockTicks();
+    {
+        long now = RainClockTicks();
+        var delivery = Replay.AsyncInputInjector.Delivering;
+        if (!anchorTaken || !delivery.HasValue || delivery.Value.Ticks != eventTicks) return now;
+
+        var edge = delivery.Value;
+        long stamp = now;
+        var conductor = ADOBase.conductor;
+        if (conductor != null && conductor.song != null && VideoRender.TryReadPinnedPosition(out double position))
+        {
+            // 同帧里的短按仍有实际持续时间。旧存档时钟跳变时退回调度时间，
+            // 原始位置与帧位置相减后除以音高，才是该按键在视频里经过的秒数。
+            double pitch = conductor.song.pitch;
+            double age = (position - edge.Position) / pitch;
+            if (edge.Recorded is double recorded)
+            {
+                double originalAge = (position - recorded) / pitch;
+                if (originalAge >= 0 && originalAge <= 2) age = originalAge;
+            }
+            if (age > 0 && age <= 2) stamp -= (long)Math.Round(age * TimeSpan.TicksPerSecond);
+        }
+        if (jrpKeys.TryGetValue(edge.Key, out var previous)) stamp = Math.Max(previous.Ticks, stamp);
+        jrpKeys[edge.Key] = (edge.Pressed, stamp);
+        return stamp;
+    }
 
     // JRP 1.6 的实例调用还会压入接收者，替换桥须一并消费。
     private static long RainClockInstanceToStopwatchTicks(object instance, long eventTicks)
-        => RainClockTicks();
+        => RainClockToStopwatchTicks(eventTicks);
 
     /// <summary>
     /// 复刻 JRP 的 get_CurrentTicks 刻度：Frequency==1e7 时用 ElapsedTicks，
@@ -533,6 +598,23 @@ internal static class RenderOverlayCapture
         return lastJrpTicks;
     }
 
+    // 2 ms 的短按在 JRP 默认雨速下可能只有 0.8 像素高，移动时会隔帧消失。
+    // 限制只作用于整屏成片的最终显示尺寸，RawRain 的时长、位置和回放数据仍按原值计算。
+    private static void SetFinishedRainSize(RectTransform rect, Vector2 size)
+    {
+        if (VideoRender.CaptureInProgress && VideoRender.CapturesWholeScreen && size.y > 0f)
+        {
+            float scale = Math.Abs(rect.lossyScale.y);
+            if (scale > 0f && size.y * scale < 1f)
+            {
+                var canvas = rect.GetComponentInParent<Canvas>();
+                if (canvas != null && canvas.rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay)
+                    size.y = 1f / scale;
+            }
+        }
+        rect.sizeDelta = size;
+    }
+
     /// <summary>
     /// 把方法体内对 <c>KeyViewer.get_CurrentTicks</c> 的调用替换成
     /// <see cref="RainClockTicks"/>。原地改 opcode/operand，保留 label 与异常块。
@@ -546,9 +628,24 @@ internal static class RenderOverlayCapture
             nameof(RainClockToStopwatchTicks));
         MethodInfo bridgeInstanceLong = AccessTools.Method(typeof(RenderOverlayCapture),
             nameof(RainClockInstanceToStopwatchTicks));
+        MethodInfo setRainSize = AccessTools.Method(typeof(RenderOverlayCapture), nameof(SetFinishedRainSize));
         int patched = 0;
         for (int i = 0; i < list.Count; i++)
         {
+            // 只匹配 new Vector2(XSize, raw.FinalSizeY) 对应的属性写入。
+            // 按住期间逐帧增长、达到上限及移出视口时的裁切走 JRP 原逻辑。
+            if (i >= 2 && (list[i].opcode == OpCodes.Callvirt || list[i].opcode == OpCodes.Call)
+                && list[i].operand is MethodInfo setter && setter.DeclaringType == typeof(RectTransform)
+                && setter.Name == "set_sizeDelta" && list[i - 1].opcode == OpCodes.Newobj
+                && list[i - 1].operand is ConstructorInfo ctor && ctor.DeclaringType == typeof(Vector2)
+                && list[i - 2].opcode == OpCodes.Ldfld && list[i - 2].operand is FieldInfo height
+                && height.DeclaringType?.FullName == "JipperResourcePack.KeyViewerContents.RawRain"
+                && height.Name == "FinalSizeY")
+            {
+                list[i].opcode = OpCodes.Call;
+                list[i].operand = setRainSize;
+                continue;
+            }
             if (list[i].opcode != OpCodes.Call
                 || !(list[i].operand is MethodInfo callee))
                 continue;

@@ -36,7 +36,13 @@ internal static class ReplayInputRepairCheck
         var stop = CSharpSyntaxTree.ParseText(recorder).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
             .Single(method => method.Identifier.ValueText == "Stop");
         var stopInput = stop.Body.Statements.OfType<TryStatementSyntax>().First();
+        string Postfix(string path, string typeName) => CSharpSyntaxTree.ParseText(Read(path)).GetRoot()
+            .DescendantNodes().OfType<ClassDeclarationSyntax>().Single(type => type.Identifier.ValueText == typeName)
+            .Members.OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Postfix")
+            .WithAttributeLists(default).ToString();
         string pauseSource = PauseFixture.Replace("__PAUSE_HOOK__", pauseHook.ToString(), StringComparison.Ordinal)
+            .Replace("__PORTAL__", Postfix("Patches/Patch_Recording.cs", "Patch_OnLandOnPortal"), StringComparison.Ordinal)
+            .Replace("__WON__", Postfix("Patches/Patch_Playback.cs", "Patch_Won_Update"), StringComparison.Ordinal)
             .Replace("__POLL__", Method(recorder, "RecordKeyboardState"), StringComparison.Ordinal)
             .Replace("__STOP_INPUT__", stopInput.ToString(), StringComparison.Ordinal)
             .Replace("__TOGGLE__", Method(SrcUtil.Source(Driver.ProjectDir, "State/SpectreState.cs"), "SetGetKeyAsyncEnabled"), StringComparison.Ordinal);
@@ -72,12 +78,31 @@ internal static class ReplayInputRepairCheck
             ("RunStopAfterPoll", "RIR19 无钩子时停录补记最后一次暂停轮询后的松开"),
             ("RunUnfocusedSwitch", "RIR20 失焦中切换模式跳过后台键盘快照"),
             ("RunLatePauseReleaseAfterRepress", "RIR21 迟交的暂停松开不打断同步记录的新按下"),
-            ("RunInactiveAsyncStop", "RIR22 异步选项开启但钩子停用时停录补齐暂停松开")
+            ("RunInactiveAsyncStop", "RIR22 异步选项开启但钩子停用时停录补齐暂停松开"),
+            ("RunLateMenuHandoff", "RIR23 迟交的菜单按下不能抹掉同步转异步时已采到的新点击"),
+            ("RunPortal", "RIR24 即时保存先采到终点键，延迟保存仍由玩法更新采样"),
+            ("RunWon", "RIR25 结算先看到物理快照后收到钩子边沿也只录制一个点击"),
+            ("RunFocusBoundary", "RIR26 回焦前最后一次后台点击和迟交回调均不进入回放"),
+            ("RunSyncFocus", "RIR27 同步录制只在有离焦松开凭据时拆分同一个持键"),
+            ("RunInactiveInput", "RIR28 游戏关闭异步后继续采到玩法输入，恢复钩子后末态一致"),
+            ("RunPendingFocus", "RIR29 失焦前待处理的点击和持键先入账，回焦或直接停录均不残留"),
+            ("RunDelayedFocus", "RIR30 失焦前的原始按下迟交到断档后仍先结清，再接收同键新点击")
         })
             fail += Execute(check.Item2, pauseSource
                 .Replace("public static bool Run()", "public static bool OriginalRun()", StringComparison.Ordinal)
                 .Replace("public static bool " + check.Item1 + "()", "public static bool Run()", StringComparison.Ordinal),
                 Read("Runtime/AsyncKeyRecorder.cs"));
+        string playback = Read("Patches/Patch_Playback.cs");
+        var hitLoop = CSharpSyntaxTree.ParseText(playback).GetRoot().DescendantNodes().OfType<WhileStatementSyntax>()
+            .Single(loop => loop.Condition.ToString().Contains("drainedThisFrame < MaxHitsPerFrame"));
+        var advance = ((BlockSyntax)hitLoop.Parent).Statements
+            .SkipWhile(s => !s.ToString().StartsWith("float angle = GetAngleThisFrame", StringComparison.Ordinal))
+            .TakeWhile(s => s.SpanStart <= hitLoop.SpanStart);
+        fail += Execute("RIR31 同帧处理已到时的密集命中，减速不回拨成片时钟或提前吃掉下一击", HitFrameFixture
+            .Replace("__ANGLE__", Method(playback, "GetAngleThisFrame"))
+            .Replace("__IS_SANE__", Method(playback, "IsSane"))
+            .Replace("__ADVANCES__", Method(Read("Runtime/HitAdvanceGuard.cs"), "ProvesAdvance"))
+            .Replace("__ADVANCE_LOOP__", string.Join("\n", advance)));
         return fail;
     }
 
@@ -117,6 +142,81 @@ internal static class ReplayInputRepairCheck
         Console.WriteLine("  ✗ " + label + " fixture failed: " + exception.GetBaseException().Message);
         return 1;
     }
+
+    // 使用真实角度公式、命中循环和推进判据。关卡仅替代 Hit 对轨道速度和落点的更新。
+    private const string HitFrameFixture = """
+using System;
+using System.Collections.Generic;
+namespace Features.VideoRender
+{
+    static class VideoRender { public static bool Active = true; public static double PinnedSongPosition; }
+}
+public static class Fixture
+{
+    static class GCS { public static bool d_stationary; }
+    static class ADOBase { public static readonly scrConductor conductor = new(); }
+    class scrConductor
+    {
+        public double crotchetAtStart = 0.6;
+        public double songposition_minusi => Features.VideoRender.VideoRender.PinnedSongPosition;
+    }
+    class scrPlanet
+    {
+        public Player player;
+        public SystemState planetarySystem;
+        public double snappedLastAngle, targetExitAngle = Math.PI;
+    }
+    class SystemState { public bool isCW = true; public double speed = 24; }
+    class Player { public double lastHit; public SystemState planetarySystem = new(); }
+    class Floor { public int seqID; }
+    class scrController
+    {
+        public Floor currFloor = new();
+        public int curFreeRoamSection;
+        public Player playerOne = new();
+        public scrPlanet chosenPlanet;
+        public scrController() => chosenPlanet = new() { player = playerOne, planetarySystem = playerOne.planetarySystem };
+    }
+    record Hit(int CurrentFloorID, double CurrAngle = 0, int curFreeRoamSection = 0);
+    static readonly List<Hit> hitSnapshots = new() { new(0), new(1), new(2) };
+    static readonly Data data = new();
+    class Data { public int EndTile = 3; }
+    static readonly scrController controller = new();
+    static int PlayIndex;
+    static float GetAngle(scrController sc) => throw new Exception("unexpected fallback");
+    static class ReplayAngleGuard { __IS_SANE__ }
+    static class HitAdvanceGuard { __ADVANCES__ }
+    static class ReplayPlayer
+    {
+        public static double? AdvanceClampAngle(Player player, Hit hit, bool next) => null;
+    }
+    static void ReplayHit(Player player, Hit hit, double? clamp)
+    {
+        controller.currFloor.seqID++;
+        player.lastHit += ADOBase.conductor.crotchetAtStart / player.planetarySystem.speed;
+        if (controller.currFloor.seqID == 2) player.planetarySystem.speed = 1;
+    }
+    __ANGLE__
+    static void Advance(scrController __instance)
+    {
+        var hc = hitSnapshots[PlayIndex];
+        __ADVANCE_LOOP__
+    }
+    public static bool Run()
+    {
+        // 25、50 ms 两击同在第二个 30 fps 采样点之前。第二击后慢 24 倍，下一击在 650 ms。
+        Features.VideoRender.VideoRender.PinnedSongPosition = 0.063;
+        Advance(controller);
+        if (PlayIndex != 2 || ADOBase.conductor.songposition_minusi != 0.063) return false;
+        Features.VideoRender.VideoRender.PinnedSongPosition = 0.649;
+        Advance(controller);
+        if (PlayIndex != 2) return false;
+        Features.VideoRender.VideoRender.PinnedSongPosition = 0.665;
+        Advance(controller);
+        return PlayIndex == 3 && ADOBase.conductor.songposition_minusi == 0.665;
+    }
+}
+""";
 
     private const string FullRunFixture = """
 using System.Collections.Generic;
@@ -245,6 +345,139 @@ public static class Fixture
         Edge(key, down);
         if (UseAsyncInput) AsyncKeyRecorder.FlushFrame();
         else ReplayRecorder.RecordKeyboardState();
+    }
+    static bool LateSaveMode, is_playing;
+    static int savedKeys;
+    static int[] HitMarginCounts = new int[1];
+    static bool SaveFile() { savedKeys = data.KeyEvents.Count; return true; }
+    static void Record_kbdstate(bool forceSync = false) => ReplayRecorder.RecordKeyboardState(forceSync);
+    static void Play_keybd_event(bool flag) { }
+    static void NotifySaveSkipped(string message, string reason) { }
+    static class SceneManager { public static (string name, int index) GetActiveScene() => ("scnGame", 0); }
+    static class RDC { public static bool auto; }
+    static class LocalizationManager { public static string GetLocalizedText(string key) => key; }
+    static class HitMarginCompat { public static int FailCount(int[] counts) => 0; }
+    static class PlayActions { public static void StopRecording() { ReplayRecorder.StopInput(); is_recording = false; } }
+    enum Portal { EndOfLevel = 1 }
+    static class EndPortal { __PORTAL__ }
+    static class Won { __WON__ }
+    public static bool RunPortal()
+    {
+        foreach (bool late in new[] { false, true })
+        {
+            Begin(1); Toggle(false); AsyncInputManager.isActive = false;
+            Settings.LateSave = late; LateSaveMode = false; savedKeys = -1;
+            Advance(2); KeyboardSimulation.Physical[65] = 128;
+            // r152 同步模式的末击在 PlayerControl_Update 内部直接调用终点补丁。
+            EndPortal.Postfix(new scrController(), Portal.EndOfLevel, "");
+            if (late)
+            {
+                if (!LateSaveMode || !is_recording || savedKeys != -1 || data.KeyEvents.Count != 0) return false;
+                Record_kbdstate(); PlayActions.StopRecording(); SaveFile();
+            }
+            if (is_recording || savedKeys != 1 || !At(data.KeyEvents[0], 65, true, 2)) return false;
+        }
+        return true;
+    }
+    public static bool RunWon()
+    {
+        Begin(1); var controller = new scrController();
+        // 导体先 UpdateInput；Won_Update 读取快照后，原始事件才到达下一次排空。
+        AsyncKeyRecorder.FlushFrame(); KeyboardSimulation.Physical[65] = 128; Won.Postfix(controller);
+        PhysicalEdge(65, true); Advance(2);
+        KeyboardSimulation.Physical[65] = 0; Won.Postfix(controller); PhysicalEdge(65, false);
+        ReplayRecorder.StopInput();
+        return data.KeyEvents.Count == 2 && At(data.KeyEvents[0], 65, true, 1)
+            && At(data.KeyEvents[1], 65, false, 2) && PrevKeyState[65] == 0;
+    }
+    public static bool RunPendingFocus()
+    {
+        foreach (bool backgroundFrame in new[] { true, false })
+        foreach (bool refocus in new[] { true, false })
+        {
+            Begin(1);
+            long start = DateTime.Now.Ticks - 60000;
+            Edge(65, true, start);
+            Edge(65, false, start + 10000);
+            Edge(66, true, start + 20000);
+            Application.Focus(false);
+            if (data.KeyEvents.Count != 3) return false;
+            if (backgroundFrame) AsyncKeyRecorder.FlushFrame();
+            if (refocus) Application.Focus(true);
+            ReplayRecorder.StopInput();
+            Application.isFocused = true;
+            var keys = data.KeyEvents;
+            if (keys.Count != 4 || !At(keys[0], 65, true, 1) || !At(keys[1], 65, false, 1)
+                || !At(keys[2], 66, true, 1) || !At(keys[3], 66, false, 1) || PrevKeyState[66] != 0) return false;
+        }
+        return true;
+    }
+    public static bool RunDelayedFocus()
+    {
+        foreach (bool backgroundFrame in new[] { false, true })
+        {
+            Begin(1);
+            long before = DateTime.Now.Ticks - 50000;
+            Application.Focus(false);
+            Edge(65, true, before);
+            if (backgroundFrame) AsyncKeyRecorder.FlushFrame();
+            Application.Focus(true);
+            PhysicalEdge(65, true);
+            Advance(2);
+            PhysicalEdge(65, false);
+            ReplayRecorder.StopInput();
+            var keys = data.KeyEvents;
+            if (keys.Count != 4 || !At(keys[0], 65, true, 1) || !At(keys[1], 65, false, 1)
+                || !At(keys[2], 65, true, 1) || !At(keys[3], 65, false, 2)
+                || keys[0].SongPosition > keys[1].SongPosition || keys[1].SongPosition > keys[2].SongPosition) return false;
+        }
+        return true;
+    }
+    public static bool RunFocusBoundary()
+    {
+        foreach (bool flush in new[] { true, false })
+        {
+            Begin(1); PhysicalEdge(65, true); Advance(2);
+            Application.Focus(false);
+            if (flush) AsyncKeyRecorder.FlushFrame();
+            Edge(66, true); Edge(66, false); long background = DateTime.Now.Ticks;
+            System.Threading.SpinWait.SpinUntil(() => DateTime.Now.Ticks > background, 1000);
+            Application.Focus(true);
+            Edge(67, true, background); Edge(67, false, background);
+            Advance(3); PhysicalEdge(68, true); Advance(4); PhysicalEdge(68, false);
+            ReplayRecorder.StopInput();
+            if (data.KeyEvents.Count != 4 || data.KeyEvents[0].KeyCode != 65 || data.KeyEvents[1].KeyCode != 65
+                || data.KeyEvents[1].IsPressed || !At(data.KeyEvents[2], 68, true, 3)
+                || !At(data.KeyEvents[3], 68, false, 4) || Application.Subscribers != 0) return false;
+        }
+        return true;
+    }
+    public static bool RunSyncFocus()
+    {
+        foreach (bool hasHook in new[] { true, false })
+        {
+            AsyncInputManager.isActive = hasHook;
+            Begin(1); Toggle(false); KeyboardSimulation.Physical[65] = 128; Record_kbdstate();
+            Advance(2); Application.Focus(false);
+            if (hasHook) Edge(65, false);
+            Application.Focus(true); Advance(3); KeyboardSimulation.Physical[65] = 128; Record_kbdstate();
+            Advance(4); KeyboardSimulation.Physical[65] = 0; Record_kbdstate(); ReplayRecorder.StopInput();
+            var keys = data.KeyEvents;
+            if (keys.Count != (hasHook ? 4 : 2) || !At(keys[0], 65, true, 1) || !At(keys[^1], 65, false, 4)) return false;
+            if (hasHook && (keys[1].IsPressed || !At(keys[2], 65, true, 3))) return false;
+        }
+        return true;
+    }
+    public static bool RunInactiveInput()
+    {
+        Begin(1); Pause(true); AsyncInputManager.isActive = false; Pause(false);
+        Advance(2); KeyboardSimulation.Physical[65] = 128; Record_kbdstate();
+        Advance(3); KeyboardSimulation.Physical[65] = 0; Record_kbdstate();
+        Advance(4); KeyboardSimulation.Physical[66] = 128; Record_kbdstate();
+        AsyncInputManager.isActive = true; Advance(5); PhysicalEdge(66, false); ReplayRecorder.StopInput();
+        return data.KeyEvents.Count == 4 && At(data.KeyEvents[0], 65, true, 2)
+            && At(data.KeyEvents[1], 65, false, 3) && At(data.KeyEvents[2], 66, true, 4)
+            && At(data.KeyEvents[3], 66, false, 5);
     }
     public static bool RunOldReleaseIdentity()
     {
@@ -425,6 +658,26 @@ public static class Fixture
         return data.KeyEvents.Count == 2 && At(data.KeyEvents[0], 65, true, 1)
             && At(data.KeyEvents[1], 65, false, 2) && PrevKeyState[65] == 0;
     }
+    public static bool RunLateMenuHandoff()
+    {
+        foreach (bool releaseInMenu in new[] { false, true })
+        {
+            Begin(2); Toggle(false); Pause(true); long start = BackdatePause();
+            KeyboardSimulation.Physical[65] = (byte)(releaseInMenu ? 0 : 128);
+            Pause(false);
+            // 菜单 DOWN 在恢复后才到。UP 可以同样迟交，也可以在恢复后被同步钩子看到。
+            AsyncKeyRecorder.OnKeyUpdated(new SkyHook.SkyHookEvent(65, true, start + 10000000));
+            Edge(65, false, releaseInMenu ? start + 20000000 : DateTime.Now.Ticks + 1);
+            KeyboardSimulation.Physical[65] = 128;
+            Advance(3); Toggle(true);
+            if (data.KeyEvents.Count != 1 || !At(data.KeyEvents[0], 65, true, 3)) return false;
+            AsyncKeyRecorder.FlushFrame();
+            Advance(4); PhysicalEdge(65, false);
+            if (data.KeyEvents.Count != 2 || !At(data.KeyEvents[0], 65, true, 3)
+                || !At(data.KeyEvents[1], 65, false, 4) || PrevKeyState[65] != 0) return false;
+        }
+        return true;
+    }
     public static bool RunNegativePause()
     {
         foreach (double pitch in new[] { 1.0, 1.5, 2.0 })
@@ -593,9 +846,9 @@ namespace SpectreReplay
         public static byte[] PrevKeyState = new byte[256], CurrKeyState = new byte[256];
         __TOGGLE__
     }
-    class ReplayData { public List<KeyEvent> KeyEvents = new(); public int? MaximumUsedKeys; }
+    class ReplayData { public List<KeyEvent> KeyEvents = new(); public int? MaximumUsedKeys; public string SceneName = "scnGame"; public int StartTile; }
     class KeyEvent { public ushort KeyCode; public bool IsPressed; public double SongPosition; }
-    static class Settings { public static bool GetDataFromAsyncInput = true; }
+    static class Settings { public static bool GetDataFromAsyncInput = true, AutoSave = true, LateSave, DontSaveWhenAuto, DontSaveWhenMiss, CompleteSave; }
     static class KeyboardSimulation
     {
         public static byte[] Physical = new byte[256];
@@ -616,7 +869,13 @@ namespace SpectreReplay.PatchShared
 }
 namespace UnityEngine
 {
-    static class Application { public static bool isFocused = true; }
+    static class Application
+    {
+        public static bool isFocused = true;
+        public static event Action<bool> focusChanged;
+        public static int Subscribers => focusChanged?.GetInvocationList().Length ?? 0;
+        public static void Focus(bool value) { isFocused = value; focusChanged?.Invoke(value); }
+    }
     static class AudioSettings { public static double dspTime; }
     static class AudioListener { public static bool pause; }
     static class Debug { public static void LogWarning(string text) { } }

@@ -127,6 +127,7 @@ internal static class CheryToolsKvBridge
                 poll, patch, PatchShared.PatchType.Postfix, PatchId,
                 FeatureKeys.Replay);
             _installed = true;
+            InstallRainClock(asm);
             Debug.Log("[SpectreReplay] 已为 CheryTools 键位显示挂接回放桥"
                 + "（KvRuntimeHost.PollInputStates）");
         }
@@ -135,6 +136,34 @@ internal static class CheryToolsKvBridge
             // 显示层失败不能带偏回放本体
             Debug.LogWarning("[SpectreReplay] CT 键位桥挂载失败: " + ex.Message);
         }
+    }
+
+    private static void InstallRainClock(Assembly assembly)
+    {
+        // 只匹配键位模块里内嵌的 SonnetClock。旧版没有这个时钟时仍可正常轮询。
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+        var clock = assembly.GetType("CheryTools.Sonnet.Shared.SonnetClock");
+        if (clock == null) return;
+        var advance = clock.GetMethod("Advance", flags, null, Type.EmptyTypes, null);
+        if (advance?.ReturnType != typeof(void) || clock.GetField("_frame", flags)?.FieldType != typeof(int)
+            || clock.GetField("_delta", flags)?.FieldType != typeof(float))
+        {
+            Debug.LogWarning("[SpectreReplay] CT SonnetClock 接口变化，编码等待期间按键动画可能提前");
+            return;
+        }
+        var prefix = typeof(CheryToolsKvBridge).GetMethod(nameof(Advance_Prefix), flags);
+        PatchShared.SpectrePatchHub.PatchManual(advance, prefix, PatchShared.PatchType.Prefix,
+            "cherytools-kv-clock", FeatureKeys.Replay);
+    }
+
+    // CT 用 captureDeltaTime 乘以相隔的 Unity 帧数。没有提交画面的等待帧
+    // 必须消耗帧号，否则下次 Advance 会把等待期间的时间一次性补进雨滴。
+    private static bool Advance_Prefix(ref int ____frame, ref float ____delta)
+    {
+        if (!VideoRender.UnscaledDeltaPin.WaitingForOutput) return true;
+        ____frame = Time.frameCount;
+        ____delta = 0f;
+        return false;
     }
 
     /// <summary>

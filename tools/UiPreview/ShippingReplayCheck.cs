@@ -182,6 +182,8 @@ static class Debug { public static void Log(string s){} public static void LogEx
 class Data { public List<Key> KeyEvents=new(); } class Key { }
 class scrConductor {} static class ADOBase { public static scrConductor conductor=new(); }
 namespace Features.VideoRender { static class VideoRender {
+ public sealed class RenderJob { public void OnPlaybackStopped(bool natural) { } }
+ public static RenderJob Job;
  public static bool CaptureInProgress,Completed;
  public static void CancelRender(){Fixture.Events.Add("cancel");CaptureInProgress=false;}
 } }
@@ -342,7 +344,7 @@ namespace UnityEngine { static class Debug {public static void Log(object x){} }
             .Single(m => m.Identifier.ValueText == "Inject" && m.ParameterList.Parameters.Count == 5);
         var tickMapping = inject.DescendantNodes().OfType<TryStatementSyntax>().First().Block.Statements
             .SkipWhile(s => !s.ToString().StartsWith("const double maxAgeSeconds", StringComparison.Ordinal))
-            .TakeWhile(s => !s.ToString().StartsWith("object box =", StringComparison.Ordinal));
+            .TakeWhile(s => !s.ToString().StartsWith("DeliverKeyEvent(", StringComparison.Ordinal));
         var player = Type("Features/Replay/Runtime/ReplayPlayer.cs", "ReplayPlayer");
         var pump = player.Members.OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText=="PumpInput" && m.ParameterList.Parameters.Count==2);
@@ -808,7 +810,7 @@ static class AsyncInputInjector {
         long dspNowTicks = TimeSpan.TicksPerSecond;
         long nowTicks = EpochTicks + dspNowTicks;
         __TICK_MAPPING__
-        long tick = EpochTicks + rel;
+        long tick = eventTicks;
         Queue.Add((tick, vk, pressed));
         if (!Groups.TryGetValue(tick, out var group)) Groups[tick] = group = new();
         if (pressed) { if (held.Add(vk)) group.Add(vk); }
@@ -825,7 +827,14 @@ static class Edges {
 }
 static class QuartzLiveBridge{public static void Edge(ushort k,bool p)=>Edges.Live.Add((k,p)); public static void ResetLive(){} public static void SeedHeld(){} }
 static class ReplayInputBridge{public static void Edge(ushort k,bool p)=>Edges.Replay.Add((k,p)); public static void Reseed(){} }
-namespace Features.VideoRender{static class RenderOverlayCapture{public static void QuartzKey(ushort k,bool p)=>Edges.Render.Add((k,p)); public static void ResetQuartzKeys(){} }}
+namespace Features.VideoRender {
+    static class RenderOverlayCapture {
+        public static void QuartzKey(ushort k,bool p) => Edges.Render.Add((k,p));
+        public static void ResetQuartzKeys() { }
+        public static void JrpKey(ushort key,bool down,double position=0,double? recorded=null) { }
+        public static void ResetJrpKeys() { }
+    }
+}
 namespace API{static class SpectreAPI{public static void RaiseReplayKeyChanged(ushort k,bool p)=>Edges.Public.Add((k,p));}}
 enum ButtonState{WentDown,WentUp,IsDown,IsUp}
 enum InputAction{Restart,Cancel,Back,Quit,Left,Right,Up,Down,LeftAlt,RightAlt,FaceUp,FaceLeft,Action1,Action2,Confirm,UpAlt,DownAlt}
@@ -2356,6 +2365,7 @@ static class LocalizationManager{public static string GetLocalizedText(string s)
 static class SpectrePatchHub{public static void EnsureApplied(string s,params Type[] t){}public static void ForceRebuild(Type t){}}
 class Patch_Hit{}class Patch_UpdateInputConsumeAsync{}class Patch_PlayerControlUpdate{}class Patch_Won_Update{}
 static class SpectreState{public static ReplayData data;public static bool EmptySaveBlocked,DebugMode,debug_skip_Verification,debug_no_encryption,HasKeybdSound,PendingSave,LateSaveMode,is_recording,is_playing;
+ public static void Record_kbdstate() { }
  public static int save_button, cancel_save_button;public static int[] HitMarginCounts=new int[1];
  public static class PlayActions{public static void StopRecording(){is_recording=false;}public static void StopPlaying(){is_playing=false;}}
  static int name;static string CreateFileName(bool safe_mode=false)=>(safe_mode?"safe":"name")+(++name);internal static void NotifySaveSkipped(string a,string b){}
@@ -2396,7 +2406,7 @@ namespace SpectreReplay.Features.Cloud {
         public static bool Ready => true;
         public static byte[] Body;
         public static string BodyName;
-        public static bool Exists(string path) => false;
+        public static bool Exists(string path, bool throwOnError = false) => false;
         public static bool Upload(string path, byte[] payload, out string error) {
             if (path.EndsWith(".sprp")) {
                 BodyName = path;
@@ -2424,7 +2434,7 @@ public class GameObject{public static bool FailCreate;public GameObject(string n
 public static int PendingQuitCount=>all.Count(c=>c.GetType().Name=="PendingQuit");
 public static void TickAll(){foreach(var c in all.ToArray())c.GetType().GetMethod("Update",BindingFlags.Instance|BindingFlags.NonPublic)?.Invoke(c,null);}public static void Remove(GameObject o)=>all.RemoveAll(c=>c.gameObject==o);}
 public static class Object{public static void DontDestroyOnLoad(GameObject o){}public static void Destroy(GameObject o)=>GameObject.Remove(o);}
-public static class Application{public static event Func<bool> wantsToQuit;public static int QuitRequests,QuitHandlerCalls;public static bool QuitAccepted;
+public static class Application{public static bool isFocused=true;public static event Func<bool> wantsToQuit;public static int QuitRequests,QuitHandlerCalls;public static bool QuitAccepted;
  public static void Quit(){QuitRequests++;QuitAccepted=true;foreach(Func<bool> handler in wantsToQuit?.GetInvocationList()??Array.Empty<Delegate>()){QuitHandlerCalls++;if(!handler())QuitAccepted=false;}}
  public static void Reset(){QuitRequests=QuitHandlerCalls=0;QuitAccepted=false;}}
 public static class Debug{public static void Log(object s){}public static void LogWarning(object s){}public static void LogError(object s){}}}

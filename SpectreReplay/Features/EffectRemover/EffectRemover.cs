@@ -286,6 +286,8 @@ internal static class EffectRemover
             events.Add(LevelEventType.SetFilterAdvanced);
         if (Settings.EffectRemoverParticles)
         {
+            // r152 将自动播放的粒子放在装饰数组，发射和设置事件仍在楼层事件表。
+            levelData.decorations?.RemoveAll(item => item?.eventType == LevelEventType.AddParticle);
             events.Add(LevelEventType.AddParticle);
             events.Add(LevelEventType.EmitParticle);
             events.Add(LevelEventType.SetParticle);

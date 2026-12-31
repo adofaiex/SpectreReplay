@@ -25,18 +25,28 @@ namespace UnityEngine
 {
     public class Object
     {
-        public static void Destroy(Object value) { }
+        public static void Destroy(Object value) { if (value is GameObject host) host.Destroyed = true; }
         public static void DontDestroyOnLoad(Object value) { }
     }
     public class MonoBehaviour : Object { }
     public class GameObject : Object
     {
         public static bool FailAddComponent;
-        public GameObject(string name) { }
+        internal static GameObject LastPreview;
+        private MonoBehaviour component;
+        internal bool Destroyed;
+        public GameObject(string name) { if (name == "Spectre.RenderPreview") LastPreview = this; }
+        internal void LateUpdate()
+        {
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            component?.GetType().GetMethod("LateUpdate", flags)?.Invoke(component, null);
+        }
         public T AddComponent<T>()
         {
             if (FailAddComponent) throw new InvalidOperationException("component unavailable");
-            return (T)Activator.CreateInstance(typeof(T), true);
+            var result = (T)Activator.CreateInstance(typeof(T), true);
+            if (result is MonoBehaviour behaviour) component = behaviour;
+            return result;
         }
     }
     public enum RenderTextureFormat { ARGB32, ARGB64, ARGBHalf }
@@ -67,12 +77,12 @@ namespace UnityEngine
     {
         public delegate void CameraCallback(Camera camera);
         public static event CameraCallback onPreCull;
-        internal static int PreCullSubscribers => onPreCull?.GetInvocationList().Length ?? 0;
-        internal static CameraCallback PreCullSnapshot() => onPreCull;
         internal void RenderMarker(int channel, byte marker)
         {
+            // Built-in rendering chooses the frame target before invoking onPreCull.
+            var frameTarget = targetTexture;
             onPreCull?.Invoke(this);
-            targetTexture.Pixels[channel] = marker;
+            frameTarget.Pixels[channel] = marker;
         }
         public RenderTexture targetTexture;
         public CameraClearFlags clearFlags;

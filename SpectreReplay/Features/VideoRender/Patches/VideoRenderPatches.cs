@@ -348,7 +348,9 @@ internal static class UnscaledDeltaPin
     // 同一帧内游戏读到的 unscaled 时间取决于调用点，产生难以定位的分叉。
     internal static bool Installed => detours.Count > 0;
     // 主线程每帧只写一次，JRP 的显示线程也会读取，32 位进程同样要原子发布 double。
-    internal static double CurrentUnscaledD => baseUnscaled + System.Threading.Volatile.Read(ref virtualElapsed);
+    internal static double Elapsed => System.Threading.Volatile.Read(ref virtualElapsed);
+    internal static double CurrentUnscaledD => baseUnscaled + Elapsed;
+    internal static bool WaitingForOutput => backpressurePaused;
     internal static float CurrentDelta => backpressurePaused ? 0f : 1f / armedFps;
 
     // 捕获就绪时调用一次：把 AudioSettings.dspTime getter 钉到虚拟时钟。

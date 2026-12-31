@@ -27,7 +27,7 @@ namespace SpectreReplay.Features.Replay;
 /// 注册源），Mirror 关着盒子也能亮。
 ///
 /// **与渲染模式互斥**：渲染期 RenderOverlayCapture 用虚拟时钟接管同一个
-/// 驱动，这里必须让路（VideoRender.Active 门），否则同一条边喂两遍。
+/// 驱动，捕获交还游戏控制后，下一局改由实时桥接管。
 /// </summary>
 internal static class QuartzLiveBridge
 {
@@ -52,7 +52,7 @@ internal static class QuartzLiveBridge
     {
         if (_begun) return;
         if (_attemptedThisSession) return;
-        if (Features.VideoRender.VideoRender.Active) return;   // 渲染期归渲染桥管
+        if (Features.VideoRender.VideoRender.ControlsGame) return;
 
         try
         {
@@ -110,7 +110,7 @@ internal static class QuartzLiveBridge
     /// <summary>喂一个回放按键边沿。渲染期让路（那边有自己的虚拟时钟驱动）。</summary>
     internal static void Edge(ushort vk, bool down)
     {
-        if (!_begun || Features.VideoRender.VideoRender.Active) return;
+        if (!_begun || Features.VideoRender.VideoRender.ControlsGame) return;
         try
         {
             KeyCode key = Features.VideoRender.RenderOverlayCapture.QuartzKeyCode(vk);

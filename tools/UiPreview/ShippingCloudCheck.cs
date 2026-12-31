@@ -25,18 +25,19 @@ internal static class ShippingCloudCheck
                 "ApplyRestoredConfig", "RestoreOnStartup", "ScheduleStartupRestore", "BeginConfigRestoreWindow",
                 "RestoreWhenReady", "DoRestoreOnce", "DoRestoreOnceAsync", "BytesEqual", "DownloadTo", "ConfigUploadAllowedNow",
                 "CaptureStartupConfigState", "CompleteStartupConfigInitialization", "CancelStartupRestore", "TrackConfigRestore", "FinishConfigRestore",
-                "StartupRestoreAllowed", "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine",
+                "StartupRestoreAllowed", "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine", "CancelUploads",
                 "BeginDownloadOne", "CompleteDownloadOne", "SidecarWavFileName", "IsPureFileName",
                 "BeginDeleteOne", "CompleteDeleteOne" };
             string methods = string.Join("\n", cloud.Members.OfType<MethodDeclarationSyntax>()
                 .Where(m => names.Contains(m.Identifier.ValueText)).Select(m => m.ToString()))
+                + "\n" + cloud.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "UploadGeneration")
                 + "\n" + cloud.Members.OfType<StructDeclarationSyntax>().Single(s => s.Identifier.ValueText == "UploadResult")
                 + "\n" + cloud.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "DownloadOperation")
                 + "\n" + cloud.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "DeleteOperation")
                 + "\n" + cloud.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "UploadOperation");
             string fields = string.Join("\n", cloud.Members.OfType<FieldDeclarationSyntax>()
                 .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText.StartsWith("_config", StringComparison.Ordinal)
-                    || v.Identifier.ValueText is "_restoreGeneration" or "_startupRestoreEnabled" or "_batchUploadGeneration"))
+                    || v.Identifier.ValueText is "_restoreGeneration" or "_startupRestoreEnabled"))
                 .Select(f => f.ToString()));
             var main = ReadType("Main.cs", "Main");
             var initialize = main.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Initialize");
@@ -112,22 +113,26 @@ internal static class ShippingCloudCheck
         var cloud = ReadType("Features/Cloud/CloudReplay.cs", "CloudReplay");
         var replayRead = ReadType("Features/Replay/Runtime/ReplayReadOperation.cs", "ReplayReadOperation");
         var pages = ReadType("Pages/PlaybackPage.cs", "Pages");
+        var syncRow = pages.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(call => call.Expression.ToString() == "OnGui.Row"
+                && call.ArgumentList.Arguments[0].Expression.ToString() == "\"playback.cloud.sync\"");
         var teardown = ReadType("Main.cs", "Main").Members.OfType<MethodDeclarationSyntax>()
             .Single(method => method.Identifier.ValueText == "Teardown").Body.Statements;
         int first = Enumerable.Range(0, teardown.Count).Single(index => teardown[index].ToString().Contains("HdrProbe.Stop()", StringComparison.Ordinal));
         int last = Enumerable.Range(first, teardown.Count - first).Single(index => teardown[index].ToString().Contains("MainThread.Uninstall()", StringComparison.Ordinal));
         string[] cloudMethods = { "BeginDownloadOne", "CompleteDownloadOne", "BytesEqual", "SidecarWavFileName", "IsPureFileName",
-            "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine", "CancelBatchUploads",
+            "BeginUploadOne", "CompleteUploadOne", "ValidateCloudReplayBody", "UploadAllLocalRoutine", "CancelUploads",
             "BeginRead", "BeginDeleteOne", "CompleteDeleteOne" };
         string[] pageMethods = { "StartFileOperation", "RunFileOperation", "FinishFileOperation", "CancelCloudDownload",
             "DownloadCloudReplay", "DownloadCloudReplayRoutine", "UploadReplayFile", "UploadReplayRoutine",
             "LoadReplayFromCloud", "LoadReplayCloudRoutine", "LoadReplayFile", "LoadReplayFileRoutine",
             "DeleteCloudReplay", "DeleteCloudReplayRoutine" };
         string source = DownloadCancellationFixture
+            .Replace("__SYNC_TOGGLE__", syncRow.ArgumentList.Arguments[2].Expression.ToString())
             .Replace("__DOWNLOAD_OPERATION__", string.Join("\n", cloud.Members.Where(member =>
                 member is ClassDeclarationSyntax type && type.Identifier.ValueText is "DownloadOperation" or "UploadOperation" or "DeleteOperation"
                 || member is StructDeclarationSyntax result && result.Identifier.ValueText == "UploadResult"
-                || member is FieldDeclarationSyntax field && field.Declaration.Variables.Any(v => v.Identifier.ValueText == "_batchUploadGeneration"))))
+                || member is PropertyDeclarationSyntax property && property.Identifier.ValueText == "UploadGeneration")))
             .Replace("__DOWNLOAD_METHODS__", string.Join("\n", cloud.Members.OfType<MethodDeclarationSyntax>()
                 .Where(method => cloudMethods.Contains(method.Identifier.ValueText))
                 .Select(method => new DownloadTaskBoundary().Visit(method).ToFullString())))
@@ -176,6 +181,7 @@ using SpectreReplay.Features.Cloud;
 using SpectreReplay.Ui;
 using Playback = SpectreReplay.Pages.Pages;
 using UnityEngine;
+using static SpectreReplay.Settings;
 namespace UnityEngine
 {
     internal static class Debug
@@ -258,6 +264,8 @@ namespace SpectreReplay.Features.Replay
     {
         internal string KeybdSoundFileName, KeybdSoundHash;
         internal AudioData KeybdAudio;
+        internal int RecordingGeneration { get; private set; }
+        internal void Reset() => RecordingGeneration++;
     }
     internal struct AudioData { internal bool HasData; }
     internal static class ReplayManager { internal static readonly string[] ReadableExtensions = { ".sprp", ".psprp" }; }
@@ -284,15 +292,27 @@ namespace SpectreReplay.Features.Cloud
         internal static int Uploads, Deletes;
         internal const int MaxFileBytes = 1024;
         internal struct Entry { internal int Size; }
-        internal static bool Exists(string name) => false;
-        internal static bool Upload(string name, byte[] bytes, out string error) { Uploads++; error = null; return true; }
+        internal static readonly Dictionary<string, byte[]> Remote = new();
+        internal static bool FailQuery;
+        internal static bool Exists(string name, bool throwOnError = false)
+        {
+            if (FailQuery && throwOnError) throw new IOException("query failed");
+            return !FailQuery && Remote.ContainsKey(name);
+        }
+        internal static bool Upload(string name, byte[] bytes, out string error)
+        {
+            Uploads++;
+            Remote[name] = bytes;
+            error = null;
+            return true;
+        }
         internal static bool Delete(string name, out string error) { Deletes++; error = null; return true; }
         internal static bool TryGetEntry(string name, out Entry entry, out string error)
         { entry = new Entry { Size = DownloadBytes.Length }; error = null; return true; }
         internal static bool Download(string name, out byte[] body, out string error)
         {
             Downloads++;
-            body = DownloadBytes;
+            body = Remote.TryGetValue(name, out var stored) ? stored : DownloadBytes;
             error = null;
             return true;
         }
@@ -322,6 +342,9 @@ namespace SpectreReplay.Pages
         internal static void StartDelete(string name) => DeleteCloudReplay(name);
         internal static void LoadCloud(string name) => LoadReplayFromCloud(name);
         internal static void LoadLocal(string path) => LoadReplayFile(path);
+        internal static void BeginNewRecording() => data.Reset();
+        internal static readonly Action<bool> ToggleSync = __SYNC_TOGGLE__;
+        private static void Commit() { }
         private static void CompleteReplayCloudLoad(string name, ReplayReadOperation result) => Loads++;
         private static void CompleteReplayFileLoad(string name, ReplayReadOperation result, ReplayData previous) => Loads++;
         internal static int Invalidations;
@@ -344,6 +367,10 @@ namespace SpectreReplay.Pages
             MainThread.StartMode = 0;
             ReplayReadOperation.Pending = null;
             ReplayReadOperation.Metadata = null;
+            SteamCloud.Remote.Clear();
+            SteamCloud.FailQuery = false;
+            Settings.CloudSyncOn = true;
+            Status.LastMessage = Status.LastWarning = null;
             ControlledDownloadTasks.DeferRead = false;
             ControlledDownloadTasks.Complete();
             ControlledDownloadTasks.PendingSnapshot?.Result.Dispose();
@@ -448,6 +475,120 @@ public static class RenderRepairFixture_CloudDownloadCancellation
         }
         Check(results, restarted, "CLOUD-CANCEL-RESTART teardown releases each of the five busy owners before host destruction and allows a fresh download");
         Check(results, isolated, "CLOUD-CANCEL-STALE a late iterator cannot commit the old operation or clear the new owner");
+    }
+
+    private static void CheckLoadGeneration(List<string> results, string root)
+    {
+        string path = NewFile(root, "pending.psprp");
+        foreach (bool cloud in new[] { false, true })
+        {
+            Playback.ResetForNextCase();
+            void Start()
+            {
+                if (cloud) Playback.LoadCloud(Path.GetFileName(path));
+                else Playback.LoadLocal(path);
+            }
+            int before = Playback.Loads;
+            var validation = ReplayReadOperation.Pending = new TaskCompletionSource<ReplayReadOperation>();
+            Start();
+            bool pending = MainThread.Routine.MoveNext() && Playback.Loading;
+            Playback.BeginNewRecording(); // 同一实例已被 Start_Rewind 重置，引用仍然相同。
+            validation.SetResult(new ReplayReadOperation { Data = new ReplayData() });
+            bool staleIgnored = !MainThread.Routine.MoveNext() && !Playback.Loading && Playback.Loads == before;
+            Start();
+            bool freshLoaded = !MainThread.Routine.MoveNext() && !Playback.Loading && Playback.Loads == before + 1;
+            Check(results, pending && staleIgnored && freshLoaded,
+                $"CLOUD-LOAD-{(cloud ? "REMOTE" : "LOCAL")} Reset invalidates pending load, next request succeeds, loads={Playback.Loads - before}");
+        }
+    }
+
+    private static void CheckUploadSwitch(List<string> results, string root)
+    {
+        Settings.SavePath = Directory.CreateDirectory(Path.Combine(root, "sync")).FullName;
+        string path = NewFile(Settings.SavePath, "switch.psprp");
+        NewFile(Settings.SavePath, "second.psprp");
+        foreach (bool batch in new[] { false, true })
+        {
+            bool stopped = true, manual = true, restarted = true;
+            foreach (string scenario in new[] { "off", "toggle", "manual" })
+            {
+                Playback.ResetForNextCase();
+                Settings.CloudSyncOn = scenario != "manual";
+                var validation = ReplayReadOperation.Pending = new TaskCompletionSource<ReplayReadOperation>();
+                int uploads = SteamCloud.Uploads;
+                IEnumerator routine;
+                if (batch) routine = CloudReplay.UploadAllLocalRoutine(_ => { });
+                else
+                {
+                    Playback.StartUpload(path);
+                    routine = MainThread.Routine;
+                }
+                bool pending = routine.MoveNext();
+                if (scenario == "toggle")
+                {
+                    Playback.ToggleSync(false);
+                    Playback.ToggleSync(true);
+                }
+                else Settings.CloudSyncOn = false;
+                validation.SetResult(new ReplayReadOperation { Data = new ReplayData(), Raw = File.ReadAllBytes(path) });
+                bool finished = !routine.MoveNext() && !Playback.Loading;
+                bool noWrite = pending && finished && SteamCloud.Uploads == uploads && Status.LastMessage == null;
+                if (scenario == "toggle") restarted &= noWrite;
+                else if (scenario == "off") stopped &= noWrite;
+                else manual &= pending && finished && SteamCloud.Uploads == uploads + (batch ? 2 : 1);
+            }
+            Check(results, stopped && manual && restarted,
+                $"CLOUD-SWITCH-{(batch ? "BATCH" : "SINGLE")} stopped={stopped}, explicit upload started off={manual}, stale after re-enable blocked={restarted}");
+        }
+    }
+
+    private static void CheckLegacyWav(List<string> results, string root)
+    {
+        Settings.SavePath = Directory.CreateDirectory(Path.Combine(root, "legacy")).FullName;
+        string body = NewFile(Settings.SavePath, "legacy.psprp");
+        string wav = NewFile(Settings.SavePath, "shared.wav");
+        bool safe = true, retry = true;
+        foreach (bool batch in new[] { false, true })
+        {
+            Playback.ResetForNextCase();
+            ReplayReadOperation.Metadata = new ReplayData { KeybdSoundFileName = "shared.wav" };
+            ControlledDownloadTasks.DeferRead = true;
+            CloudReplay.UploadResult report = default;
+            void Upload()
+            {
+                IEnumerator routine;
+                if (batch) routine = CloudReplay.UploadAllLocalRoutine(r => report = r);
+                else
+                {
+                    Playback.StartUpload(body);
+                    routine = MainThread.Routine;
+                }
+                for (int step = 0; routine.MoveNext(); step++)
+                {
+                    if (step >= 8) throw new InvalidOperationException("Legacy WAV upload stalled");
+                    ControlledDownloadTasks.Complete();
+                }
+            }
+            SteamCloud.Remote["shared.wav"] = new byte[] { 1, 2, 9 };
+            int uploads = SteamCloud.Uploads;
+            Upload();
+            safe &= SteamCloud.Uploads == uploads && SteamCloud.Remote.Count == 1 && SteamCloud.Remote["shared.wav"][2] == 9
+                && (batch ? report.Failed == 1 && report.Uploaded == 0 : Status.LastWarning != null && Status.LastMessage == null);
+            SteamCloud.Remote["shared.wav"] = File.ReadAllBytes(wav);
+            Upload();
+            retry &= SteamCloud.Uploads == uploads + 1 && SteamCloud.Remote.ContainsKey("legacy.psprp")
+                && (batch ? report.Uploaded == 1 && report.Failed == 0 : Status.LastMessage == "playback.cloud.uploaded.one");
+        }
+        Check(results, safe && retry, $"CLOUD-LEGACY-WAV same-name WAV conflict refused={safe}, matching retry={retry}");
+        Playback.ResetForNextCase();
+        SteamCloud.Remote["legacy.psprp"] = new byte[] { 8 };
+        SteamCloud.FailQuery = true;
+        int before = SteamCloud.Uploads;
+        Playback.StartUpload(body);
+        bool rejected = MainThread.Routine == null || !MainThread.Routine.MoveNext();
+        Check(results, rejected && !Playback.Loading && SteamCloud.Uploads == before && Status.LastWarning != null
+            && SteamCloud.Remote["legacy.psprp"].SequenceEqual(new byte[] { 8 }),
+            $"CLOUD-QUERY-FAILED existing replay survives failed lookup, writes={SteamCloud.Uploads - before}");
     }
 
     private static void CheckReplacedDownload(List<string> results, string root)
@@ -660,6 +801,9 @@ public static class RenderRepairFixture_CloudDownloadCancellation
             CheckUploadCancellation(results, root);
             CheckFileOwners(results, root);
             CheckReplacedDownload(results, root);
+            CheckLoadGeneration(results, root);
+            CheckUploadSwitch(results, root);
+            CheckLegacyWav(results, root);
             return results.ToArray();
         }
         finally

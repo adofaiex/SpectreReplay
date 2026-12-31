@@ -274,7 +274,12 @@ namespace SpectreReplay.Pages
             Gui.Section("playback.cloud", Gui.Accent, () =>
             {
                 OnGui.Row("playback.cloud.sync", CloudSyncOn,
-                    v => { CloudSyncOn = v; Commit(); });
+                    v =>
+                    {
+                        if (CloudSyncOn && !v) CloudReplay.CancelUploads();
+                        CloudSyncOn = v;
+                        Commit();
+                    });
                 // 自动回填只在同步开着时才有意义（云端没有新文件，回填也就无从谈起）
                 OnGui.Row("playback.cloud.restoreonload", CloudRestoreOnLoad,
                     v => { CloudRestoreOnLoad = v; Commit(); }, CloudSyncOn);
@@ -441,8 +446,9 @@ namespace SpectreReplay.Pages
             System.Threading.Tasks.Task<Features.Replay.ReplayReadOperation> operation)
         {
             ReplayData previous = data;
+            int? generation = previous?.RecordingGeneration;
             while (!operation.IsCompleted) yield return null;
-            if (!ReferenceEquals(previous, data)) yield break;
+            if (!ReferenceEquals(previous, data) || previous?.RecordingGeneration != generation) yield break;
             CompleteReplayCloudLoad(remoteName, operation.GetAwaiter().GetResult());
         }
 
@@ -547,7 +553,6 @@ namespace SpectreReplay.Pages
         private static System.Collections.IEnumerator UploadReplayRoutine(string path,
             Features.Cloud.CloudReplay.UploadOperation operation)
         {
-            while (!operation.Validation.IsCompleted) yield return null;
             string error;
             bool alreadyCloud;
             while (!CloudReplay.CompleteUploadOne(operation, out error, out alreadyCloud))
@@ -747,7 +752,7 @@ namespace SpectreReplay.Pages
         // 卸载时宿主可能跳过 finally。无论是本地载入还是云端操作，都在销毁泵之前显式收尾。
         internal static void CancelCloudDownload()
         {
-            CloudReplay.CancelBatchUploads();
+            CloudReplay.CancelUploads();
             FinishFileOperation(_activeFileOperation);
         }
 
@@ -764,8 +769,11 @@ namespace SpectreReplay.Pages
         {
             _pendingDelete = "";
             ReplayData previous = data;
+            // Start_Rewind 会复用并 Reset 录制对象，比较引用无法识别同一对象的新一局。
+            int? generation = previous?.RecordingGeneration;
             var operation = Features.Replay.ReplayReadOperation.Start(path);
             while (!operation.IsCompleted) yield return null;
+            if (previous?.RecordingGeneration != generation) yield break;
             CompleteReplayFileLoad(path, operation.GetAwaiter().GetResult(), previous);
         }
 
@@ -904,6 +912,7 @@ namespace SpectreReplay.Pages
                         GUILayout.Width(Gui.ButtonW(stopLabel, Gui.ButtonStyle, 140f)),
                         GUILayout.Height(26f)))
                 {
+                    if (VideoRender.ReplayInputInUse) VideoRender.CancelRender();
                     PlayActions.StopPlaying();
                 }
                 // 「停止」与「卸载」是两件事：停止只是不再注入按键，回放仍装着；

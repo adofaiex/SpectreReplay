@@ -31,7 +31,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
     private scrController cpuRetryStartController;
     private readonly Stack<IEnumerator> cpuRetryRestartWaits = new();
     private RenderEncodingSettings options;
-    internal bool CapturesWholeScreen => options?.Surface == (int)VideoSurface.WholeScreen;
+    internal bool CapturesWholeScreen => ControlsGame && options?.Surface == (int)VideoSurface.WholeScreen;
     internal KeySoundPlayer.ExportSettings KeySounds => options?.KeySounds;
     internal bool? UseKeySounds => KeySounds?.Enabled;
     private ReplayData sourceReplay;
@@ -125,6 +125,20 @@ internal sealed class VideoRenderJob : MonoBehaviour
         return job;
     }
 
+    // StopAll 可能比下一场景的 Start_Rewind 早若干帧。只认玩法自然结束和
+    // 结算为有效尾段，避免将中途停播误报成一次成功的完整导出。
+    internal void OnPlaybackStopped(bool naturalEnd)
+    {
+        if (!VideoRender.CaptureInProgress || controlReleased || cancelRequested || endingCapture) return;
+        var controller = scrController.instance;
+        if (naturalEnd || (controller != null && controller.state is States.Won or States.Fail or States.Fail2))
+        {
+            endingCapture = true;
+            return;
+        }
+        AbortOnPlaybackInterruption(restarted: false);
+    }
+
     internal void RequestCancel()
     {
         cancelRequested = true;
@@ -151,10 +165,9 @@ internal sealed class VideoRenderJob : MonoBehaviour
     }
 
     /// <summary>
-    /// 捕获期间回放被重新开始（<c>Start_Rewind</c> 二次触发）= 时间轴被重置，
-    /// 之前算好的锚点立即失效。不中止的话会一直钉在错误位置，表现为「回放不动」。
+    /// 捕获中断后不能再依赖原时间轴。重置与提前停播共用收尾逻辑，保留最先触发的原因。
     /// </summary>
-    internal void AbortOnPlaybackRestart()
+    internal void AbortOnPlaybackInterruption(bool restarted)
     {
         if (cancelRequested) return;
         // **已经进入收尾就不再算「被重新开始」。**
@@ -173,29 +186,28 @@ internal sealed class VideoRenderJob : MonoBehaviour
         {
             // **不是忽略，而是就地收尾。** 关卡已经自己结束，后续帧会是
             // 关卡选择界面/转场，继续采进去等于把界面录进成片。
-            sceneExited = true;
-            Debug.Log("[SpectreReplay] level finished (Start_Rewind during tail) at song="
+            stopCapture = true;
+            Debug.Log("[SpectreReplay] level finished during tail at song="
                 + VideoRender.PinnedSongPosition.ToString("0.000") + "s — stopping capture");
             return;
         }
         cancelRequested = true;
-        playbackRestarted = true;
-        Debug.LogWarning("[SpectreReplay] render aborted: playback restarted during capture "
-            + "(timeline anchor invalidated)");
+        playbackFailure = restarted
+            ? LocalizationManager.GetLocalizedText("rendervideo.playback_restarted")
+            : LocalizationManager.GetLocalizedText("note.stop_playing");
     }
 
     private bool suppressExitPlaytest;
-    private bool playbackRestarted;
+    private string playbackFailure;
     // 是否已判定进入收尾（到达回放终点，正在录尾巴）。
     // 用于区分「用户在渲染中途重开了回放」与「关卡自己跑完了自动转场」——
     // 两者都会触发 Start_Rewind，但只有前者该中止作业。
     private bool endingCapture;
-    // 回放终点的绝对歌曲时间。字段而非局部变量：AbortOnPlaybackRestart 也要用它
+    // 回放终点的绝对歌曲时间。字段而非局部变量：AbortOnPlaybackInterruption 也要用它
     // 判断「这次 Start_Rewind 是关卡自己跑完了，不是用户重开」。
     private double replayEndSongPosition;
-    // 关卡已自行结束（非编辑器关卡通关后 Won_Update 会主动退出关卡）。
-    // 置位后捕获循环立刻停：后续帧是关卡选择界面/转场，采进成片就是脏画面。
-    private bool sceneExited;
+    // 转场或反压时提前结束：停止新采样，已提交的音画仍须排空。
+    private bool stopCapture;
     // 锚点自愈的已重锚次数（见捕获循环里的锚点自愈段）
     private int reAnchors;
     private int failedReadbacks;
@@ -275,6 +287,16 @@ internal sealed class VideoRenderJob : MonoBehaviour
         }
 
         return first;
+    }
+
+    private void Update()
+    {
+        // 反压可跨多个 Unity 帧，协程不会经过普通采样帧的 GetKeyDown。
+        if (VideoRender.CaptureInProgress && !controlReleased && backpressureTiming.Waiting && StopRequestedByHotkey())
+        {
+            stopCapture = true;
+            endingCapture = true;
+        }
     }
 
     private void Start()
@@ -746,22 +768,22 @@ internal sealed class VideoRenderJob : MonoBehaviour
         int firstSoundKey = KeyEventIndex;
         double soundStart = double.NaN, soundRate = 0;
 
-        while (frameIndex < hardStop && !cancelRequested && !sceneExited)
+        while (frameIndex < hardStop && !cancelRequested && !stopCapture)
         {
             // 回读在途满时先排空再继续（反压）
-            while (frames.InFlight >= frames.MaxInFlight && !cancelRequested && !sceneExited)
+            while (frames.InFlight >= frames.MaxInFlight && !cancelRequested && !stopCapture)
             {
                 while (!Flush())
                 {
                     yield return WaitForBackpressure(true);
-                    if (sceneExited) break;
+                    if (stopCapture) break;
                 }
-                if (sceneExited) break;
+                if (stopCapture) break;
                 if (frames.InFlight < frames.MaxInFlight)
                     break;
                 yield return WaitForBackpressure();
             }
-            if (cancelRequested || sceneExited) break;
+            if (cancelRequested || stopCapture) break;
 
             // 反压期间跳过的 Update 不对应输出帧。在上一帧末恢复，确保下一帧
             // 从 Unity 原生时间步计算起就正常推进，而不是在 Update 后半途解冻。
@@ -769,7 +791,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
             yield return new WaitForEndOfFrame();
             // 等待期间可能已退出/结束关卡；本帧不得再恢复音频、推进时钟或提交捕获。
-            if (cancelRequested || sceneExited || controlReleased) break;
+            if (cancelRequested || stopCapture || controlReleased) break;
 
             // 像素已按这一时刻完成；下面推进的是下一模拟帧，不能用于本帧光标。
             double? frameSongPosition = VideoRender.TryReadPinnedPosition(out double renderedPosition)
@@ -1101,7 +1123,7 @@ internal sealed class VideoRenderJob : MonoBehaviour
             while (!Flush())
             {
                 yield return WaitForBackpressure(true);
-                if (sceneExited) break;
+                if (stopCapture) break;
             }
             backpressureTiming.End(System.Diagnostics.Stopwatch.GetTimestamp());
 
@@ -2188,16 +2210,10 @@ internal sealed class VideoRenderJob : MonoBehaviour
 
     private void NotifyCanceled()
     {
-        // **捕获中途回放被重置（关卡重开）不是「取消」。** 这一条必须在唯一的
-        // 收口处判，而不是散在四个调用点：所有取消路径最终都走到这里。
-        // 报成「已取消」会让用户以为是自己点了什么，日志里也对不上现场。
-        if (playbackRestarted)
+        // 所有取消路径最终都到这里。提前停播和关卡重置要向 UI 与 API 报告实际失败原因。
+        if (playbackFailure != null)
         {
-            string reason = LocalizationManager.GetLocalizedText("rendervideo.playback_restarted");
-            VideoRender.Current.Error = reason;
-            TriggerMessage(LocalizationManager.GetLocalizedText("rendervideo.failed") + "\n" + reason,
-                extra: 2f, type: NotifType.Warning);
-            ReportEnd(SpectreAPI.RenderEndStatus.Failed, null, reason);
+            NotifyFailed(playbackFailure);
             return;
         }
         TriggerMessage(LocalizationManager.GetLocalizedText("rendervideo.canceled"), type: NotifType.Warning);
@@ -2267,8 +2283,11 @@ internal sealed class VideoRenderJob : MonoBehaviour
         //
         // 位置也必须在这里：要在 ExitPlaytest 之前，因为退编辑器本身
         // 也要读输入。顺序错了照样卡住。
-        try { SpectreState.PlayActions.StopPlaying(); }
-        catch (Exception ex) { Debug.LogException(ex); }
+        if (ReferenceEquals(SpectreState.data, sourceReplay))
+        {
+            try { SpectreState.PlayActions.StopPlaying(); }
+            catch (Exception ex) { Debug.LogException(ex); }
+        }
 
         // **终态分支：只有成功才算消费掉这份回放（2026-10-24 用户裁定）。**
         //
@@ -2284,7 +2303,12 @@ internal sealed class VideoRenderJob : MonoBehaviour
         //     扔掉」。还原后的状态与「非渲染播放结束」完全一致：PlayMode 照旧 +
         //     data 在 + is_playing=false，退出关卡、再次进关自动接管回放，都是
         //     装弹回放的正常行为。
-        if (consumeReplay)
+        // 停播回调也能换装回放。旧作业只归还自己的模式，仍需继续归还相机与时钟。
+        if (!ReferenceEquals(SpectreState.data, sourceReplay))
+        {
+            suppressExitPlaytest = SpectreState.is_playing || SpectreState.is_recording || suppressExitPlaytest;
+        }
+        else if (consumeReplay)
         {
             ConsumeLoadedReplay();
             // 成功卸载后同步回放页的「已载入」标记：UnloadReplay 只清数据，

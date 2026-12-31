@@ -171,8 +171,12 @@ namespace SpectreReplay.Features.Cloud
 
         internal sealed class UploadOperation
         {
+            // 同步开启时发起的任务受开关约束。原本就关闭时的显式手动请求仍可执行。
+            private readonly bool startedWithSync = Settings.CloudSyncOn;
+            private readonly int generation = UploadGeneration;
+            internal bool IsCanceled => generation != UploadGeneration || (startedWithSync && !Settings.CloudSyncOn);
+
             internal string LocalPath;
-            internal bool BodyAlreadyThere;
             internal bool BodyUploaded;
             internal bool CloudChanged;
             internal bool ExistingCloudBodyChecked;
@@ -283,7 +287,7 @@ namespace SpectreReplay.Features.Cloud
                 }
 
                 string remoteReplay = RemoteNameOf(replayFileName);
-                bool replayAlreadyCloud = SteamCloud.Exists(remoteReplay);
+                bool replayAlreadyCloud = SteamCloud.Exists(remoteReplay, throwOnError: true);
                 if (replayAlreadyCloud)
                 {
                     if (!SteamCloud.Download(remoteReplay, out byte[] cloudReplay, out string readError)
@@ -319,7 +323,7 @@ namespace SpectreReplay.Features.Cloud
                     }
 
                     string remoteWav = RemoteNameOf(wavName);
-                    if (SteamCloud.Exists(remoteWav))
+                    if (SteamCloud.Exists(remoteWav, throwOnError: true))
                     {
                         if (!SteamCloud.Download(remoteWav, out byte[] cloudWav, out string wavError))
                         {
@@ -332,8 +336,10 @@ namespace SpectreReplay.Features.Cloud
                             Debug.LogWarning("[SpectreReplay] 云端同名键音无效，保留云端文件并跳过本次保存：" + wavName);
                             return false;
                         }
-                        if (!string.IsNullOrEmpty(savedReplay.KeybdSoundHash)
-                            && !SpectreReplay.AudioRecorder.IsAudioDataHashMatch(cloudWav, savedReplay.KeybdSoundHash))
+                        bool matches = string.IsNullOrEmpty(savedReplay.KeybdSoundHash)
+                            ? BytesEqual(cloudWav, wavBytes)
+                            : SpectreReplay.AudioRecorder.IsAudioDataHashMatch(cloudWav, savedReplay.KeybdSoundHash);
+                        if (!matches)
                         {
                             Debug.LogWarning("[SpectreReplay] 云端已有同名键音与回放元数据不符，保留云端文件并跳过本次保存："
                                 + wavName + "（hash_mismatch）");
@@ -363,10 +369,10 @@ namespace SpectreReplay.Features.Cloud
             }
         }
 
-        private static int _batchUploadGeneration;
+        internal static int UploadGeneration { get; private set; }
 
-        // 批量上传独立于单份操作，卸载时一并作废所有已启动的批次。
-        internal static void CancelBatchUploads() => _batchUploadGeneration++;
+        // 关停后立即重开也不能复活旧请求，包含尚在主线程队列里等待的批次。
+        internal static void CancelUploads() => UploadGeneration++;
 
         /// <summary>
         /// 把本地回放目录里所有**云端还没有**的回放（含同名 wav）传上去。
@@ -374,7 +380,6 @@ namespace SpectreReplay.Features.Cloud
         /// </summary>
         internal static System.Collections.IEnumerator UploadAllLocalRoutine(Action<UploadResult> completed)
         {
-            int generation = _batchUploadGeneration;
             var result = new UploadResult();
             bool changed = false;
             if (!SteamCloud.Ready)
@@ -413,14 +418,18 @@ namespace SpectreReplay.Features.Cloud
                     result.LastError = error;
                     continue;
                 }
-                while (generation == _batchUploadGeneration && !operation.Validation.IsCompleted) yield return null;
                 bool operationComplete = false;
                 while (!operationComplete)
                 {
-                    if (generation != _batchUploadGeneration) yield break;
                     if (CompleteUploadOne(operation, out error, out _, reportChange: false))
                     {
                         operationComplete = true;
+                    }
+                    else if (error == "cloud_off")
+                    {
+                        // 整批取消，后续文件不能被当成关闭后新发起的手动上传。
+                        if (changed) InvalidateStats();
+                        yield break;
                     }
                     else if (string.Equals(error, "still_running", StringComparison.Ordinal))
                     {
@@ -1051,12 +1060,9 @@ namespace SpectreReplay.Features.Cloud
             {
                 if (!SteamCloud.Ready) { error = "not_available"; return false; }
                 if (string.IsNullOrEmpty(localPath) || !File.Exists(localPath)) { error = "not_found"; return false; }
-                string name = Path.GetFileName(localPath);
-                bool bodyAlreadyThere = SteamCloud.Exists(RemoteNameOf(name));
                 operation = new UploadOperation
                 {
                     LocalPath = Path.GetFullPath(localPath),
-                    BodyAlreadyThere = bodyAlreadyThere,
                     Validation = ReplayReadOperation.Start(localPath)
                 };
                 return true;
@@ -1075,6 +1081,7 @@ namespace SpectreReplay.Features.Cloud
             error = null;
             alreadyCloud = false;
             if (operation == null) { error = "not_available"; return false; }
+            if (operation.IsCanceled) { error = "cloud_off"; return false; }
             if (!operation.Validation.IsCompleted) { error = "still_running"; return false; }
             try
             {
@@ -1137,9 +1144,19 @@ namespace SpectreReplay.Features.Cloud
                         }
                     }
 
-                    if (SteamCloud.Exists(wavRemote))
+                    if (SteamCloud.Exists(wavRemote, throwOnError: true))
                     {
-                        if (!string.IsNullOrEmpty(expectedHash))
+                        if (string.IsNullOrEmpty(expectedHash))
+                        {
+                            // 老回放只记录文件名。同名 WAV 可能属于另一局，不能把它配给新本体。
+                            if (!SteamCloud.Download(wavRemote, out byte[] existingWav, out error)) return false;
+                            if (wavBytes == null || !BytesEqual(existingWav, wavBytes))
+                            {
+                                error = "cloud_wav_conflict";
+                                return false;
+                            }
+                        }
+                        else
                         {
                             if (operation.ExistingCloudWavHashValidation == null)
                             {
@@ -1197,7 +1214,7 @@ namespace SpectreReplay.Features.Cloud
                 }
 
                 // 上传校验用的同一份快照，避免路径上的本体被替换后错配音频。
-                if (!SteamCloud.Exists(remoteReplay))
+                if (!SteamCloud.Exists(remoteReplay, throwOnError: true))
                 {
                     if (!SteamCloud.Upload(remoteReplay, replayBytes, out error)) return false;
                     operation.BodyUploaded = true;
@@ -1227,7 +1244,7 @@ namespace SpectreReplay.Features.Cloud
             string mismatchError, out string error)
         {
             error = null;
-            if (!SteamCloud.Exists(remoteReplay)) return true;
+            if (!SteamCloud.Exists(remoteReplay, throwOnError: true)) return true;
             if (!SteamCloud.Download(remoteReplay, out byte[] cloudReplay, out error)) return false;
             if (BytesEqual(replayBytes, cloudReplay)) return true;
             error = mismatchError;
@@ -1960,6 +1977,7 @@ namespace SpectreReplay.Features.Cloud
         /// </summary>
         private static bool ApplyRestoredConfig(string localPath)
         {
+            bool syncWasOn = Settings.CloudSyncOn;
             _configApplyingRestore = true;
             try
             {
@@ -1990,7 +2008,11 @@ namespace SpectreReplay.Features.Cloud
                 Debug.LogWarning("[SpectreReplay] 云端配置应用失败，自动上传继续关闭：" + ex.Message);
                 return false;
             }
-            finally { _configApplyingRestore = false; }
+            finally
+            {
+                _configApplyingRestore = false;
+                if (syncWasOn && !Settings.CloudSyncOn) CancelUploads();
+            }
         }
 
         /// <summary>

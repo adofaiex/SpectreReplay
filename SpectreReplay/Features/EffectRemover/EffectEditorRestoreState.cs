@@ -12,6 +12,8 @@ internal sealed class EffectEditorRestoreState
     private readonly scnEditor editor;
     private readonly List<int> floors;
     private readonly List<(string Identity, int Occurrence)> decorations;
+    private readonly List<scnEditor.LevelState> selectionHistory = new();
+    private readonly Dictionary<int, (string Identity, int Occurrence)> historyKeys = new();
     private readonly LevelEventType floorEventType;
     private readonly int floorEventIndex;
     private readonly int floorEventFloor;
@@ -27,6 +29,8 @@ internal sealed class EffectEditorRestoreState
     {
         this.editor = editor;
         floors = editor.selectedFloors.ConvertAll(floor => floor.seqID);
+        CaptureSelectionHistory(editor.undoStates);
+        CaptureSelectionHistory(editor.redoStates);
         decorations = CaptureDecorations(editor.selectedDecorations);
         // Both inspectors write this cache. It need not be the visible floor tab.
         rememberedEventTypeField = typeof(InspectorPanel).GetField("cacheSelectedEventType",
@@ -146,10 +150,22 @@ internal sealed class EffectEditorRestoreState
         return fallback;
     }
 
+    private void CaptureSelectionHistory(List<scnEditor.LevelState> stack)
+    {
+        // r152 的纯选择记录不带 LevelData，沿用出栈时的当前谱面。越过首个完整快照后，
+        // 更早的索引属于另一份数据，改写它们会破坏原来的撤销或重做结果。
+        for (int i = stack.Count - 1; i >= 0; i--)
+        {
+            var state = stack[i];
+            if (state.data != null) break;
+            if (state.selectedDecorationIndices?.Length > 0) selectionHistory.Add(state);
+        }
+    }
+
     private List<(string Identity, int Occurrence)> CaptureDecorations(List<LevelEvent> selected)
     {
         var result = new List<(string Identity, int Occurrence)>(selected.Count);
-        if (selected.Count == 0) return result;
+        if (selected.Count == 0 && selectionHistory.Count == 0) return result;
         // Occurrence belongs to the complete source collection. Counting only selected
         // items would turn a selection of the second identical decoration into the first.
         var occurrences = new Dictionary<string, int>();
@@ -161,6 +177,16 @@ internal sealed class EffectEditorRestoreState
             selections.Add(decoration, (identity, occurrence));
             occurrences[identity] = occurrence + 1;
         }
+        // SaveState 记的是场景对象序号。未启用的装饰不会实例化，不能直接把它当数据下标。
+        foreach (var state in selectionHistory)
+        {
+            foreach (int index in state.selectedDecorationIndices)
+            {
+                if (index < 0 || index >= editor.allDecorations.Count || historyKeys.ContainsKey(index)) continue;
+                var source = editor.allDecorations[index]?.sourceLevelEvent;
+                if (source != null && selections.TryGetValue(source, out var key)) historyKeys.Add(index, key);
+            }
+        }
         foreach (LevelEvent decoration in selected)
             if (selections.TryGetValue(decoration, out var selection))
                 result.Add(selection);
@@ -170,7 +196,7 @@ internal sealed class EffectEditorRestoreState
     private List<LevelEvent> MatchDecorations(List<(string Identity, int Occurrence)> identities)
     {
         var result = new List<LevelEvent>(identities.Count);
-        if (identities.Count == 0) return result;
+        if (identities.Count == 0 && selectionHistory.Count == 0) return result;
         // Index restored events once. Repeated selections must not repeatedly serialize
         // the entire level. Preserve each selected occurrence among identical events.
         var byIdentity = new Dictionary<string, List<LevelEvent>>();
@@ -184,7 +210,26 @@ internal sealed class EffectEditorRestoreState
         foreach (var selection in identities)
             if (byIdentity.TryGetValue(selection.Identity, out var matches) && selection.Occurrence < matches.Count)
                 result.Add(matches[selection.Occurrence]);
+        if (selectionHistory.Count > 0) RebindSelectionHistory(byIdentity);
         return result;
+    }
+
+    private void RebindSelectionHistory(Dictionary<string, List<LevelEvent>> byIdentity)
+    {
+        // UndoOrRedo 直接索引新 decorations。失效项只能丢弃，沿用旧序号会选中刚补回的装饰。
+        var restored = editor.levelData.decorations;
+        var positions = new Dictionary<LevelEvent, int>(restored.Count);
+        for (int i = 0; i < restored.Count; i++) positions.Add(restored[i], i);
+        foreach (var state in selectionHistory)
+        {
+            var indices = new List<int>(state.selectedDecorationIndices.Length);
+            foreach (int oldIndex in state.selectedDecorationIndices)
+            {
+                if (historyKeys.TryGetValue(oldIndex, out var key) && byIdentity.TryGetValue(key.Identity, out var matches)
+                    && key.Occurrence < matches.Count) indices.Add(positions[matches[key.Occurrence]]);
+            }
+            state.selectedDecorationIndices = indices.ToArray();
+        }
     }
 
     private static string DecorationIdentity(LevelEvent decoration)

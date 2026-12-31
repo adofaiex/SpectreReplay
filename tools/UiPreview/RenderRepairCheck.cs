@@ -605,8 +605,11 @@ public sealed class Subject
         int waits = phases.DescendantNodes().OfType<YieldStatementSyntax>()
             .Count(y => y.Expression is InvocationExpressionSyntax invocation
                 && invocation.Expression.ToString() == "WaitForBackpressure");
-        string deltaProperty = pinType.Members.OfType<PropertyDeclarationSyntax>()
-            .Single(p => p.Identifier.ValueText == "CurrentDelta").ToString();
+        string deltaProperty = string.Join(Environment.NewLine, pinType.Members.OfType<PropertyDeclarationSyntax>()
+            .Where(p => p.Identifier.ValueText is "CurrentDelta" or "WaitingForOutput"));
+        var cheryClock = CSharpSyntaxTree.ParseText(Real("Features/Replay/Runtime/CheryToolsKvBridge.cs"))
+            .GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "Advance_Prefix");
         string fixture = $$"""
 using System;
 using System.Collections;
@@ -657,7 +660,7 @@ namespace SpectreReplay.Features.VideoRender
         }
         public readonly FrameBoundary frames = new();
         public readonly AudioBoundary mixdown = new();
-        public bool cancelRequested, sceneExited, GpuReady;
+        public bool cancelRequested, stopCapture, GpuReady;
         private byte[] pendingPixels;
         public bool QueueReady = true;
         private bool timelinePinned = true;
@@ -683,7 +686,7 @@ namespace SpectreReplay.Features.VideoRender
 namespace UnityEngine
 {
     public sealed class WaitForEndOfFrame { }
-    public static class Time { public static float timeScale = 1f; }
+    public static class Time { public static float timeScale = 1f; public static int frameCount; }
     public static class Debug
     {
         public static void Log(object o) { }
@@ -691,6 +694,14 @@ namespace UnityEngine
     }
 }
 public static class MainThread { public static object StartCoroutine(IEnumerator routine) => null; }
+namespace SpectreReplay.Features.Replay
+{
+    public static class CheryClock
+    {
+        {{cheryClock}}
+        public static bool Run(ref int frame, ref float delta) => Advance_Prefix(ref frame, ref delta);
+    }
+}
 public static class RenderRepairFixture_BackpressurePause
 {
     private static void Check(List<string> r, bool ok, string name) => r.Add((ok ? "✓ " : "✗ ") + name);
@@ -711,10 +722,16 @@ public static class RenderRepairFixture_BackpressurePause
     {
         var r = new List<string>(); var job = new JobSubject();
         UnscaledDeltaPin.Fps = 50; UnscaledDeltaPin.Elapsed = 2.0; Time.timeScale = 0.75f;
+        int lastFrame = 0;
+        float delta = 0.02f;
+        bool skipsWaits = true;
         bool frozen = true; double managedStep = 0, nativeStep = 0, before = UnscaledDeltaPin.Elapsed;
         for (int poll = 0; poll < 3; poll++)
         {
             object wait = job.Wait();
+            Time.frameCount++;
+            skipsWaits &= !SpectreReplay.Features.Replay.CheryClock.Run(ref lastFrame, ref delta)
+                && lastFrame == Time.frameCount && delta == 0;
             frozen &= wait is WaitForEndOfFrame && Time.timeScale == 0f && UnscaledDeltaPin.Paused;
             // A deterministic frame-order model, not a claim about Unity native execution.
             nativeStep += 0.02 * Time.timeScale; managedStep += UnscaledDeltaPin.Delta;
@@ -725,6 +742,9 @@ public static class RenderRepairFixture_BackpressurePause
         var capture = job.PrepareCapture();
         bool prepared = capture.MoveNext() && capture.Current is WaitForEndOfFrame;
         bool restoredBeforeUpdate = !UnscaledDeltaPin.Paused && Time.timeScale == 0.75f;
+        Time.frameCount++;
+        Check(r, skipsWaits && SpectreReplay.Features.Replay.CheryClock.Run(ref lastFrame, ref delta)
+            && Time.frameCount - lastFrame == 1, "RB-CT-CLOCK waiting frames add no rain time or resume catch-up");
         nativeStep += 0.02 * Time.timeScale; managedStep += UnscaledDeltaPin.Delta;
         bool complete = !capture.MoveNext(); UnscaledDeltaPin.TickFrame();
         Check(r, prepared && restoredBeforeUpdate && complete && Math.Abs(nativeStep - 0.015) < 1e-9

@@ -73,10 +73,18 @@ internal static class Patch_ReplayGameLoad
         if (!applyEventsToFloors && remakeLevel) OpenReplayLevel.PrepareGamePath(__instance);
     }
 
-    [SpectrePatch(typeof(scnGame), nameof(scnGame.LoadAndPlayLevel), PatchType.Finalizer)]
-    internal static Exception Finalizer(scnGame __instance, Exception __exception)
+    [SpectrePatch(typeof(scnGame), nameof(scnGame.Play), PatchType.Postfix)]
+    internal static void PlayPostfix(scnGame __instance, bool __result)
     {
-        OpenReplayLevel.FinishGameLoad(__instance);
+        if (!__result) OpenReplayLevel.RejectGameStart(__instance);
+    }
+
+    [SpectrePatch(typeof(scnGame), nameof(scnGame.LoadAndPlayLevel), PatchType.Finalizer)]
+    internal static Exception Finalizer(scnGame __instance, bool __result, Exception __exception)
+    {
+        // 即使回退或通知本身失败，也要让原始加载异常及堆栈继续交给游戏。
+        try { OpenReplayLevel.FinishGameLoad(__instance, __result, __exception); }
+        catch (Exception ex) { Debug.LogException(ex); }
         return __exception;
     }
 }
