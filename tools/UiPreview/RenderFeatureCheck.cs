@@ -509,6 +509,7 @@ namespace SpectreReplay.Features.VideoRender
             SrcUtil.Source(Driver.ProjectDir, "Features/Replay/Runtime/CursorTrackSampler.cs"),
             ReadbackLifetimeCheck.Boundary, CameraTargetRestoreFixture);
         failures += RunCaptureCancellation();
+        failures += JrpCompatCheck.Run();
         return failures;
     }
 

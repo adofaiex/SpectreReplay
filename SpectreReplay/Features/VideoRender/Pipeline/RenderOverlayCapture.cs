@@ -506,6 +506,10 @@ internal static class RenderOverlayCapture
     private static long RainClockToStopwatchTicks(long eventTicks)
         => RainClockTicks();
 
+    // JRP 1.6 的实例调用还会压入接收者，替换桥须一并消费。
+    private static long RainClockInstanceToStopwatchTicks(object instance, long eventTicks)
+        => RainClockTicks();
+
     /// <summary>
     /// 复刻 JRP 的 get_CurrentTicks 刻度：Frequency==1e7 时用 ElapsedTicks，
     /// 否则用 Elapsed.Ticks（两者都是 1e7 ticks/秒）。读不到时返回 0。
@@ -540,6 +544,8 @@ internal static class RenderOverlayCapture
         MethodInfo bridge = AccessTools.Method(typeof(RenderOverlayCapture), nameof(RainClockTicks));
         MethodInfo bridgeLong = AccessTools.Method(typeof(RenderOverlayCapture),
             nameof(RainClockToStopwatchTicks));
+        MethodInfo bridgeInstanceLong = AccessTools.Method(typeof(RenderOverlayCapture),
+            nameof(RainClockInstanceToStopwatchTicks));
         int patched = 0;
         for (int i = 0; i < list.Count; i++)
         {
@@ -557,10 +563,10 @@ internal static class RenderOverlayCapture
                 && callee.GetParameters()[0].ParameterType == typeof(long))
             {
                 // ToStopwatchTicks(long) 的调用点也换成虚拟时钟。
-                // 必须用同签名 (long)->long 桥：直接换无参桥会让栈上已压入的
-                // 事件时间戳无人消费，JIT 编译时 InvalidProgramException。
+                // 显式参数之外，实例调用还会压入 this。替换桥必须同时消费
+                // 接收者和事件时间戳，避免 JIT 编译时 InvalidProgramException。
                 list[i].opcode = OpCodes.Call;
-                list[i].operand = bridgeLong;
+                list[i].operand = callee.IsStatic ? bridgeLong : bridgeInstanceLong;
                 patched++;
             }
         }

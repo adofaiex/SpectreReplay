@@ -1560,7 +1560,7 @@ namespace UiPreview
                     && s.Contains("RainClockToStopwatchTicks(long eventTicks)", StringComparison.Ordinal)
                     && s.Contains("callee.Name == \"get_CurrentTicks\"", StringComparison.Ordinal)
                     && s.Contains("callee.Name == \"ToStopwatchTicks\"", StringComparison.Ordinal)
-                    && s.Contains("list[i].operand = bridgeLong;", StringComparison.Ordinal)
+                    && s.Contains("list[i].operand = callee.IsStatic ? bridgeLong : bridgeInstanceLong;", StringComparison.Ordinal)
                     && s.Contains("PrimeAnchor();", StringComparison.Ordinal)
                     && s.Contains("ClearQuartzHeldOnUninstall();", StringComparison.Ordinal)
                     && s.Contains("JRP 雨滴时钟：调用点替换 0 处", StringComparison.Ordinal)

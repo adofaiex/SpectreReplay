@@ -297,6 +297,10 @@ $followupExpected = @{
     'MUT-AUDIT-MUX-ANGLE' = 'RFIX08-RELEASE-ANGLE'
     'MUT-AUDIT-MUX-HITTEXT' = 'RFIX08-RELEASE-HITTEXT'
     'MUT-AUDIT-JRP-PRECISION' = 'RFIX06-JRP-PRECISION'
+    'MUT-JRP1' = 'JRP-CALL-INSTANCE|JRP-CALL-STATIC'
+    'MUT-JRP-CALL-INSTANCE' = 'JRP-CALL-INSTANCE'
+    'MUT-JRP-CALL-STATIC' = 'JRP-CALL-STATIC'
+    'MUT-JRP-CALL-GETTER' = 'JRP-CALL-GETTER'
     'MUT-SFIX16' = 'AS18'
     'MUT-U74' = '㊾b'
     'MUT-U117' = 'RFIX08-RELEASE-HITTEXT'
@@ -5001,7 +5005,19 @@ switch ($Which) {
     'MUT-JRP1' {
         # JRP 雨滴时钟回归：ToStopwatchTicks(long) 换成无参桥，IL 栈失衡。
         Backup 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs'
-        ReplaceExact 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs' 'list[i].operand = bridgeLong;' 'list[i].operand = bridge;'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs' 'list[i].operand = callee.IsStatic ? bridgeLong : bridgeInstanceLong;' 'list[i].operand = bridge;'
+    }
+    'MUT-JRP-CALL-INSTANCE' {
+        Backup 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs' 'list[i].operand = callee.IsStatic ? bridgeLong : bridgeInstanceLong;' 'list[i].operand = bridgeLong;'
+    }
+    'MUT-JRP-CALL-STATIC' {
+        Backup 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs' 'list[i].operand = callee.IsStatic ? bridgeLong : bridgeInstanceLong;' 'list[i].operand = bridgeInstanceLong;'
+    }
+    'MUT-JRP-CALL-GETTER' {
+        Backup 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs'
+        ReplaceExact 'Features\VideoRender\Pipeline\RenderOverlayCapture.cs' 'list[i].operand = bridge;' 'list[i].operand = bridgeLong;'
     }
     'MUT-JRP2' {
         # JRP 雨滴时钟回归：卸载 Quartz 驱动时不清 held，下一次会话误发抬起。
@@ -8881,6 +8897,7 @@ if ($Which -match '^MUT-TOOLING-') {
     elseif ($Which -match '^MUT-RWC') { $runArgs += @('--', '--render-window') }
     elseif ($Which -match '^MUT-RFIX13-' -or $Which -eq 'MUT-HELDVIEW') { $runArgs += @('--', '--replay-input') }
     elseif ($Which -match '^MUT-RFIX') { $runArgs += @('--', '--replay-fixes') }
+    elseif ($Which -eq 'MUT-JRP1' -or $Which -match '^MUT-JRP-CALL-') { $runArgs += @('--', '--jrp-compat') }
     elseif ($Which -match '^MUT-KS-') { $runArgs += @('--', '--key-sounds') }
     elseif ($Which -match '^MUT-DPH') { $runArgs += @('--', '--decoration-placeholders') }
     elseif ($Which -match '^MUT-API-BLOCK') { $runArgs += @('--', '--replay-fixes') }

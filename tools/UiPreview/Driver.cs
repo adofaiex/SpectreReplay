@@ -263,6 +263,8 @@ namespace UiPreview
                 return ReplayFixCheck.Run() + ShippingReplayCheck.Run() + RenderFeatureCheck.Run() + AudioRepairCheck.Run();
             if (args.Length == 1 && args[0] == "--render-pipeline")
                 return RenderPipelineCheck.Run() + ReadbackLifetimeCheck.Run() + RenderPipelineSetupCheck.Run();
+            if (args.Length == 1 && args[0] == "--jrp-compat")
+                return JrpCompatCheck.Run();
             if (args.Length == 1 && args[0] == "--audit-fixes")
                 return AuditFixCheck.Run() + CursorTrackCheck.Run() + LifecycleRegressionCheck.Run()
                     + ShippingCloudCheck.Run() + ReplayFixCheck.Run()
