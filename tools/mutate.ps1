@@ -396,6 +396,10 @@ $followupExpected = @{
     'MUT-AUDIT-JRP-ANCHOR' = 'RFIX06-JRP'
     'MUT-AUDIT-RT-SNAPSHOT' = 'RFIX07-RT-SNAPSHOT'
     'MUT-AUDIT-RT-OWNERSHIP' = 'RFIX07-RT-OWNERSHIP'
+    'MUT-AUDIT-RT-PRECULL' = 'RFIX07-RT-PIXELS'
+    'MUT-AUDIT-RT-PRECULL-RELEASE' = 'RFIX07-RT-CALLBACKS'
+    'MUT-AUDIT-RT-PRECULL-GUARD' = 'RFIX07-RT-CALLBACKS'
+    'MUT-AUDIT-RT-PRECULL-ISOLATION' = 'RFIX07-RT-CALLBACKS'
     'MUT-AUDIT-CAPTURE-CANCEL-DRIVER' = 'RFIX08-CANCEL-BACKPRESSURE'
     'MUT-AUDIT-CAPTURE-CANCEL-EOF' = 'RFIX08-CANCEL-EOF'
     'MUT-AUDIT-CAPTURE-CLOSED' = 'RFIX08-SOURCE-CLOSED'
@@ -1430,6 +1434,26 @@ switch ($Which) {
         foreach ($camera in @('camStatic', 'camBackground', 'camMain')) {
             ReplaceExact $frameSource "if ($camera != null && $camera.targetTexture == texture)" "if ($camera != null)"
         }
+    }
+    'MUT-AUDIT-RT-PRECULL' {
+        # RFIX07-RT-PIXELS must detect a background camera that renders into the rebuilt game target.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'else if (camera == camBackground) CaptureTarget(camera, ref oldBackground);' ''
+    }
+    'MUT-AUDIT-RT-PRECULL-RELEASE' {
+        # RFIX07-RT-CALLBACKS must detect capture sessions retained by the global camera event.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'Camera.onPreCull -= BeforeCaptureCamera;' ''
+    }
+    'MUT-AUDIT-RT-PRECULL-GUARD' {
+        # RFIX07-RT-CALLBACKS must reject an already-copied callback after target ownership is released.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceAfter 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'private void BeforeCaptureCamera(Camera camera)' 'if (disposed || targetsRestored) return;' ''
+    }
+    'MUT-AUDIT-RT-PRECULL-ISOLATION' {
+        # RFIX07-RT-CALLBACKS must detect a new scene camera being redirected into the old capture.
+        Backup 'Features/VideoRender/Pipeline/VideoFrameSource.cs'
+        ReplaceExact 'Features/VideoRender/Pipeline/VideoFrameSource.cs' 'else if (camera == camMain) CaptureTarget(camera, ref oldMain);' 'else CaptureTarget(camera, ref oldMain);'
     }
     # SWR01 / SRR01-SRR04: restore each recorded render/replay defect.
     'MUT-SW01' {

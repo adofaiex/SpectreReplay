@@ -31,8 +31,13 @@ namespace UnityEngine
     public class MonoBehaviour : Object { }
     public class GameObject : Object
     {
+        public static bool FailAddComponent;
         public GameObject(string name) { }
-        public T AddComponent<T>() => (T)Activator.CreateInstance(typeof(T), true);
+        public T AddComponent<T>()
+        {
+            if (FailAddComponent) throw new InvalidOperationException("component unavailable");
+            return (T)Activator.CreateInstance(typeof(T), true);
+        }
     }
     public enum RenderTextureFormat { ARGB32, ARGB64, ARGBHalf }
     public enum TextureFormat { RGBA32 }
@@ -52,12 +57,23 @@ namespace UnityEngine
     }
     public class RenderTexture : Object
     {
-        public RenderTexture(int w, int h, int depth, RenderTextureFormat format) { }
+        internal readonly byte[] Pixels;
+        public RenderTexture(int w, int h, int depth, RenderTextureFormat format)
+            => Pixels = new byte[w * h * 4];
         public bool Create() => true;
         public void Release() { }
     }
     public class Camera : Object
     {
+        public delegate void CameraCallback(Camera camera);
+        public static event CameraCallback onPreCull;
+        internal static int PreCullSubscribers => onPreCull?.GetInvocationList().Length ?? 0;
+        internal static CameraCallback PreCullSnapshot() => onPreCull;
+        internal void RenderMarker(int channel, byte marker)
+        {
+            onPreCull?.Invoke(this);
+            targetTexture.Pixels[channel] = marker;
+        }
         public RenderTexture targetTexture;
         public CameraClearFlags clearFlags;
         public Color backgroundColor;
@@ -92,7 +108,7 @@ namespace UnityEngine.Rendering
     public sealed class Pending
     {
         public bool Done, Error, Expired, ThrowOnCopy;
-        public byte[] Data;
+        public byte[] Data, CapturedPixels;
         public Action<AsyncGPUReadbackRequest> Callback;
     }
     public struct AsyncGPUReadbackRequest
@@ -111,16 +127,24 @@ namespace UnityEngine.Rendering
     {
         public static readonly List<Pending> Requests = new();
         public static int NativeReads;
-        private static AsyncGPUReadbackRequest Add(Action<AsyncGPUReadbackRequest> callback)
+        private static AsyncGPUReadbackRequest Add(UnityEngine.RenderTexture texture,
+            Action<AsyncGPUReadbackRequest> callback)
         {
-            var pending = new Pending { Callback = callback };
+            var pending = new Pending { Callback = callback, CapturedPixels = (byte[])texture.Pixels.Clone() };
             Requests.Add(pending);
             return new AsyncGPUReadbackRequest { State = pending };
         }
         public static AsyncGPUReadbackRequest Request(UnityEngine.RenderTexture t, int mip,
-            UnityEngine.TextureFormat f, Action<AsyncGPUReadbackRequest> callback) => Add(callback);
+            UnityEngine.TextureFormat f, Action<AsyncGPUReadbackRequest> callback) => Add(t, callback);
         public static AsyncGPUReadbackRequest Request(UnityEngine.RenderTexture t, int mip,
-            UnityEngine.Experimental.Rendering.GraphicsFormat f, Action<AsyncGPUReadbackRequest> callback) => Add(callback);
+            UnityEngine.Experimental.Rendering.GraphicsFormat f, Action<AsyncGPUReadbackRequest> callback) => Add(t, callback);
+        public static void CompleteCapturedPixels(int index)
+        {
+            var pending = Requests[index];
+            pending.Done = true;
+            pending.Data = (byte[])pending.CapturedPixels.Clone();
+            pending.Callback(new AsyncGPUReadbackRequest { State = pending });
+        }
         public static void Complete(int index, byte value, int length = 8, bool error = false, bool throwOnCopy = false)
         {
             var p = Requests[index];

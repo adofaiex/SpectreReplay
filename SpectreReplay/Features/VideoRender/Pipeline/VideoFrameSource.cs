@@ -160,6 +160,7 @@ internal sealed class VideoFrameSource
                 cam.Bgcamstatic.targetTexture = texture;
                 cam.BGcam.targetTexture = texture;
                 cam.camobj.targetTexture = texture;
+                Camera.onPreCull += BeforeCaptureCamera;
 
                 // 第三方画布 opt-in（SpectreAPI.RegisterRenderOverlay）：仅纯净相机
                 // 生效——「游戏画面」拍的就是后备缓冲，画布本来就在。
@@ -239,12 +240,8 @@ internal sealed class VideoFrameSource
         // 第三方画布重建就重新套用切模式（仅纯净相机生效，时钟换轨与会话
         // 同生命周期无需每帧管）；空查每帧一次，代价可忽略。
         RenderOverlayCapture.ReapplyIfNeeded();
-        // **每帧夺回渲染目标。** scrCamera.Update 在 camRTNeedsRecreation（分辨率
-        // 变化、StutterFix 自动分辨率切换、全屏切换）时重建 camRT 并调
-        // SetupRTCam(true)——三台相机被重新绑回游戏自己的 RT，我们的捕获纹理
-        // 从此没人写：帧号照走、音频照播、成片从那一刻起一路冻结帧
-        // （2026-11-08 实测：freezedetect 自 3s 起全冻，日志同期出现分辨率
-        // 降低/提升各一次）。每帧校验一次，被抢走立刻夺回。
+        // 绘制前由 BeforeCaptureCamera 夺回目标。帧末再检查一次，记录绘制结束后
+        // 游戏可能更新的恢复目标，确保退出时归还最新状态。
         if (surface == VideoSurface.CleanCamera)
         {
             CaptureTarget(camStatic, ref oldStatic);
@@ -304,6 +301,16 @@ internal sealed class VideoFrameSource
         }
         else
             AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, completed);
+    }
+
+    private void BeforeCaptureCamera(Camera camera)
+    {
+        if (disposed || targetsRestored) return;
+        // scrCamera.Update 会在分辨率变化时重建并改绑 RT，必须在本台相机绘制前
+        // 更新快照并夺回目标，否则帧末 Grab 只能读到捕获纹理里的上一帧。
+        if (camera == camStatic) CaptureTarget(camera, ref oldStatic);
+        else if (camera == camBackground) CaptureTarget(camera, ref oldBackground);
+        else if (camera == camMain) CaptureTarget(camera, ref oldMain);
     }
 
     private void CaptureTarget(Camera camera, ref RenderTexture restoreTarget)
@@ -504,6 +511,7 @@ internal sealed class VideoFrameSource
     {
         if (targetsRestored) return;
         targetsRestored = true;
+        Camera.onPreCull -= BeforeCaptureCamera;
         // 雨滴时钟换轨对两种来源都装了，恢复也必须无条件（在 early return 之前）
         RenderOverlayCapture.Restore();
         // 预览相机先拆：它每帧都在往 backbuffer 贴我们的纹理，留着会让相机还原后

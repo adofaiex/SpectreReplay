@@ -864,6 +864,78 @@ public static class RenderRepairFixture_CameraTargetRestore
     private static RenderTexture Target() => new RenderTexture(2, 1, 24, RenderTextureFormat.ARGB32);
     private static bool Targets(scrCamera cameras, RenderTexture a, RenderTexture b, RenderTexture c)
         => cameras.Bgcamstatic.targetTexture == a && cameras.BGcam.targetTexture == b && cameras.camobj.targetTexture == c;
+    private static void Bind(scrCamera cameras, RenderTexture a, RenderTexture b, RenderTexture c)
+    {
+        cameras.Bgcamstatic.targetTexture = a;
+        cameras.BGcam.targetTexture = b;
+        cameras.camobj.targetTexture = c;
+    }
+    private static bool CapturesRenderedPixels()
+    {
+        AsyncGPUReadback.Reset();
+        var cameras = scrCamera.instance = new scrCamera();
+        Bind(cameras, Target(), Target(), Target());
+        var source = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1);
+        bool ok = true;
+        for (int frame = 0; frame < 6; frame++)
+        {
+            // Official Update rebinds before Unity invokes pre-cull and renders each camera.
+            if (frame > 0) Bind(cameras, Target(), Target(), Target());
+            cameras.Bgcamstatic.RenderMarker(0, (byte)(frame + 1));
+            cameras.BGcam.RenderMarker(1, (byte)(frame + 33));
+            cameras.camobj.RenderMarker(2, (byte)(frame + 65));
+            source.Grab(frame, null);
+            AsyncGPUReadback.CompleteCapturedPixels(frame);
+            bool taken = source.TryTake(out int index, out byte[] pixels, out bool failed);
+            ok &= taken && !failed && index == frame && pixels[0] == frame + 1
+                && pixels[1] == frame + 33 && pixels[2] == frame + 65;
+            source.RecycleOrHold(pixels);
+        }
+        source.Dispose();
+        return ok;
+    }
+    private static bool ReleasesCameraCallbacks()
+    {
+        int subscribers = Camera.PreCullSubscribers;
+        var cameras = scrCamera.instance = new scrCamera();
+        Bind(cameras, Target(), Target(), Target());
+        var source = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1);
+        bool ok = Camera.PreCullSubscribers == subscribers + 1;
+        Camera.CameraCallback pendingCallback = Camera.PreCullSnapshot();
+        var next = new scrCamera();
+        RenderTexture nextStatic = Target(), nextBackground = Target(), nextMain = Target();
+        Bind(next, nextStatic, nextBackground, nextMain);
+        scrCamera.instance = next;
+        pendingCallback?.Invoke(next.Bgcamstatic);
+        pendingCallback?.Invoke(next.BGcam);
+        pendingCallback?.Invoke(next.camobj);
+        ok &= Targets(next, nextStatic, nextBackground, nextMain);
+        source.RestoreTargets();
+        ok &= Camera.PreCullSubscribers == subscribers;
+        RenderTexture released = Target();
+        Bind(cameras, released, released, released);
+        // A callback already copied by Unity must also respect restored/disposed ownership.
+        pendingCallback?.Invoke(cameras.Bgcamstatic);
+        pendingCallback?.Invoke(cameras.BGcam);
+        pendingCallback?.Invoke(cameras.camobj);
+        source.Dispose();
+        pendingCallback?.Invoke(cameras.camobj);
+        ok &= Targets(cameras, released, released, released) && Camera.PreCullSubscribers == subscribers;
+        var whole = new VideoFrameSource(VideoSurface.WholeScreen, 2, 1);
+        ok &= Camera.PreCullSubscribers == subscribers;
+        whole.Dispose();
+        bool failed = false;
+        GameObject.FailAddComponent = true;
+        try
+        {
+            var broken = new VideoFrameSource(VideoSurface.CleanCamera, 2, 1);
+            broken.Dispose();
+        }
+        catch (System.InvalidOperationException) { failed = true; }
+        finally { GameObject.FailAddComponent = false; }
+        return ok && failed && Camera.PreCullSubscribers == subscribers
+            && Targets(next, nextStatic, nextBackground, nextMain);
+    }
     public static string[] Run()
     {
         var results = new List<string>();
@@ -909,6 +981,8 @@ public static class RenderRepairFixture_CameraTargetRestore
         source.Dispose();
         bool finalRebindPreserved = Targets(cameras, latestStatic, latestBackground, latestMain);
         results.Add((finalRebindPreserved ? "✓ " : "✗ ") + "RFIX07-RT-OWNERSHIP CleanCamera preserves game-owned targets rebound after the last capture through repeated teardown");
+        results.Add((CapturesRenderedPixels() ? "✓ " : "✗ ") + "RFIX07-RT-PIXELS repeated Update rebinds preserve each static/background/main pixel before EOF capture");
+        results.Add((ReleasesCameraCallbacks() ? "✓ " : "✗ ") + "RFIX07-RT-CALLBACKS isolates new-scene cameras, releases restored/failed sessions and ignores late callbacks");
         return results.ToArray();
     }
 }
@@ -943,7 +1017,7 @@ namespace SpectreReplay.Features.VideoRender {
                 "IsExcluded", "ExcludedCount", "Restore", "RegisterExternal", "UnregisterExternal" }
                 .Select(name => MethodSource(path, name)))
             + "\n}\ninternal sealed class VideoFrameSource {\n" + OverlayFrameFields + constructor
-            + string.Join("\n", new[] { "CleanupOnConstructionFailure", "RestoreTargets", "Dispose" }
+            + string.Join("\n", new[] { "BeforeCaptureCamera", "CaptureTarget", "CleanupOnConstructionFailure", "RestoreTargets", "Dispose" }
                 .Select(name => MethodSource(frame, name))) + "\n}\n" + """
  internal partial class VideoRenderJob {
   private RenderEncodingSettings options; private VideoFrameSource frames; private bool tenBit, hdr10;
@@ -997,7 +1071,10 @@ namespace UnityEngine {
  public enum RenderTextureFormat { ARGBHalf, ARGB64, ARGB32 }
  public class Object { public bool Destroyed; public static void Destroy(Object o) { if (o != null) o.Destroyed = true; } }
  public class GameObject : Object { }
- public class Camera : Object { public RenderTexture targetTexture; }
+ public class Camera : Object {
+  public delegate void CameraCallback(Camera camera); public static event CameraCallback onPreCull;
+  public RenderTexture targetTexture;
+ }
  public class RenderTexture : Object {
   public static bool FailCreate; public static RenderTexture Last; public int Releases;
   public RenderTexture(int w, int h, int d, RenderTextureFormat f) { Last = this; }
